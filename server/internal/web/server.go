@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"openplaces/internal/collect"
+	"openplaces/internal/meshtastic"
 	"openplaces/internal/store"
 )
 
@@ -103,6 +104,7 @@ type Server struct {
 	cfg     Config
 	st      *store.Store
 	col     *collect.Collector
+	mesh    *meshtastic.Source
 	proxies *proxyAllowList
 	limiter *limiter
 	pages   *pages
@@ -113,7 +115,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, st: st, col: col, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg}, nil
+	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -145,6 +147,8 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/regions/{id}", mount.wrap(s.apiRegion))
 		mux.Handle("DELETE "+mount.prefix+"/regions/{id}", mount.wrap(mount.post(s.apiDeleteRegion)))
 		mux.Handle("GET "+mount.prefix+"/regions/{id}/places", mount.wrap(s.apiRegionPlaces))
+		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes", mount.wrap(s.apiMeshNodes))
+		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes/{id}", mount.wrap(s.apiMeshNode))
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })

@@ -97,3 +97,4 @@ Keep instances private (that is why sign-in is required) and don't publish scrap
 [GNU AGPL-3.0](LICENSE). If you run a modified server for other people, offer them its source
 (set `SOURCE_URL`). The scraper is a separate MIT-licensed project, run as its own container.
 Map data © OpenStreetMap contributors; default tiles by [OpenFreeMap](https://openfreemap.org).
+Mesh node data from [MeshMap.net](https://meshmap.net/), via [Meshtastic](https://meshtastic.org/)'s public MQTT server.

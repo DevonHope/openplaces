@@ -147,9 +147,15 @@ import { layers } from "/static/layers/index.js";
     }
   }
 
-  function panel(nodes) {
+  let panelClosed = null; // tells a layer that its details are gone
+  const leavePanel = () => { const f = panelClosed; panelClosed = null; f?.(); };
+
+  function panel(nodes, closed) {
+    leavePanel();
+    panelClosed = closed;
     const back = el("button", { class: "back", type: "button", text: "← Close" });
-    back.addEventListener("click", () => (detail.hidden = true));
+    back.addEventListener("click", () => { leavePanel(); detail.hidden = true; });
+    selectedId = null; draw();
     results.hidden = true; detail.hidden = false;
     detail.replaceChildren(back, ...nodes);
   }
@@ -260,6 +266,7 @@ import { layers } from "/static/layers/index.js";
   }
 
   function showResults() {
+    leavePanel();
     detail.hidden = true; results.hidden = false;
     results.replaceChildren(...(lastResults.length ? lastResults.map((p) => {
       const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: subline(p) }));
@@ -273,6 +280,7 @@ import { layers } from "/static/layers/index.js";
   async function openPlace(id, fly) {
     let p;
     try { p = await get(`/places/${encodeURIComponent(id)}`); } catch (e) { hint.textContent = e.message; return; }
+    leavePanel();
     selectedId = p.id;
     if (!visible.some((v) => v.id === p.id)) visible.push(p);
     draw();

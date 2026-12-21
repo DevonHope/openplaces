@@ -24,6 +24,7 @@ device.
 | Transit, where there is no GTFS | rail and stops already in the base map; route relations from OSM | ODbL |
 | Live vehicles, delays | GTFS-Realtime feeds | per agency; often needs a key |
 | Cycling | OSM cycle routes | ODbL |
+| Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |
 
 ## Transit, step by step
 
@@ -39,6 +40,36 @@ device.
    positions and delays to them over `/events`. Agencies offer these feeds only for polling, so
    the server polls once for everyone, at the feed's own interval, and stops when nobody looks.
 5. **Trip planning** needs a routing engine (MOTIS, OpenTripPlanner or Valhalla) and belongs to phase 3.
+
+## Meshtastic nodes
+
+**Source.** MeshMap.net publishes one file, rebuilt every minute, that caches and conditional
+requests work with. It holds only nodes whose position was heard in the last 8 hours. We chose it over:
+
+- *Meshtastic's public MQTT server*, the only one that pushes. We would have to stay connected
+  all day, receive everybody's packets (text messages too) and decrypt them, to rebuild the same
+  list, and it would start out empty. The project also stopped subscriptions to all topics in
+  2024 because third-party maps were tracking people's positions.
+- *meshtastic.liamcottle.net*: its list is over five times the size, made fresh for each request,
+  and keeps nodes for days. Many have no position or say it is exact.
+
+**Load.** No timer. The server fetches the list when somebody with the layer on moves the map and
+its copy is over 10 minutes old: one conditional request for everybody. Failures back off from a
+minute to an hour while the last list stays up.
+
+**Privacy.** Many nodes stand in people's homes, so the owner's settings decide:
+
+- *OK to MQTT* off (the firmware's default): gateways on the public server don't pass on that
+  node's packets, so it never reaches the source. The source doesn't carry the flag itself.
+- *Map reporting* needs the owner's explicit consent in current firmware.
+- Positions are shown as rounded by the owner, with a circle for how rough they are. A position
+  finer than 16 bits (about ±360 m), the public server's own limit, is rounded to that. Nodes
+  that don't state a precision, or have the `CLIENT_HIDDEN` role, are left out.
+- The list lives in memory only and each one replaces the last: no history, and a node that
+  leaves the source is gone at the next refresh. Nodes unheard for 8 hours are hidden.
+
+Links show which gateway passed on a node's packets. Neighbour reports are not in the source,
+because the public server filters them out.
 
 ## Order
 

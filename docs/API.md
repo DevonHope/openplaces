@@ -166,6 +166,59 @@ Most common categories, for quick-filter chips.
 {"categories": [{"name": "Restaurant", "count": 120}, …]}
 ```
 
+### `GET /api/v1/meshtastic/nodes`
+
+Meshtastic radio nodes in an area, from public data. Call it when the camera stops and only
+while the user has the layer on: the server fetches the source only when somebody asks. There
+is no push event for it. The first call after a quiet time can take a few seconds.
+
+| Param | Required | Notes |
+|---|---|---|
+| `bbox` | yes | `minLon,minLat,maxLon,maxLat`, any size; within ±180 and ±90 |
+| `limit` | no | 1–1000, default 500 |
+
+```json
+{"nodes": [{"id": "a1b2c3d4", "name": "Springfield Hill", "shortName": "SPRH", "lat": 51.511296,
+            "lon": -0.131072, "kind": "router", "status": "online", "lastHeard": "2026-12-21T17:30:00Z"}],
+ "truncated": false}
+```
+
+- Order: routers first, then the most recently heard. Where markers would overlap, the earlier one wins.
+- `kind`: `router` (routers and repeaters) or `client`. Give them their own shapes, unlike places.
+- `status`: `online` (heard in the last 2 hours), `recent` (2–4) or `stale` (4–8). Older nodes are not sent.
+- Positions are rounded, so **several nodes often have exactly the same `lat`/`lon`**. Draw one
+  marker for them ("SPRH +2") and let the user pick from a list.
+- `name` and `shortName` are typed by strangers and may contain emoji: show them as plain text.
+- 503 with an `error` message: the source can't be reached and there is no list yet. Try again on
+  the next camera move, not on a timer.
+- While the layer shows, credit it on the map: "Mesh nodes: MeshMap.net, Meshtastic public MQTT",
+  linking to `https://meshmap.net/` and `https://meshtastic.org/`.
+- Don't store nodes on the device: they must disappear when their owners stop publishing them.
+
+### `GET /api/v1/meshtastic/nodes/{id}`
+
+One node. `id` is the 8 hex digits from the list (Meshtastic writes it as `!a1b2c3d4`). 400 for a
+malformed id, 404 when the node isn't there or wasn't heard for 8 hours, 503 as above.
+
+```json
+{"id": "a1b2c3d4", "name": "Springfield Hill", "shortName": "SPRH", "lat": 51.511296, "lon": -0.131072,
+ "kind": "router", "status": "online", "lastHeard": "2026-12-21T17:30:00Z",
+ "role": "ROUTER", "hardware": "RAK4631", "firmware": "2.7.0", "region": "EU_868", "modemPreset": "LONG_FAST",
+ "channels": ["LongFast"], "altitude": 120, "precisionBits": 13, "precisionMeters": 2918,
+ "batteryLevel": 87, "externalPower": false, "voltage": 4.05, "uptimeSeconds": 86400, "onlineLocalNodes": 12,
+ "links": [{"id": "0a0b0c0d", "name": "Old Town", "lat": 51.505, "lon": -0.12, "direction": "via",
+            "lastHeard": "2026-12-21T17:20:00Z"}]}
+```
+
+- `hardware`, `firmware`, `region`, `modemPreset`, `altitude` (metres), `batteryLevel` (percent),
+  `voltage`, `uptimeSeconds` and `onlineLocalNodes` may be `null`; `channels` and `links` may be empty.
+- `externalPower: true` means plugged in; `batteryLevel` is then `null`.
+- `precisionMeters`: draw a circle with this radius around the selected node and say that the
+  position is rounded on purpose. Always present.
+- `links`: draw them for the selected node only. `via`: that node passed this one's packets on to
+  the internet; `from`: this node passed that one's on. There may be several radio hops between
+  them. At most 50 of each, newest first.
+
 ## Objects
 
 ### PlaceSummary
