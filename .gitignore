@@ -1,0 +1,37 @@
+# ---- never commit: site settings, secrets, scraped data, signing keys
+.env
+.env.*
+!.env.example
+compose.override.yaml
+docker-compose.override.yml
+LOCAL.md
+.private-patterns
+data/
+*.jsonl
+*.db
+*.db-*
+*.sqlite
+*.jks
+*.keystore
+keystore.properties
+local.properties
+*.pem
+*.key
+
+# ---- build output
+/dist/
+server/bin/
+android/**/build/
+android/.gradle/
+android/.kotlin/
+android/app/release/
+*.apk
+*.aab
+node_modules/
+
+# ---- editors / OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+.claude/
