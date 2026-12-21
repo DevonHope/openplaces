@@ -28,6 +28,9 @@ import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.SearchMerge
+import app.openplaces.data.AreaMerge
+import app.openplaces.data.EventHub
+import app.openplaces.data.ServerEvent
 import app.openplaces.data.BaseMaps
 import app.openplaces.data.PlaceMarkers
 import app.openplaces.data.TapSelection
@@ -48,8 +51,8 @@ import java.io.File
 /** Used until a server is connected (and when its config names no style). */
 const val DEFAULT_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
-/** What the camera shows once it stops moving. */
-data class Viewport(val bbox: Bbox?, val center: LatLon, val zoom: Double)
+/** What the camera shows once it stops moving: one box, or two across the antimeridian. */
+data class Viewport(val boxes: List<Bbox>, val center: LatLon, val zoom: Double)
 
 sealed interface Connection {
     data object NotConfigured : Connection
@@ -88,8 +91,8 @@ sealed interface TestResult {
     data class Error(val message: String) : TestResult
 }
 
-/** Places fetch request: the viewport plus the chosen category. */
-private data class PlacesRequest(val viewport: Viewport?, val category: String?, val generation: Int, val immediate: Boolean)
+/** Places fetch request: the viewport plus the chosen category; waits [delayMs] for quiet first. */
+private data class PlacesRequest(val viewport: Viewport?, val category: String?, val generation: Int, val delayMs: Long)
 
 @OptIn(FlowPreview::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
@@ -103,9 +106,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The last call fell back to the phone's saved regions because the server was unreachable. */
     var offlineMode by mutableStateOf(false); private set
 
+    /** The app's one `/events` connection, shared by the map and the regions screen. */
+    val events = EventHub(viewModelScope, { api })
+
     val regions = RegionsModel(
         scope = viewModelScope,
         api = { api },
+        hub = events,
         store = offline,
         tiles = MapTiles(app),
         styleUrl = { chosenStyleUrl },
@@ -174,7 +181,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var selectedCategory by mutableStateOf<String?>(null); private set
     var places by mutableStateOf<List<PlaceSummary>>(emptyList()); private set
     var truncated by mutableStateOf(false); private set
-    var zoomInHint by mutableStateOf(false); private set
     var loadingPlaces by mutableStateOf(false); private set
 
     var query by mutableStateOf(""); private set
@@ -196,7 +202,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val cameraChannel = Channel<CameraCommand>(Channel.BUFFERED)
     val cameraCommands = cameraChannel.receiveAsFlow()
 
-    private val placesRequest = MutableStateFlow(PlacesRequest(null, null, 0, false))
+    private val placesRequest = MutableStateFlow(PlacesRequest(null, null, 0, 0L))
     var lastViewport: Viewport? = null; private set
     private var searchJob: Job? = null
     private var detailJob: Job? = null
@@ -204,10 +210,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var testJob: Job? = null
 
     init {
-        // Debounced on camera idle (never a timer): a pan fires one request ~400 ms after
-        // the map stops; a newer request cancels the one still in flight.
+        // Debounced (never a timer): a pan fires one request ~400 ms after the map stops, a
+        // burst of `places` events one ~300 ms after the last; a newer request cancels the one
+        // still in flight.
         viewModelScope.launch {
-            placesRequest.debounce { if (it.immediate) 0L else 400L }.collectLatest { loadPlaces(it) }
+            placesRequest.debounce { it.delayMs }.collectLatest { loadPlaces(it) }
         }
         connect(store.server())
         viewModelScope.launch {
@@ -307,36 +314,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onCameraIdle(viewport: Viewport) {
         lastViewport = viewport
         if (connection is Connection.Connected) store.camera = CameraSpot(viewport.center.lat, viewport.center.lon, viewport.zoom)
-        placesRequest.value = placesRequest.value.copy(viewport = viewport, immediate = false)
+        placesRequest.value = placesRequest.value.copy(viewport = viewport, delayMs = CAMERA_DEBOUNCE_MS)
     }
 
     fun selectCategory(name: String?) {
         selectedCategory = if (selectedCategory == name) null else name
-        placesRequest.value = placesRequest.value.copy(category = selectedCategory, immediate = true)
+        placesRequest.value = placesRequest.value.copy(category = selectedCategory, delayMs = 0L)
     }
 
-    private fun reloadPlaces() {
+    private fun reloadPlaces(delayMs: Long = 0L) {
         val r = placesRequest.value
-        placesRequest.value = r.copy(viewport = lastViewport ?: r.viewport, generation = r.generation + 1, immediate = true)
+        placesRequest.value = r.copy(viewport = lastViewport ?: r.viewport, generation = r.generation + 1, delayMs = delayMs)
+    }
+
+    /**
+     * While the map is visible and the app in front: reload now (back from the background), then
+     * follow the shared `/events` stream and reload when new places land in view, or after a
+     * reconnect (events may have been missed). Returns when cancelled.
+     */
+    suspend fun followMapEvents() {
+        reloadPlaces()
+        events.events().collect { e ->
+            when (e) {
+                ServerEvent.Connected -> reloadPlaces(EVENT_DEBOUNCE_MS)
+                is ServerEvent.Places -> if (lastViewport?.boxes.orEmpty().any { it.intersects(e.bbox) }) reloadPlaces(EVENT_DEBOUNCE_MS)
+                ServerEvent.Unauthorized -> connection = Connection.Unauthorized
+                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate -> Unit
+            }
+        }
     }
 
     private suspend fun loadPlaces(req: PlacesRequest) {
         val client = api
         val vp = req.viewport
-        if (client == null || vp == null || connection is Connection.Unauthorized || connection is Connection.NotConfigured) {
-            zoomInHint = false
-            return
-        }
-        val bbox = vp.bbox
-        if (bbox == null || !bbox.withinApiLimit()) {
+        if (client == null || vp == null || connection is Connection.Unauthorized || connection is Connection.NotConfigured) return
+        val boxes = vp.boxes
+        if (boxes.isEmpty()) {
             places = emptyList(); truncated = false
-            zoomInHint = bbox != null
             return
         }
-        zoomInHint = false
         loadingPlaces = true
         try {
-            val result: PlacesResponse = remoteOrSaved({ client.inBbox(bbox, req.category) }, { offline.inBbox(bbox, req.category) })
+            // Any size works; the server answers with the best-known 1000.
+            val result: PlacesResponse = remoteOrSaved(
+                { AreaMerge.merge(boxes.map { client.inBbox(it, req.category) }) },
+                { AreaMerge.merge(boxes.map { offline.inBbox(it, req.category) }) },
+            )
             places = result.places
             truncated = result.truncated
             if (connection is Connection.Offline && !offlineMode) refreshConfig()
@@ -570,6 +593,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        const val CAMERA_DEBOUNCE_MS = 400L
+        const val EVENT_DEBOUNCE_MS = 300L
+
         fun userMessage(e: ApiException): String = when (e) {
             is ApiException.Unauthorized -> "This phone's token was revoked or is not valid."
             is ApiException.Offline -> "Can't reach the server. Check your connection."

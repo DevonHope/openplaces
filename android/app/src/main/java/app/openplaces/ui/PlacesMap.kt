@@ -141,7 +141,7 @@ fun PlacesMap(
                 val target = m.cameraPosition.target ?: return@addOnCameraIdleListener
                 idleCallback(
                     Viewport(
-                        bbox = Bbox.fromBounds(r.longitudeWest, r.latitudeSouth, r.longitudeEast, r.latitudeNorth),
+                        boxes = Bbox.covering(r.longitudeWest, r.latitudeSouth, r.longitudeEast, r.latitudeNorth),
                         center = LatLon(target.latitude, target.longitude),
                         zoom = m.cameraPosition.zoom,
                     )

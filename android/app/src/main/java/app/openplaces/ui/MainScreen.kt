@@ -80,6 +80,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.location.LocationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.PlaceSummary
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -112,6 +115,12 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     }
 
     BackHandler(enabled = vm.searchResults != null) { vm.closeResults() }
+
+    // While the map is visible and the app in front: reload on return, then follow /events.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.followMapEvents() }
+    }
 
     Box(Modifier.fillMaxSize()) {
         PlacesMap(
@@ -174,12 +183,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 .padding(bottom = 36.dp, start = 80.dp, end = 80.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val hint = when {
-                vm.zoomInHint -> "Zoom in to see places"
-                vm.truncated -> "Showing the ${vm.places.size} best-known places here. Zoom in for more."
-                else -> null
-            }
-            if (hint != null) MapHint(hint)
+            // Quiet: the best-known places are already on the map.
+            if (vm.truncated) MapHint("Zoom in to see more places")
             if (vm.loadingPlaces) {
                 Spacer(Modifier.size(6.dp))
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -474,8 +479,8 @@ private fun MapHint(text: String) {
         Text(
             text,
             color = MaterialTheme.colorScheme.inverseOnSurface,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
 }

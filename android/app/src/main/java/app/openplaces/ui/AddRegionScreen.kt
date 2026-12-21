@@ -161,5 +161,6 @@ private fun frameBbox(map: MapLibreMap, width: Int, height: Int, inset: Float): 
     if (width <= 0 || height <= 0) return null
     val nw = map.projection.fromScreenLocation(PointF(inset, inset))
     val se = map.projection.fromScreenLocation(PointF(width - inset, height - inset))
-    return Bbox.fromBounds(nw.longitude, se.latitude, se.longitude, nw.latitude)
+    // A frame across the antimeridian would be two boxes: not offered as a region.
+    return Bbox.covering(nw.longitude, se.latitude, se.longitude, nw.latitude).singleOrNull()
 }

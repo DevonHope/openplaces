@@ -10,8 +10,13 @@ they or a friend run.
 - Full-screen vector map (MapLibre). The style comes from the server's `/api/v1/config`;
   before a server is connected the app uses OpenFreeMap's public "liberty" style. Map
   credits are behind the ⓘ button on the map.
-- Places in view load when the camera stops moving (debounced, never on a timer), up to
-  1,000 at a time, and each one is drawn on the map as its own dot, coloured by kind (food,
+- Places in view load when the camera stops moving (debounced, never on a timer), at any
+  zoom: the server answers with the best-known 1,000 in view (a view across the
+  antimeridian is asked as two boxes and merged). When there are more, a quiet "Zoom in to
+  see more places" shows. The view also reloads when the app comes back to the front, and
+  while the map is open it follows the server's `/events` stream (one connection shared with
+  the regions screen): when new places land in view, or after a reconnect, it reloads
+  (debounced ~300 ms). Each place is drawn on the map as its own dot, coloured by kind (food,
   shops, health, nature, culture, travel, public, other) with its name beside it. Where names
   would overlap, the better-known place wins (the server's order is the rank), so zooming in
   shows more and more; from zoom 17 every known place has a dot even where names still
@@ -19,8 +24,7 @@ they or a friend run.
   don't show twice; labels use a font the style already serves, upright preferred. The open
   place is highlighted. A tap counts places within a finger's width (24 dp); if several sit
   on the same spot (a mall, a market hall) a list lets you pick. Same look and behaviour
-  from saved regions offline, and the same as the web map. Zoomed out past the server's
-  2° × 2° limit, the app shows "Zoom in to see places" instead of asking.
+  from saved regions offline, and the same as the web map.
 - **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
   server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
   are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
@@ -46,8 +50,9 @@ they or a friend run.
   an area (the frame shows its size in km and turns red past 50 km a side), name it, choose
   *Include reviews (slower)* (on by default) and confirm. The server then collects every
   place in it. While the regions screen is open (and the app is in front) it keeps one
-  `/events` stream open for live progress, reconnecting with a backoff (1 s doubling to
-  60 s) and closing when you leave the screen or the app goes to the background.
+  `/events` stream open for live progress (the same connection the map uses), reconnecting
+  with a backoff (1 s doubling to 60 s) and closing a few seconds after you leave the map and
+  regions screens or the app goes to the background.
 - **Saving a region on the phone.** *Save to phone* (later *Update*) streams
   `/regions/{id}/places` line by line into an on-device SQLite database and saves the map
   for that rectangle with MapLibre's offline manager (current style, zoom 0-14, at most
@@ -160,6 +165,7 @@ app/src/main/java/app/openplaces/
   data/ServerUrl.kt       server URL rules, token format, connect-link parsing
   data/Geo.kt             bbox maths, region size in km, search merging, GeoJSON, geo: links
   data/Sse.kt             Server-Sent Events parser and /events event types
+  data/EventHub.kt        the one shared /events connection and its status
   data/OfflineStore.kt    saved regions: NDJSON import, atomic swap, offline queries (SQL
                           behind a small SqlDb interface)
   data/AndroidSql.kt      SqlDb on android.database.sqlite (offline.db)

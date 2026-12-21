@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.Bbox
+import app.openplaces.data.LiveStatus
 import app.openplaces.data.Region
 import app.openplaces.data.RegionMath
 import app.openplaces.data.SavedRegion
@@ -143,7 +145,8 @@ private fun Header(vm: MainViewModel) {
             "Your server collects everything in a region; save it here to search and browse it without a connection.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        val live = when (val l = model.live) {
+        val status by vm.events.status.collectAsState()
+        val live = when (val l = status) {
             LiveStatus.Off -> null
             LiveStatus.Connecting -> "Connecting for live progress…"
             LiveStatus.Connected -> "Live progress on"

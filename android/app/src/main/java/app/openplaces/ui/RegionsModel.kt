@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import app.openplaces.data.ApiClient
 import app.openplaces.data.ApiException
 import app.openplaces.data.Bbox
+import app.openplaces.data.EventHub
+import app.openplaces.data.LiveStatus
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.Region
 import app.openplaces.data.SavedRegion
@@ -26,13 +28,6 @@ sealed interface SaveProgress {
     data class Map(val fraction: Float) : SaveProgress
 }
 
-sealed interface LiveStatus {
-    data object Off : LiveStatus
-    data object Connecting : LiveStatus
-    data object Connected : LiveStatus
-    data class Reconnecting(val seconds: Long) : LiveStatus
-}
-
 /**
  * "Download regions": the user's regions on the server, their copies on this phone, saving
  * and removing them, and live progress over `/events` while the screen is open.
@@ -40,6 +35,7 @@ sealed interface LiveStatus {
 class RegionsModel(
     private val scope: CoroutineScope,
     private val api: () -> ApiClient?,
+    private val hub: EventHub,
     private val store: OfflineStore,
     private val tiles: MapTiles,
     private val styleUrl: () -> String,
@@ -52,7 +48,6 @@ class RegionsModel(
     var saved by mutableStateOf<Map<Long, SavedRegion>>(emptyMap()); private set
     var listError by mutableStateOf<String?>(null); private set
     var loading by mutableStateOf(false); private set
-    var live by mutableStateOf<LiveStatus>(LiveStatus.Off); private set
     var bytesUsed by mutableLongStateOf(0L); private set
     val saving = mutableStateMapOf<Long, SaveProgress>()
     val saveErrors = mutableStateMapOf<Long, String>()
@@ -86,31 +81,20 @@ class RegionsModel(
         }
     }
 
-    /** Collects `/events` until cancelled (the screen leaves, or the app goes to the background). */
+    /** Follows the shared `/events` stream until cancelled (the screen leaves, or the app goes to the background). */
     suspend fun followEvents() {
-        val client = api() ?: return
-        live = LiveStatus.Connecting
-        var connectedBefore = false
-        try {
-            client.events().collect { e ->
-                when (e) {
-                    ServerEvent.Connected -> {
-                        live = LiveStatus.Connected
-                        // Events sent while we were disconnected are gone: catch up once.
-                        if (connectedBefore) refresh()
-                        connectedBefore = true
-                    }
-                    is ServerEvent.Disconnected -> live = LiveStatus.Reconnecting((e.retryInMs + 999) / 1000)
-                    ServerEvent.Unauthorized -> {
-                        live = LiveStatus.Off
-                        onUnauthorized()
-                    }
-                    is ServerEvent.RegionUpdate -> onRegion(e.region)
-                    is ServerEvent.Places -> Unit // the map is not on screen here
+        var connectedBefore = hub.status.value == LiveStatus.Connected
+        hub.events().collect { e ->
+            when (e) {
+                ServerEvent.Connected -> {
+                    // Events sent while we were disconnected are gone: catch up once.
+                    if (connectedBefore) refresh()
+                    connectedBefore = true
                 }
+                ServerEvent.Unauthorized -> onUnauthorized()
+                is ServerEvent.RegionUpdate -> onRegion(e.region)
+                is ServerEvent.Disconnected, is ServerEvent.Places -> Unit
             }
-        } finally {
-            live = LiveStatus.Off
         }
     }
 

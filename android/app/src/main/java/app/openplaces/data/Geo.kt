@@ -14,27 +14,55 @@ data class Bbox(val minLon: Double, val minLat: Double, val maxLon: Double, val 
     val width get() = maxLon - minLon
     val height get() = maxLat - minLat
 
-    /** The API refuses boxes over 2° × 2°. */
-    fun withinApiLimit() = width > 0 && height > 0 && width <= MAX_SPAN && height <= MAX_SPAN
-
     fun toParam() = listOf(minLon, minLat, maxLon, maxLat).joinToString(",") { ApiClient.coord(it) }
 
-    companion object {
-        const val MAX_SPAN = 2.0
+    fun intersects(o: Bbox) = minLon <= o.maxLon && maxLon >= o.minLon && minLat <= o.maxLat && maxLat >= o.minLat
 
+    companion object {
         /**
-         * From the map's visible region. Returns null when the view crosses the antimeridian
-         * (west > east), which the API's box cannot express.
+         * The boxes covering what the map shows, within ±180/±90 as the API wants. A view across
+         * the antimeridian (or with longitudes past ±180, as a wrapped world gives) becomes two
+         * boxes, one each side; a view all the way round becomes the whole world. Accepts both
+         * ways of writing a view across the antimeridian: east < west (179.5 to -179.5) and
+         * east past 180 (179.5 to 180.5). Empty when the view has no width or height.
          */
-        fun fromBounds(west: Double, south: Double, east: Double, north: Double): Bbox? {
-            if (west > east) return null
-            return Bbox(
-                r6(west.coerceIn(-180.0, 180.0)), r6(south.coerceIn(-90.0, 90.0)),
-                r6(east.coerceIn(-180.0, 180.0)), r6(north.coerceIn(-90.0, 90.0)),
-            )
+        fun covering(west: Double, south: Double, east0: Double, north: Double): List<Bbox> {
+            val s = r6(south.coerceIn(-90.0, 90.0))
+            val n = r6(north.coerceIn(-90.0, 90.0))
+            val east = if (east0 < west) east0 + 360.0 else east0
+            if (n <= s || east <= west) return emptyList()
+            if (east - west >= 360.0) return listOf(Bbox(-180.0, s, 180.0, n))
+            val w = r6(wrap(west))
+            var e = r6(wrap(east))
+            if (e == -180.0) e = 180.0 // the right edge exactly on the antimeridian
+            return if (w < e) {
+                listOf(Bbox(w, s, e, n))
+            } else {
+                listOfNotNull(
+                    Bbox(w, s, 180.0, n).takeIf { w < 180.0 },
+                    Bbox(-180.0, s, e, n).takeIf { e > -180.0 },
+                )
+            }
         }
 
+        /** Longitude into [-180, 180). */
+        fun wrap(lon: Double): Double = ((lon + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+
         private fun r6(v: Double) = round(v * 1e6) / 1e6
+    }
+}
+
+/** Places for a view made of several boxes (across the antimeridian), as one answer. */
+object AreaMerge {
+    /**
+     * Each answer is ordered best known first (most reviews); the merged one is too, each place
+     * once, cut to [limit]. Truncated if any part was, or the cut dropped some.
+     */
+    fun merge(parts: List<PlacesResponse>, limit: Int = 1000): PlacesResponse {
+        if (parts.size == 1) return parts[0]
+        val seen = HashSet<Long>()
+        val all = parts.flatMap { it.places }.filter { seen.add(it.id) }.sortedByDescending { it.reviewCount }
+        return PlacesResponse(all.take(limit), truncated = parts.any { it.truncated } || all.size > limit)
     }
 }
 
