@@ -72,7 +72,7 @@ function addToMap() {
   map.addLayer({ id: "shared-mobility-chosen", type: "circle", source: "shared-mobility", filter: ["==", ["get", "key"], open?.key ?? ""], layout: { visibility: "none" },
     paint: { "circle-radius": 24, "circle-color": "#dc2626", "circle-opacity": 0.25, "circle-stroke-color": "#dc2626", "circle-stroke-width": 2 } }, ctx.before);
   map.addLayer({ id: "shared-mobility-marks", type: "symbol", source: "shared-mobility", layout: { visibility: "none",
-    "icon-image": ["get", "image"], "icon-anchor": ["coalesce", ["get", "anchor"], "center"], "icon-allow-overlap": true, "icon-ignore-placement": true, "symbol-sort-key": ["get", "n"] } }, ctx.before);
+    "icon-image": ["get", "image"], "icon-anchor": ["coalesce", ["get", "anchor"], "center"], "icon-allow-overlap": true, "symbol-sort-key": ["get", "n"] } }); // on top: place names make room for the numbers
 }
 
 function features() {

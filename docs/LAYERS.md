@@ -111,7 +111,8 @@ set of classes and one licence. City datasets differ in format, classes and term
 
 - Web: one module per layer in `server/internal/web/static/layers/`, registered in `index.js`,
   which documents the interface. Everything is re-added when the base style changes.
-- Map layers go under the places (`ctx.before`); ids start with the layer's id. A click where
+- Areas, lines and rings go under the places (`ctx.before`). Markers of a layer somebody switched
+  on go on top without `icon-ignore-placement`, so place names make room for them. Map layer ids start with the layer's id. A click where
   `ctx.placesAt` finds a place belongs to the place.
 - Live data comes over the page's one event stream (`ctx.on`), never by a timer or a second stream.
 - `contributions.js` (Notes and photos) is a small complete example.

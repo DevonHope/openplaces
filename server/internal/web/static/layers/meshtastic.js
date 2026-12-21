@@ -49,8 +49,8 @@ function add(m, c) {
   under({ id: AREA, type: "fill", source: AREA, paint: { "fill-color": "#7c3aed", "fill-opacity": 0.12, "fill-outline-color": "#7c3aed" } });
   under({ id: LINKS, type: "line", source: LINKS, paint: { "line-color": "#7c3aed", "line-width": 1.5, "line-opacity": 0.7, "line-dasharray": [3, 2] } });
   under({ id: SPOT, type: "circle", source: SPOT, paint: { "circle-radius": 14, "circle-color": "#7c3aed", "circle-opacity": 0.25, "circle-stroke-width": 2, "circle-stroke-color": "#7c3aed" } });
-  under({ id: NODES, type: "symbol", source: NODES,
-    layout: { "icon-image": ["concat", ID + "-", ["get", "kind"], "-", ["get", "status"]], "icon-allow-overlap": true, "icon-ignore-placement": true,
+  map.addLayer({ id: NODES, type: "symbol", source: NODES,
+    layout: { "icon-image": ["concat", ID + "-", ["get", "kind"], "-", ["get", "status"]], "icon-allow-overlap": true, // on top: place names make room
       "text-field": ["step", ["zoom"], "", 10, ["get", "short"], 14, ["get", "long"]], "text-font": ctx.font, "text-size": 11, "text-optional": true,
       "text-anchor": "top", "text-offset": [0, 0.9], "text-max-width": 9, "symbol-sort-key": ["-", 0, ["get", "rank"]] },
     paint: { "text-color": "#4c1d95", "text-halo-color": "#fff", "text-halo-width": 1.6 } });
