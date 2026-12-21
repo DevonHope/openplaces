@@ -67,7 +67,15 @@ docker compose up -d --build
    anything is stored for showing. Members of the groups in `ADMIN_GROUPS` can delete anybody's.
    Limits are in `.env`. Your reverse proxy needs no larger request limit: files arrive in
    pieces of at most 1 MiB, which also fits nginx's default (`client_max_body_size 1m`).
-5. **The app.** Build and publish the APK to your portal with
+5. **OpenStreetMap places** (optional, recommended). They confirm the collected places, fill in
+   missing phone numbers, websites and hours, and add what was not found: parks, lakes,
+   town halls, public toilets, small shops. See [docs/OSM.md](docs/OSM.md):
+
+   ```bash
+   docker compose exec openplaces openplaces osm-import -name "My city" \
+     -extract https://download.bbbike.org/osm/bbbike/London/London.osm.pbf
+   ```
+6. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
@@ -112,5 +120,6 @@ Keep instances private (that is why sign-in is required) and don't publish scrap
 
 [GNU AGPL-3.0](LICENSE). If you run a modified server for other people, offer them its source
 (set `SOURCE_URL`). The scraper is a separate MIT-licensed project, run as its own container.
-Map data © OpenStreetMap contributors; default tiles by [OpenFreeMap](https://openfreemap.org).
+Map data and places from OpenStreetMap © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+available under the Open Database License; default tiles by [OpenFreeMap](https://openfreemap.org).
 Mesh node data from [MeshMap.net](https://meshmap.net/), via [Meshtastic](https://meshtastic.org/)'s public MQTT server.

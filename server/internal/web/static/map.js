@@ -3,6 +3,7 @@
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { layers } from "/static/layers/index.js";
 import { contributions } from "/static/contributions.js";
+import { osmSection } from "/static/osm.js";
 
 {
   const API = "/web/api/v1";
@@ -71,7 +72,7 @@ import { contributions } from "/static/contributions.js";
     ["food", "#c2410c", /restaurant|cafe|café|coffee|bakery|bar\b|pub\b|food|pizza|dessert|ice cream|tea|deli|diner|bistro|grill|steak|sushi/i],
     ["shop", "#1d4ed8", /store|shop|market|mall|supplier|dealer|boutique|florist|butcher|wholesaler|grocer/i],
     ["health", "#be123c", /hospital|clinic|doctor|dent|pharmac|medical|physio|optom|veterinar|health|therap|chiro/i],
-    ["nature", "#15803d", /park\b|garden|playground|trail|beach|nature|field|zoo|lake|river|pond/i],
+    ["nature", "#15803d", /park\b|garden|playground|trail|beach|nature|field|zoo|lake|river|pond|creek|bay\b|island|woods|wetland|reservoir|recreation ground/i],
     ["culture", "#7e22ce", /museum|gallery|theat|cinema|library|attraction|venue|church|mosque|temple|synagogue|monument|art\b/i],
     ["travel", "#0369a1", /station|airport|parking|hotel|hostel|bus\b|transit|charging|gas|rental/i],
     ["public", "#475569", /government|office|school|college|university|police|fire|city hall|court|embassy|bank|atm|post/i],
@@ -96,7 +97,7 @@ import { contributions } from "/static/contributions.js";
     // The base map's own shop symbols would show the same places twice.
     for (const l of style) if (l["source-layer"] === "poi" && !/transit/.test(l.id)) map.setLayoutProperty(l.id, "visibility", "none");
     for (const [kind, color] of KINDS) map.addImage("dot-" + kind, dot(color), { pixelRatio: 2 });
-    map.addSource("places", { type: "geojson", data: empty() });
+    map.addSource("places", { type: "geojson", data: empty(), attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>' });
     const color = ["match", ["get", "kind"], ...KINDS.slice(0, -1).flatMap(([k, c]) => [k, c]), KINDS.at(-1)[1]];
     const image = ["concat", "dot-", ["get", "kind"]];
     map.addLayer({ id: "places-all", type: "symbol", source: "places", minzoom: ALL_ZOOM,
@@ -244,7 +245,7 @@ import { contributions } from "/static/contributions.js";
       if (stored.length) { lastResults = stored; showResults(); fit(stored); }
       $("searching").textContent = "Searching live…";
       const fresh = (await live).places;
-      const ids = new Set(fresh.map((p) => p.id));
+      const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
       lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];
       // Don't pull the page away from someone already reading a place.
       if (detail.hidden) { showResults(); if (fresh.length) fit(fresh); }
@@ -358,6 +359,8 @@ import { contributions } from "/static/contributions.js";
       }
       out.push(s);
     }
+    const osm = osmSection(p, { el, link });
+    if (osm) out.push(osm);
     const src = p.links?.source && link(p.links.source, "View the original listing");
     out.push(el("section", { class: "sub" }, src, el("div", { text: "Updated " + p.updatedAt.slice(0, 10) })));
     return out;

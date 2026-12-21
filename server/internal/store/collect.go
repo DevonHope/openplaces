@@ -178,12 +178,13 @@ func (s *Store) withProgress(ctx context.Context, r *Region) error {
 		return err
 	}
 	var looked int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*), count(detail_at) FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
-		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon).Scan(&r.PlaceCount, &looked); err != nil {
+	var listed int // OSM's own places have no listing to open
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE source<>'osm'), count(detail_at) FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
+		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon).Scan(&r.PlaceCount, &listed, &looked); err != nil {
 		return err
 	}
 	if r.Details {
-		r.DetailsDone, r.DetailsTotal = looked, r.PlaceCount
+		r.DetailsDone, r.DetailsTotal = looked, listed
 	}
 	return nil
 }
@@ -364,7 +365,7 @@ type Listing struct {
 // NeedDetails lists places in b that were not opened in detail since the given time.
 func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit int) ([]Listing, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places
-		WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND coalesce(detail_at,0) < ? ORDER BY review_count DESC LIMIT ?`,
+		WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND coalesce(detail_at,0) < ? AND source<>'osm' ORDER BY review_count DESC LIMIT ?`,
 		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon, since.Unix(), limit)
 	if err != nil {
 		return nil, err
@@ -396,19 +397,14 @@ func (s *Store) MarkDetailed(ctx context.Context, ids []int64, at time.Time) err
 
 // EachInBBox calls f with every place in b, in full.
 func (s *Store) EachInBBox(ctx context.Context, b BBox, f func(Place) error) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+summaryCols+`, p.detail, p.updated_at FROM places p
-		WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
+	rows, err := s.db.QueryContext(ctx, placeQuery+`WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var detail string
-		var p Place
-		if p.Summary, err = scanSummary(rows, &detail, &p.UpdatedAt); err != nil {
-			return err
-		}
-		if err := json.Unmarshal([]byte(detail), &p.Detail); err != nil {
+		p, err := placeOf(rows)
+		if err != nil {
 			return err
 		}
 		if err := f(p); err != nil {

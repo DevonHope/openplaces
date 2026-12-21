@@ -87,5 +87,6 @@ because the public server filters them out.
 - Browsers and phones talk to our server, not to the data's source, so a source sees one server
   instead of every user. Map tiles are the exception.
 - Each source is credited on the map while its layer shows.
+- Places from OpenStreetMap are part of the places, not a layer: see [OSM.md](OSM.md).
 - Data stays separate from Google-sourced places in the database, with its source recorded, so
   licences (such as ODbL) stay clear.

@@ -148,7 +148,7 @@ moving (debounced), not on a timer.
 | `category` | no | category name (case-insensitive; matches any of a place's categories) |
 | `limit` | no | 1–1000, default 500 |
 
-Ordered by review count, highest first, so a truncated answer still shows the
+Ordered by `prominence`, highest first, so a truncated answer still shows the
 best-known places.
 
 ```json
@@ -157,11 +157,15 @@ best-known places.
 
 ### `GET /api/v1/places/{id}`
 
-One place in full (`Place`). `id` is the integer from a `PlaceSummary`.
+One place in full (`Place`). `id` is the integer from a `PlaceSummary`. Ids are up to 2^53:
+use a 64-bit integer. The `id` in the answer can differ from the one asked for: when a place
+known only from OpenStreetMap turns out to be a listed place, its old id leads to the listed one.
+Store the new id then. 404 when a place is gone (for example, deleted in OpenStreetMap).
 
 ### `GET /api/v1/categories`
 
-Most common categories, for quick-filter chips.
+Most common categories, for quick-filter chips. Minor places (a playground, a small office)
+count in `count` but not for the order.
 
 | Param | Required | Notes |
 |---|---|---|
@@ -348,9 +352,22 @@ and send it with `PUT /api/v1/media/{id}/thumb` (raw JPEG, PNG or WebP, at most 
   "rating": 4.6,
   "reviewCount": 1505,
   "priceRange": null,
-  "thumbnail": "https://…"
+  "thumbnail": "https://…",
+  "prominence": 1505,
+  "sources": ["google", "osm"],
+  "osmPlaceId": 1000000000492
 }
 ```
+
+`prominence` says how well known a place is, on the scale of review counts. It is
+`reviewCount`, or more for places OpenStreetMap knows to be large or important: a big park,
+lake or town hall ranks with places that have thousands of reviews. Rank markers by it,
+offline too; by `reviewCount`, parks and town halls would come last.
+
+`sources` says who knows the place: `["google"]`, `["google", "osm"]` (confirmed by
+OpenStreetMap) or `["osm"]` (only there: no rating, reviews or photos). `osmPlaceId` is
+`null` unless both know it; it is the id under which the place was listed while only
+OpenStreetMap had it. A client that holds a place with that id should replace it.
 
 `category`, `address`, `rating`, `priceRange` and `thumbnail` may be `null`; `reviewCount` is 0 when unknown.
 
@@ -384,10 +401,37 @@ Everything in PlaceSummary, plus:
     "orderOnline": [{"source": "example.com", "url": "https://…"}]
   },
   "owner": {"name": "…", "url": "https://…"},
-  "updatedAt": "2026-12-21T17:30:00Z"
+  "updatedAt": "2026-12-21T17:30:00Z",
+  "osm": {
+    "id": "way/123",
+    "url": "https://www.openstreetmap.org/way/123",
+    "name": "Example Café",
+    "otherNames": ["Café Exemple"],
+    "updatedAt": "2025-03-02T10:00:00Z",
+    "checkedAt": "2025-03-01",
+    "distance": 12,
+    "openingHours": "Mo-Su 10:30-17:00",
+    "area": null,
+    "filled": ["website", "about.accessibility"],
+    "differs": [{"field": "phone", "value": "+44 20 7946 0001"}]
+  }
 }
 ```
 
+- `osm` is `null` when OpenStreetMap does not know the place. Otherwise:
+  - `filled` lists the fields of this answer that the listing lacked and OpenStreetMap
+    supplied: `address`, `phone`, `website`, `description`, `emails`, `hours`, and
+    `about.<group id>`. Empty when the whole place comes from OpenStreetMap.
+  - `differs` lists what OpenStreetMap says differently (`name`, `address`, `phone`, `website`,
+    `hours`). The place keeps the listing's value; show both. `hours` is in the
+    [opening_hours](https://wiki.openstreetmap.org/wiki/Key:opening_hours) notation.
+  - `updatedAt` is its last edit there, `checkedAt` (or `null`) the day somebody checked it on site.
+  - `distance` in metres between the two positions, `null` for places only in OpenStreetMap.
+  - `openingHours` is the original text, also when it was too special to fill `hours`.
+  - `area` in m² for parks, lakes and the like, else `null`.
+  - **Attribution is required** wherever `osm` data shows, offline too: "© OpenStreetMap
+    contributors", linked to `https://www.openstreetmap.org/copyright`, and `url` as the source.
+- For places only in OpenStreetMap, `updatedAt` is the last edit there and `links.source` is `null`.
 - `hours` is ordered Monday → Sunday and lists only the days the source gave.
   Hour strings are shown as given (they may contain narrow no-break spaces).
 - `status` is a free-text line from the source (often a short tagline, sometimes

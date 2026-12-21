@@ -14,6 +14,9 @@ type Summary struct {
 	ReviewCount int      `json:"reviewCount"`
 	PriceRange  *string  `json:"priceRange"`
 	Thumbnail   *string  `json:"thumbnail"`
+	Prominence  int      `json:"prominence"` // how well known, on the scale of review counts
+	Sources     []string `json:"sources"`    // google, osm or both
+	OSMPlaceID  *int64   `json:"osmPlaceId"` // id of the OSM place that this one absorbed
 }
 
 type Detail struct {
@@ -38,7 +41,8 @@ type Detail struct {
 type Place struct {
 	Summary
 	Detail
-	UpdatedAt string `json:"updatedAt"`
+	UpdatedAt string   `json:"updatedAt"`
+	OSM       *OSMInfo `json:"osm"`
 }
 
 type DayHours struct {
