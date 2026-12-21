@@ -1,6 +1,7 @@
 // OpenPlaces web map. Every piece of place data is put on the page with
 // textContent or checked http(s) URLs, never as HTML.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
+import { layers } from "/static/layers/index.js";
 
 {
   const API = "/web/api/v1";
@@ -40,38 +41,19 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
     const cfg = await get("/config");
     map = new maplibregl.Map({
       container: "map", style: cfg.mapStyleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat],
-      zoom: cfg.defaultZoom, attributionControl: { compact: true },
+      zoom: cfg.defaultZoom, hash: true, attributionControl: { compact: true },
     });
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");
+    map.on("style.load", decorate);
     map.on("load", () => {
-      // Label with a font the style already uses: tile hosts only serve their own fonts.
-      const font = map.getStyle().layers.map((l) => l.layout?.["text-font"]).find((f) => Array.isArray(f)) || ["Noto Sans Regular"];
-      map.addSource("places", { type: "geojson", data: empty(), cluster: true, clusterRadius: 40, clusterMaxZoom: 15 });
-      map.addLayer({ id: "clusters", type: "circle", source: "places", filter: ["has", "point_count"],
-        paint: { "circle-color": "#0f766e", "circle-opacity": 0.85, "circle-radius": ["step", ["get", "point_count"], 14, 20, 18, 100, 24] } });
-      map.addLayer({ id: "cluster-count", type: "symbol", source: "places", filter: ["has", "point_count"],
-        layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 12, "text-font": font }, paint: { "text-color": "#fff" } });
-      map.addLayer({ id: "place", type: "circle", source: "places", filter: ["!", ["has", "point_count"]],
-        paint: { "circle-color": ["case", ["boolean", ["get", "selected"], false], "#dc2626", "#0f766e"],
-                 "circle-radius": 7, "circle-stroke-width": 2, "circle-stroke-color": "#fff" } });
-      map.addLayer({ id: "place-label", type: "symbol", source: "places", filter: ["!", ["has", "point_count"]], minzoom: 15,
-        layout: { "text-field": ["get", "name"], "text-size": 12, "text-offset": [0, 1.1], "text-anchor": "top", "text-optional": true, "text-font": font },
-        paint: { "text-halo-color": "#fff", "text-halo-width": 1.5 } });
-      map.on("click", "place", (e) => openPlace(e.features[0].properties.id));
-      map.on("click", "clusters", async (e) => {
-        const f = e.features[0];
-        const z = await map.getSource("places").getClusterExpansionZoom(f.properties.cluster_id);
-        map.easeTo({ center: f.geometry.coordinates, zoom: z });
-      });
-      for (const id of ["place", "clusters"]) {
-        map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
-        map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
-      }
+      map.on("click", clicked);
+      map.on("mousemove", (e) => (map.getCanvas().style.cursor = placesAt(e.point, 4).length ? "pointer" : ""));
       map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
       listen();
       viewChanged();
     });
+    layerSwitches();
     loadCategories();
   }
 
@@ -79,13 +61,97 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
   let selectedId = null;
   let visible = [];
 
+  // ---------------------------------------------------------------- places on the map
+  // Every place is its own marker with its name. Where they would overlap, the
+  // better known one wins, so zooming in shows more; from ALL_ZOOM on every known
+  // place has a marker, and only names still give way to each other.
+  const ALL_ZOOM = 17;
+  const KINDS = [
+    ["food", "#c2410c", /restaurant|cafe|café|coffee|bakery|bar\b|pub\b|food|pizza|dessert|ice cream|tea|deli|diner|bistro|grill|steak|sushi/i],
+    ["shop", "#1d4ed8", /store|shop|market|mall|supplier|dealer|boutique|florist|butcher|wholesaler|grocer/i],
+    ["health", "#be123c", /hospital|clinic|doctor|dent|pharmac|medical|physio|optom|veterinar|health|therap|chiro/i],
+    ["nature", "#15803d", /park\b|garden|playground|trail|beach|nature|field|zoo|lake|river|pond/i],
+    ["culture", "#7e22ce", /museum|gallery|theat|cinema|library|attraction|venue|church|mosque|temple|synagogue|monument|art\b/i],
+    ["travel", "#0369a1", /station|airport|parking|hotel|hostel|bus\b|transit|charging|gas|rental/i],
+    ["public", "#475569", /government|office|school|college|university|police|fire|city hall|court|embassy|bank|atm|post/i],
+    ["other", "#0f766e", /./],
+  ];
+  const kindOf = (p) => (KINDS.find(([, , re]) => re.test(p.category || "")) || KINDS.at(-1))[0];
+
+  function dot(color) { // drawn at double size for sharp screens
+    const c = document.createElement("canvas");
+    c.width = c.height = 36;
+    const g = c.getContext("2d");
+    for (const [radius, fill] of [[16, "#fff"], [12.5, color], [4.5, "#fff"]]) { g.beginPath(); g.arc(18, 18, radius, 0, 7); g.fillStyle = fill; g.fill(); }
+    return g.getImageData(0, 0, 36, 36);
+  }
+
+  // Adds everything of ours to a freshly loaded base style.
+  function decorate() {
+    const style = map.getStyle().layers;
+    // Label with a font the style already uses: tile hosts only serve their own fonts.
+    const fonts = style.map((l) => l.layout?.["text-font"]).filter((f) => Array.isArray(f) && typeof f[0] === "string");
+    const font = fonts.find((f) => !/italic|oblique/i.test(f[0])) || fonts[0] || ["Noto Sans Regular"];
+    // The base map's own shop symbols would show the same places twice.
+    for (const l of style) if (l["source-layer"] === "poi" && !/transit/.test(l.id)) map.setLayoutProperty(l.id, "visibility", "none");
+    for (const [kind, color] of KINDS) map.addImage("dot-" + kind, dot(color), { pixelRatio: 2 });
+    map.addSource("places", { type: "geojson", data: empty() });
+    const color = ["match", ["get", "kind"], ...KINDS.slice(0, -1).flatMap(([k, c]) => [k, c]), KINDS.at(-1)[1]];
+    const image = ["concat", "dot-", ["get", "kind"]];
+    map.addLayer({ id: "places-all", type: "symbol", source: "places", minzoom: ALL_ZOOM,
+      layout: { "icon-image": image, "icon-allow-overlap": true, "icon-ignore-placement": true, "symbol-sort-key": ["-", 0, ["get", "rank"]] } });
+    map.addLayer({ id: "places", type: "symbol", source: "places",
+      layout: { "icon-image": image, "text-field": ["get", "name"], "text-font": font, "text-size": ["interpolate", ["linear"], ["zoom"], 12, 11, 17, 13],
+        "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.85, "text-justify": "auto", "text-max-width": 9,
+        "icon-padding": 1, "text-padding": 2, "symbol-sort-key": ["get", "rank"] },
+      paint: { "text-color": color, "text-halo-color": "#fff", "text-halo-width": 1.6 } });
+    map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
+      paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
+    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel }); l.show(map, isOn(l)); }
+    draw();
+  }
+
   function draw() {
-    const src = map.getSource("places");
-    if (!src) return;
-    src.setData({ type: "FeatureCollection", features: visible.map((p) => ({
+    map.getSource("places")?.setData({ type: "FeatureCollection", features: visible.map((p, i) => ({
       type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
-      properties: { id: p.id, name: p.name, selected: p.id === selectedId },
+      properties: { id: p.id, name: p.name, kind: kindOf(p), rank: i }, // the server sends the best known first
     })) });
+    if (map.getLayer("places-selected")) map.setFilter("places-selected", ["==", ["get", "id"], selectedId ?? -1]);
+  }
+
+  function placesAt(pt, reach) {
+    const found = map.queryRenderedFeatures([[pt.x - reach, pt.y - reach], [pt.x + reach, pt.y + reach]], { layers: ["places-selected", "places", "places-all"].filter((l) => map.getLayer(l)) });
+    return [...new Set(found.map((f) => f.properties.id))];
+  }
+
+  function clicked(e) {
+    const ids = placesAt(e.point, 4);
+    if (ids.length === 1) return openPlace(ids[0]);
+    if (!ids.length) return;
+    // Several places on one spot, as in a mall: let the user pick.
+    lastResults = visible.filter((p) => ids.includes(p.id));
+    showResults();
+  }
+
+  // ---------------------------------------------------------------- optional layers
+  const isOn = (l) => { const v = localStorage.getItem("layer." + l.id); return v === null ? !!l.on : v === "1"; };
+
+  function layerSwitches() {
+    if (!layers.length) return;
+    $("layers").hidden = false;
+    for (const l of layers) {
+      const box = el("input", { type: "checkbox" });
+      box.checked = isOn(l);
+      box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); l.show(map, box.checked); });
+      $("layers").append(el("label", {}, box, " " + l.label));
+    }
+  }
+
+  function panel(nodes) {
+    const back = el("button", { class: "back", type: "button", text: "← Close" });
+    back.addEventListener("click", () => (detail.hidden = true));
+    results.hidden = true; detail.hidden = false;
+    detail.replaceChildren(back, ...nodes);
   }
 
   // Runs when the camera stops moving (event-driven, never on a timer).
@@ -99,9 +165,9 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
     inflight = new AbortController();
     const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((x) => x.toFixed(5)).join(",");
     try {
-      const r = await get(`/places/in-bbox?bbox=${bbox}&limit=800${category ? "&category=" + encodeURIComponent(category) : ""}`, inflight.signal);
+      const r = await get(`/places/in-bbox?bbox=${bbox}&limit=1000${category ? "&category=" + encodeURIComponent(category) : ""}`, inflight.signal);
       visible = r.places;
-      hint.textContent = r.truncated ? "Showing the best-known places here; zoom in for more." : "";
+      hint.textContent = r.truncated ? "Zoom in to see more places." : "";
       draw();
     } catch (e) { if (e.name !== "AbortError") hint.textContent = "Couldn't load places: " + e.message; }
   }

@@ -44,6 +44,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] "Open now" from hours + time zone; filter by it
 - [ ] Favourites and lists per user (server-side), shown in app and web map
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
+- [ ] Layers: base map choice, terrain, transit lines and stops ([plan](docs/LAYERS.md))
 - [ ] App: dark map style, recent searches, accessibility pass, translations
 
 ## Phase 3: maps-app parity

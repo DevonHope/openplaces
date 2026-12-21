@@ -61,6 +61,8 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .panel { width: min(400px, 100%); overflow-y: auto; background: var(--card); border-right: 1px solid var(--line); padding: 0.75rem 1rem; }
 .map { flex: 1; }
 .search input { width: 100%; }
+.layers { border: 1px solid var(--line); border-radius: 10px; margin: 0.6rem 0; padding: 0.3rem 0.7rem 0.5rem; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; font-size: 0.9rem; }
+.layers[hidden] { display: none; }
 .panel .hint { margin: 0.3rem 0; }
 .panel .hint:empty { display: none; }
 .results { list-style: none; padding: 0; margin: 0.5rem 0; }
