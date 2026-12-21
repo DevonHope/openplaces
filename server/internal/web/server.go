@@ -40,6 +40,9 @@ type Config struct {
 	DefaultCenter *[2]float64
 	DefaultZoom   float64
 	SourceURL     string
+	// Notes, photos and videos.
+	AdminGroups                               []string
+	MediaFileMax, MediaUserMax, MediaTotalMax int64
 }
 
 // ConfigFromEnv reads settings from the environment (see .env.example).
@@ -77,7 +80,8 @@ func ConfigFromEnv() (Config, error) {
 		}
 		c.DefaultZoom = z
 	}
-	return c, nil
+	err = contribFromEnv(&c)
+	return c, err
 }
 
 func env(k, def string) string {
@@ -108,6 +112,7 @@ type Server struct {
 	proxies *proxyAllowList
 	limiter *limiter
 	pages   *pages
+	contrib *contrib
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -115,7 +120,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg}, nil
+	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -149,6 +154,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/regions/{id}/places", mount.wrap(s.apiRegionPlaces))
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes", mount.wrap(s.apiMeshNodes))
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes/{id}", mount.wrap(s.apiMeshNode))
+		s.contribRoutes(mux, mount.prefix, mount.wrap, mount.post)
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })
@@ -203,7 +209,7 @@ func (s *Server) sessionAuth(h handler) http.Handler {
 			http.Error(w, "Not signed in.", http.StatusUnauthorized)
 			return
 		}
-		h(w, r, user)
+		h(w, s.withAdmin(r), user)
 	})
 }
 

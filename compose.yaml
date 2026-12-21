@@ -31,6 +31,10 @@ services:
       - DEFAULT_CENTER=${DEFAULT_CENTER:-}
       - DEFAULT_ZOOM=${DEFAULT_ZOOM:-12}
       - SOURCE_URL=${SOURCE_URL:-}
+      - ADMIN_GROUPS=${ADMIN_GROUPS:-}
+      - MEDIA_MAX_FILE_MB=${MEDIA_MAX_FILE_MB:-300}
+      - MEDIA_MAX_USER_MB=${MEDIA_MAX_USER_MB:-5000}
+      - MEDIA_MAX_TOTAL_MB=${MEDIA_MAX_TOTAL_MB:-50000}
     read_only: true
     security_opt:
       - no-new-privileges:true

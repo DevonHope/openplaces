@@ -62,7 +62,12 @@ docker compose up -d --build
    traffic through a VPN container (e.g. [gluetun](https://github.com/qdm12/gluetun)), set
    `SCRAPER_NETWORK_MODE=container:gluetun`. You can also import files made with the scraper
    yourself: `openplaces import FILE...`.
-4. **The app.** Build and publish the APK to your portal with
+4. **Notes, photos and videos.** Signed-in people can add them to places, for everyone on the
+   server or only for themselves. Location, camera details and other metadata are removed before
+   anything is stored for showing. Members of the groups in `ADMIN_GROUPS` can delete anybody's.
+   Limits are in `.env`. Your reverse proxy needs no larger request limit: files arrive in
+   pieces of at most 1 MiB, which also fits nginx's default (`client_max_body_size 1m`).
+5. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
@@ -71,8 +76,19 @@ and run `docker compose pull && docker compose up -d`.
 
 ### Backups
 
-Everything lives in `DATA_PATH` (default `./data`): `openplaces.db` (places and device keys),
-and `downloads/` (the published APK). Back up the Android signing key too (`~/.config/openplaces/keystore`).
+Everything lives in `DATA_PATH` (default `./data`): `openplaces.db` (places, device keys, and
+people's notes), `media/` (their photos and videos) and `downloads/` (the published APK).
+Notes, photos and videos can't be collected again, so back up both, the database first:
+
+```bash
+sqlite3 data/openplaces.db ".backup '/backup/openplaces.db'"   # safe while the server runs
+rsync -a --delete --exclude incoming/ data/media/ /backup/media/
+```
+
+In this order, every photo the saved database lists is in the copy, unless it was deleted in
+between. `media/incoming/` holds unfinished uploads, whose originals can still contain a location;
+leave it out. To restore, stop the server and put both back.
+ Back up the Android signing key too (`~/.config/openplaces/keystore`).
 
 ## Development
 

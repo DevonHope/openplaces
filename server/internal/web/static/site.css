@@ -80,6 +80,13 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .detail .photos img { height: 110px; border-radius: 8px; }
 .detail .review { margin-bottom: 0.8rem; }
 .detail .review p { margin: 0.2rem 0; white-space: pre-line; }
+.detail .photos figure { margin: 0; flex: none; }
+.detail .photos video { height: 170px; max-width: 320px; border-radius: 8px; background: #000; }
+.contributions textarea, .contributions select { font: inherit; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+.contributions textarea { width: 100%; resize: vertical; }
+.contributions input[type="file"] { width: 100%; font-size: 0.85rem; margin: 0.3rem 0; }
+.contributions .row { display: flex; gap: 0.6rem; align-items: center; margin: 0.2rem 0 0.4rem; }
+.textbtn { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
 .detail .bar { display: flex; align-items: center; gap: 0.4rem; font-size: 0.85rem; }
 .detail .bar i { display: block; height: 7px; background: var(--accent); border-radius: 4px; }
 .detail .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0; }

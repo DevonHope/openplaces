@@ -134,6 +134,7 @@ func serve() error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		col.Start(ctx)
+		srv.Start(ctx)
 		// Event streams never end by themselves; tie them to ctx so shutdown is quick.
 		hs.BaseContext = func(net.Listener) context.Context { return ctx }
 		go func() {

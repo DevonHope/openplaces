@@ -28,6 +28,8 @@ Errors use HTTP status codes with a body `{"error": "<message>"}`:
 | 404 | no such place / no APK published |
 | 429 | rate limited (see `Retry-After`, seconds) |
 
+[Uploads](#uploading) use a few more, listed there.
+
 The web portal (everything outside `/api/v1/` and `/healthz`) sits behind the
 server's sign-in proxy and is not part of this API.
 
@@ -130,6 +132,8 @@ Server-Sent Events. Keep it open only while a screen needs it; reconnect with a 
 - `event: region`, data `Region`: progress of one of the user's regions.
 - `event: places`, data `{"bbox": [minLon,minLat,maxLon,maxLat]}`: new places were stored
   there; reload if it overlaps the visible map.
+- `event: contributions`, data `{"placeId": 17}`: notes, photos or videos on that place changed;
+  reload them if the place is open. Changes to private ones are only sent to their owner.
 - Comment lines (`:`) are keepalives, every 25 s.
 
 ### `GET /api/v1/places/in-bbox`
@@ -218,6 +222,115 @@ malformed id, 404 when the node isn't there or wasn't heard for 8 hours, 503 as 
 - `links`: draw them for the selected node only. `via`: that node passed this one's packets on to
   the internet; `from`: this node passed that one's on. There may be several radio hops between
   them. At most 50 of each, newest first.
+
+## Notes, photos and videos
+
+People add these to places. Each is for `"everyone"` on the server (the default) or for `"me"`,
+its author, only: others, admins included, get a 404 for it. They are not part of `Place` or of
+a region's download; fetch them per place.
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/places/{id}/contributions` | `Contributions` the user may see, newest first |
+| `GET /api/v1/contributions` | `Contributions`: all of the user's own, on any place |
+| `GET /api/v1/contributions/in-bbox?bbox=…` | `{"places": [{"id", "name", "lat", "lon", "notes", "media"}, …]}`: places with something to see, and how many (at most 1000, box at most 2° × 2°) |
+| `POST /api/v1/places/{id}/notes` with `{"text": "…", "visibility": "everyone"}` | 201 and the `Note`. Text is 1-2000 characters, plain |
+| `PATCH /api/v1/notes/{id}` with `text`, `visibility` or both | the `Note`. Own notes only. Its photos and videos follow its visibility |
+| `DELETE /api/v1/notes/{id}` | 204. Its photos and videos go too |
+| `GET /api/v1/media/{id}` | the photo or video, with its `Content-Type`; supports `Range` and `If-None-Match` |
+| `GET /api/v1/media/{id}/thumb` | a small JPEG (up to 480 px for a photo, 960 px for a video); 404 if `hasThumb` is false |
+| `PUT /api/v1/media/{id}/thumb` | sets the preview picture of the user's own video, see below. The `Media` |
+| `DELETE /api/v1/media/{id}` | 204 |
+
+Someone else's note, photo or video answers 404 to `PATCH`, `PUT` and `DELETE`. One person can
+have 100 notes, and 100 photos and videos, on one place (409 beyond that).
+
+`Contributions`:
+
+```json
+{
+  "notes": [{
+    "id": 5, "placeId": 17, "placeName": "Example Café", "author": "alice", "mine": true,
+    "visibility": "everyone", "text": "Best table is by the window",
+    "createdAt": "2026-12-21T17:30:00Z", "updatedAt": "2026-12-21T17:30:00Z",
+    "media": [Media, …]
+  }],
+  "media": [Media, …],
+  "admin": false
+}
+```
+
+The outer `media` are those on no note. `admin` is always false for a device token: admins
+delete other people's items on the web map. `Media`:
+
+```json
+{
+  "id": "0f8c2f0e5b7d4a3c9e1d6b2a48c7f013", "placeId": 17, "placeName": "Example Café",
+  "author": "alice", "mine": true, "visibility": "everyone", "noteId": 5,
+  "type": "image/jpeg", "width": 1920, "height": 2560, "hasThumb": true, "size": 148876,
+  "createdAt": "2026-12-21T17:30:00Z"
+}
+```
+
+`type` is `image/jpeg`, `video/mp4`, `video/quicktime` or `video/webm`. `noteId` is null without a
+note, `width` and `height` are null for videos, and `placeId` is null while the server has no
+record of the place (only in the user's own list). Load files with the token in the
+`Authorization` header, as for every request; never put it in a URL.
+
+### Uploading
+
+A file goes up in pieces, one after the other. A piece is stored whole or not at all, so a lost
+connection costs one piece, and an upload can go on after hours, or after the app was closed.
+
+1. `POST /api/v1/places/{id}/uploads` with `{"size": 48211034, "visibility": "everyone", "noteId": null}`.
+   `size` is the exact number of bytes. With `noteId` (one of the user's notes on this place) the
+   file belongs to that note and takes its visibility. Answer: 201 and
+
+   ```json
+   {"id": "0f8c…", "placeId": 17, "noteId": null, "visibility": "everyone",
+    "size": 48211034, "offset": 0, "chunkSize": 1048576}
+   ```
+
+   Keep `id` on the phone until step 3 is done.
+2. `PUT /api/v1/uploads/{id}?offset=0` with the raw bytes from `offset` on as the body: at most
+   `chunkSize`, any `Content-Type`, no form or multipart. The answer is the same object with the
+   new `offset`; send the next piece from there until `offset` equals `size`. Pieces may be
+   smaller: on a poor link 256 KiB loses less when it breaks. The server waits up to 10 minutes for one.
+3. `POST /api/v1/uploads/{id}/finish`, no body. The server checks and cleans the file and answers
+   201 with the `Media`, which has the upload's `id`. Allow a minute. Asking again is safe: it
+   answers 200 with the same `Media`.
+
+When something goes wrong:
+
+| Status | What to do |
+|---|---|
+| no answer, 502, 504 | wait (1 s, doubling up to a minute), ask `GET /api/v1/uploads/{id}` for the `offset`, go on from there. After `finish`: call `finish` again |
+| 409 on `PUT` or `finish` | the body has the right `offset`; go on from there |
+| 409 on step 1 | 20 unfinished uploads, or the limit for this place; `error` says which |
+| 429, 503 | wait `Retry-After` seconds and repeat |
+| 404 | the upload was finished (see `finish`), cancelled, or got no data for 24 hours: start again |
+| 413 | the file is over the server's limit (step 1), or the piece is over `chunkSize` |
+| 415 on `finish` | the file can't be used, and is deleted; show `error` |
+| 507 | the person's or the server's storage is full; show `error` |
+
+`DELETE /api/v1/uploads/{id}` (204) cancels one.
+
+**What is accepted:** JPEG, PNG and WebP up to 60 MB and 25 megapixels (ordinary, not progressive,
+JPEGs up to 110), and MP4, MOV and WebM. The server looks at the content; names and types don't
+count. HEIC photos must be turned into JPEG on the phone. Videos need H.264, HEVC, VP8, VP9 or
+AV1 pictures, and sound in AAC, Opus, ALAC, AC-3 or MP3 (WebM: Opus) if there is any; fragmented
+MP4 isn't accepted.
+
+**Save data:** the server keeps photos at 2560 px and never enlarges, so on a slow link scale
+them to that and send JPEG at quality 85. Videos are kept as they come, so offer to make them
+smaller first (H.264, 720p). Upload in a job that survives the app being closed.
+
+**Metadata:** the server stores photos anew from their pixels, and rewrites videos without
+location, dates, device names and extra tracks. Removing the location on the phone as well means it is never sent.
+
+**Preview of a video:** the server can't decode video. After `finish`, take a frame on the phone
+and send it with `PUT /api/v1/media/{id}/thumb` (raw JPEG, PNG or WebP, at most 1 MiB; 960 px is enough). Until then
+`hasThumb` is false.
 
 ## Objects
 

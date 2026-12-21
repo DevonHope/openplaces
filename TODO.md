@@ -41,6 +41,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] Admin page (ADMIN group): all regions, their progress and errors
 - [ ] "Facts only" import switch (drop reviews, reviewer names and photo links)
 - [ ] Server-side image proxy and cache (no direct Google image requests from phones)
+- [x] Notes, photos and videos on places, private or for everyone, without location data
+- [ ] Notes, photos and videos in the app ([API](docs/API.md#notes-photos-and-videos))
 - [ ] "Open now" from hours + time zone; filter by it
 - [ ] Favourites and lists per user (server-side), shown in app and web map
 - [ ] Merge OpenStreetMap POIs where there are no scraped places

@@ -82,6 +82,7 @@ because the public server filters them out.
 - Web: one module per layer in `server/internal/web/static/layers/`, registered in `index.js`,
   which documents the interface. Everything is re-added when the base style changes.
 - Map layers go under the places (`ctx.before`); ids start with the layer's id.
+- `contributions.js` (Notes and photos) is a small complete example.
 - Load by visible area when the camera stops, and only while the layer is on. No timers.
 - Browsers and phones talk to our server, not to the data's source, so a source sees one server
   instead of every user. Map tiles are the exception.

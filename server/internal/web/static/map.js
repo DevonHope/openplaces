@@ -2,6 +2,7 @@
 // textContent or checked http(s) URLs, never as HTML.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { layers } from "/static/layers/index.js";
+import { contributions } from "/static/contributions.js";
 
 {
   const API = "/web/api/v1";
@@ -107,7 +108,7 @@ import { layers } from "/static/layers/index.js";
       paint: { "text-color": color, "text-halo-color": "#fff", "text-halo-width": 1.6 } });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel }); l.show(map, isOn(l)); }
+    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, placesAt: (pt) => placesAt(pt, 4) }); l.show(map, isOn(l)); }
     draw();
   }
 
@@ -203,6 +204,7 @@ import { layers } from "/static/layers/index.js";
     es.addEventListener("open", () => { if (lost) viewChanged(); lost = false; });
     es.addEventListener("error", () => { lost = true; });
     es.addEventListener("view", (e) => showCollecting(JSON.parse(e.data)));
+    es.addEventListener("contributions", (e) => dispatchEvent(new CustomEvent("contributions", { detail: JSON.parse(e.data) })));
     es.addEventListener("places", (e) => {
       const [w, s, ea, n] = JSON.parse(e.data).bbox, [vw, vs, ve, vn] = box();
       if (w > ve || ea < vw || s > vn || n < vs) return;
@@ -349,6 +351,7 @@ import { layers } from "/static/layers/index.js";
       }
       out.push(s);
     }
+    out.push(contributions(p.id, { get, post, el }));
     if (p.reviews?.length) {
       const s = el("section", {}, el("h3", { text: `Reviews (${p.reviews.length} saved)` }));
       for (const r of p.reviews) {

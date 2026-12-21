@@ -596,6 +596,9 @@ func (c *Collector) Subscribe(user string, web bool) (<-chan Event, func()) {
 	}
 }
 
+// Publish sends other news over the same streams, to one user or (with "") to all.
+func (c *Collector) Publish(e Event, user string) { c.publish(e, user) }
+
 // publish sends to one user's pages, or to everyone's when user is "". A page
 // that can't keep up misses events; the next one brings it up to date.
 func (c *Collector) publish(e Event, user string) {
