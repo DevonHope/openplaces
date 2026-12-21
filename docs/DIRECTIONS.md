@@ -1,6 +1,7 @@
 # Directions: research and recommendation
 
-Researched and tried out in December 2026. Nothing here is built yet.
+Researched and tried out in December 2026. Phases 1 and 2 are built, and traffic colours too: [ROUTING.md](ROUTING.md)
+says how to run them.
 
 ## Decision
 
@@ -115,8 +116,8 @@ The request must say "leave now". Without a departure time, Valhalla ignores thi
 **The city's real closures.** Of 163 full closures listed, 147 matched a road with the same name in
 OSM, 9 matched a road with another name or none, 6 had no usable line and 1 matched nothing. At that moment 112 were in
 force, on 465 road pieces. Writing them took under a millisecond. We then routed straight across 64
-of them: 40 routes changed. We did not look into the other 24, which may already have used another
-way. The one destination we tried inside a closed street stayed reachable.
+of them: 40 routes changed. We checked again with the finished code: of 89 trips, 55 were led around the
+closure, 34 would not have used that road anyway, and none ran through a closure. The one destination we tried inside a closed street stayed reachable.
 
 ## Live traffic: the sources
 
@@ -130,8 +131,8 @@ way. The one destination we tried inside a closed street stayed reachable.
 | **National open data** | Netherlands: 20,770 sites. Finland: 520 stations. Also Flanders, France, Norway, Sweden | about a minute in the two we tried | Yes, open licences; some need a free key | **Speeds yes** |
 | **German motorways** | works and closures: 14 closures on one motorway when tried | not checked | No key, but no clear licence | Closures |
 | **US city speed feeds** | New York (125 road links), Chicago | **stale:** 10 days and 8 months old | open data | Not at present |
-| **TomTom, owner's key** | worldwide speeds and incidents | "real-time" | 200,000 tiles and 20,000 road queries free a month. No storing except as cache headers allow, no caching to serve several users, no derived data | **Map only** |
-| **HERE, owner's key** | worldwide speeds and incidents | not checked | 5,000 free requests a month. In the 2022 terms, the newest we could open: one request may not serve several users, limits on mixing with other data | **Map only**, after checking today's terms |
+| **TomTom, owner's key** | worldwide speeds and incidents | "real-time" | 200,000 tiles and 20,000 road queries free a month. No caching to serve several users, no derived data. Only for apps with "asset management", and not for navigation | No |
+| **HERE, owner's key** | worldwide speeds and incidents | not checked | 30,000 free pictures or 5,000 free speed requests a month. The terms of November 2026 allow combining it with other data, for display and for routes, with credit; one request may not serve several users | **Map** (built). Speeds: open question, since one answer would serve everybody |
 | **Mapbox** | worldwide speeds | last 15 minutes | Speed data needs a sales contract. 100,000 free direction requests a month | No |
 | **Azure Maps** | worldwide | not checked | 1,000 free requests a month: too few. Terms not checked | No |
 | **Bing Maps** | – | – | Free accounts ended June 2025 | No |
@@ -261,8 +262,9 @@ people agree. On a small server a single driver is still recognisable, so it mus
 3. Agree that Google is a hand-over button and not a source?
 4. Register for the provincial 511 key? It needs an account in the owner's name.
 5. Which area should the first build cover: the city, or the whole province?
-6. Want live traffic colours on the map? That needs a TomTom or HERE key and a close reading of
-   their terms. They would not change our routes or times.
+6. Want live traffic colours on the map? That needs a HERE key. They would not change our routes or times.
+
+Decided in December 2026: yes to 1 to 3 and 6; the whole province; transit next.
 
 ## Sources
 
@@ -279,7 +281,7 @@ people agree. On a small server a single driver is still recognisable, so it mus
 [Google Maps terms](https://www.google.com/help/terms_maps/) ·
 [Google Maps Platform terms](https://cloud.google.com/maps-platform/terms) ·
 [TomTom terms](https://docs.tomtom.com/legal/terms-and-conditions) and [prices](https://docs.tomtom.com/pricing) ·
-[HERE terms, 2022](https://www.here.com/en-gb/terms/here-platform-terms-january-2022) and [prices](https://developer.here.com/pricing) ·
+[HERE terms](https://legal.here.com/terms/here-platform) and [prices](https://www.here.com/get-started/pricing) ·
 [Mapbox traffic data](https://docs.mapbox.com/data/traffic/guides/) and [prices](https://www.mapbox.com/pricing) ·
 [Azure Maps prices](https://azure.microsoft.com/en-us/pricing/details/azure-maps/) ·
 [Waze data feed](https://support.google.com/waze/partners/answer/10618035) ·

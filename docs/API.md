@@ -61,9 +61,16 @@ What a client needs at start-up. Read it once per launch (no timers).
     "size": 8123456,
     "sha256": "…",
     "downloadPath": "/api/v1/app/apk"
-  }
+  },
+  "directions": {"modes": ["car", "bike", "walk"], "maxStops": 10},
+  "closures": {"credits": ["Example Roads"]},
+  "trafficColors": {"tiles": "/api/v1/traffic-colors/{z}/{x}/{y}", "tileSize": 512, "minZoom": 8, "maxZoom": 17,
+                    "attribution": "Traffic © 2026 HERE", "terms": "https://legal.here.com/…"}
 }
 ```
+
+`directions`, `closures` and `trafficColors` are `null` when this server doesn't have them (or can't
+reach its router right now): hide what belongs to them. See [Directions](#directions).
 
 `app` is `null` when the server has no APK published. A client compares
 `versionCode` with its own to offer an update. `downloadPath` is always a path on the
@@ -133,6 +140,8 @@ Server-Sent Events. Keep it open only while a screen needs it; reconnect with a 
 - `event: region`, data `Region`: progress of one of the user's regions.
 - `event: places`, data `{"bbox": [minLon,minLat,maxLon,maxLat]}`: new places were stored
   there; reload if it overlaps the visible map.
+- `event: closures`, data `{"bbox": [minLon,minLat,maxLon,maxLat]}`: road closures there began, ended or
+  changed. Reload the layer if it overlaps the map, and ask again for a car route that runs through it.
 - `event: contributions`, data `{"placeId": 17}`: notes, photos or videos on that place changed;
   reload them if the place is open. Changes to private ones are only sent to their owner.
 - `event: shared-mobility`: news for a client that follows shared bikes, see below. Only sent
@@ -333,6 +342,118 @@ malformed id, 404 when the node isn't there or wasn't heard for 8 hours, 503 as 
 - `links`: draw them for the selected node only. `via`: that node passed this one's packets on to
   the internet; `from`: this node passed that one's on. There may be several radio hops between
   them. At most 50 of each, newest first.
+
+## Directions
+
+### `POST /api/v1/directions`
+
+```json
+{"points": [{"placeId": 17}, {"lat": 51.51, "lon": -0.1}, {"lat": 51.52, "lon": -0.09}],
+ "mode": "car", "avoid": ["tolls", "ferries"], "units": "km", "language": "en-GB", "alternatives": 2}
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `points` | yes | 2–10 stops in order, each with `placeId` or with `lat` and `lon` |
+| `mode` | yes | one of `config.directions.modes`. Offer exactly those: `transit` may join them later |
+| `avoid` | no | any of `tolls`, `highways`, `ferries`. A strong wish; see `has` in the answer |
+| `hills` | no | `avoid` or `welcome`, for bikes |
+| `units` | no | `km` (default) or `mi`, for the distances inside texts |
+| `language` | no | language tag for the texts; the closest one there is, else English |
+| `alternatives` | no | 0–2 more routes, default 2. Only between two points; often there are fewer |
+
+Limits as the crow flies, all stretches together: car 2500 km, bike 300 km, walk 100 km. Send the request when the
+user has chosen or changed something, never on a timer. Usually it takes 0.1 s, a few seconds after a quiet
+time (closures are fetched first), at most 30 s.
+
+```json
+{"mode": "car", "language": "en-GB", "credits": ["© OpenStreetMap contributors", "Example Roads"],
+ "points": [{"lat": 51.5034, "lon": -0.1276, "name": "Example Café"}, {"lat": 51.51, "lon": -0.1}, …],
+ "routes": [{
+   "distance": 2750, "duration": 540, "traffic": "none",
+   "bbox": [-0.1276, 51.5034, -0.09, 51.52],
+   "has": {"tolls": false, "highways": false, "ferries": false},
+   "avoidedClosures": [Closure, …], "crossedClosures": [],
+   "elevation": null,
+   "legs": [{
+     "mode": "car", "distance": 1400, "duration": 260, "line": "_izlaB~fdA…",
+     "steps": [{
+       "kind": "right", "text": "Turn right onto Example Street.",
+       "spoken": {"early": "Turn right onto Example Street.", "before": "Turn right onto Example Street.", "after": "Continue for 300 metres."},
+       "streets": ["Example Street"], "signs": [], "distance": 300, "duration": 40,
+       "at": 12, "lat": 51.5061, "lon": -0.1204, "bearing": 92,
+       "lanes": [{"directions": ["straight"], "allowed": false, "recommended": false},
+                 {"directions": ["straight", "right"], "allowed": true, "recommended": true}]
+     }, …]
+   }, …]
+ }, …]}
+```
+
+- The best route comes first. Distances are metres, durations seconds, whatever `units` says.
+- **`traffic`: `"none"` means the duration ignores traffic. Say so next to every car time** ("without
+  traffic"). Other values may come later; show no such label for those.
+- `legs`: one per stretch between two points. Take the mode from the leg, not from the request:
+  a transit route will have walking legs.
+- `line`: an encoded polyline with **6** decimals (MapLibre and Google helpers often assume 5).
+- `at`: index in the leg's `line` where the step begins; it reaches to the next step's `at`. `bearing`: direction
+  after the step, degrees from north; may be absent.
+- `kind`: `start`, `arrive`, `arrive-left`, `arrive-right`, `continue`, `slight-left`, `left`, `sharp-left`, `u-turn-left` (all
+  four also `-right`), `ramp-straight`, `ramp-left`, `ramp-right`, `exit-left`, `exit-right`, `keep-straight`, `keep-left`, `keep-right`, `merge`, `merge-left`,
+  `merge-right`, `roundabout` (with `exit`, the number of the exit), `roundabout-exit`, `ferry`, `ferry-exit`, `elevator`, `steps`, `escalator`,
+  `enter-building`, `leave-building`. Treat unknown ones as `continue`.
+- `spoken`, for voice guidance: `early` well before the step, `before` right before it, `after` once it is done. It, or
+  parts of it, may be missing. `signs`: exit number and where the exit leads.
+- `lanes`, from left to right; absent when unknown.
+- `elevation`, for bike and walk: `{"interval": 60, "heights": [81.5, …], "climb": 152, "descent": 66}`, heights in metres at equal
+  distances of `interval` metres along the whole route. `null` when unknown.
+- `avoidedClosures`, first route only: the reason for a detour ("Avoids the closure on …"). `crossedClosures`: the
+  route runs through them all the same: a start or end inside one, or a mode other than car, for which closures don't count.
+  Warn about these.
+- The line starts at the nearest road, up to 3 km from the point. Join the two with a dotted line.
+- Show `credits` with the route.
+
+Errors: 400 bad request; 422 no route, with an `error` to show; 429 (more than 30 at once, then 1 per
+second); 503 no router right now.
+
+**To another app.** To hand a trip to Google Maps, open
+`https://www.google.com/maps/dir/?api=1&origin=51.5,-0.12&destination=51.52,-0.09&travelmode=driving` (`driving`,
+`bicycling`, `walking` or `transit`; stops as `waypoints=lat,lon|lat,lon`, URL-encoded). Only when the user taps it.
+
+### `GET /api/v1/closures`
+
+Closed roads and road works in an area, for a map layer. Call it when the camera stops and only while the
+layer is on, and again on the event `closures`.
+
+| Param | Required | Notes |
+|---|---|---|
+| `bbox` | yes | `minLon,minLat,maxLon,maxLat` |
+| `limit` | no | 1–2000, default 1000. Closed roads first, then works; those in force before the others |
+
+```json
+{"closures": [{
+   "id": "9079bea543e751e3", "kind": "closed", "road": "Example St", "from": "First Ave", "to": "Second Ave",
+   "description": "Water main replacement", "directions": "both",
+   "start": "2026-12-01T05:00:00Z", "end": "2027-01-10T04:59:00Z", "hours": "Mon-Fri 07:00-17:00",
+   "inForce": true, "routing": "closed", "line": [[-0.1276, 51.5072], [-0.1276, 51.5082]],
+   "source": "Example Roads", "updatedAt": "2026-12-04T15:00:00Z"}],
+ "truncated": false, "credits": ["Example Roads"], "updatedAt": "2026-12-21T17:30:00Z"}
+```
+
+- `kind`: `closed` or `works`. `inForce`: right now; draw the others faintly. `hours` are in the road's own time zone.
+- `routing`: `closed`, car directions lead around it while in force; `avoided`, only where there is a good
+  other way; `no`, only shown.
+- `line` can be a single point. `end`, `updatedAt`, `from`, `to` and `description` can be `null` or absent. All texts are plain
+  text by others.
+- The outer `updatedAt` is `null` while an authority can't be reached.
+
+### `GET /api/v1/traffic-colors/{z}/{x}/{y}`
+
+Traffic as a transparent PNG for a raster layer (tile size 512, zoom 8–17), with the `Authorization` header like every
+request. Each one costs the server's owner part of a monthly allowance, so: load only while the
+layer is on; don't refresh on a timer; when the camera stops and the pictures are over 3 minutes old, load
+them again under a new `?at=<number>`; keep them no longer than `Cache-Control` says, and never offline.
+Show `attribution` on the map and link `terms`. Legend: green flowing, yellow heavy, red queuing, red dashes blocked.
+Say that directions don't know this traffic. 503: this month's allowance is used up; 502: not available right now.
 
 ## Notes, photos and videos
 

@@ -78,7 +78,9 @@ docker compose up -d --build
    ```
    The *Shared bikes and scooters* layer needs no setup: the server finds the operators for the area on
    screen in a public catalogue. See [docs/LAYERS.md](docs/LAYERS.md).
-6. **The app.** Build and publish the APK to your portal with
+6. **Directions, road closures, traffic** (optional): your own router for car, bike and walking, closures from
+   your road authority, traffic colours with a HERE key. See [docs/ROUTING.md](docs/ROUTING.md).
+7. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 

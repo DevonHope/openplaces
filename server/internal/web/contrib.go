@@ -657,6 +657,7 @@ func (s *Server) apiPoster(w http.ResponseWriter, r *http.Request, user string) 
 // removing files left by a crash and by uploads nobody finished, now and every hour.
 func (s *Server) Start(ctx context.Context) {
 	s.mob.Start(ctx)
+	s.closed.Start(ctx)
 	go func() {
 		tick := time.NewTicker(time.Hour)
 		defer tick.Stop()

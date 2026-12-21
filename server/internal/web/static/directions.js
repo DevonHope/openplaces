@@ -1,0 +1,404 @@
+// Directions: from, to and stops between, routes on the map, steps, and the bike's climbs.
+// Everything comes from the server's /directions. Nothing here runs on a timer.
+import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
+
+const MODES = { car: ["Car", "driving"], bike: ["Bike", "bicycling"], walk: ["Walk", "walking"], transit: ["Transit", "transit"] };
+const AVOID = { tolls: "Tolls", highways: "Highways", ferries: "Ferries" };
+const ARROWS = { start: "●", arrive: "⚑", "arrive-right": "⚑", "arrive-left": "⚑", "slight-right": "↗", right: "→", "sharp-right": "↘", "u-turn-right": "↷", "u-turn-left": "↶",
+  "sharp-left": "↙", left: "←", "slight-left": "↖", "ramp-right": "↗", "ramp-left": "↖", "exit-right": "↗", "exit-left": "↖", "keep-right": "↗", "keep-left": "↖",
+  roundabout: "↻", "roundabout-exit": "↗", ferry: "⛴", "merge-right": "↗", "merge-left": "↖" }; // anything else goes straight on
+const BLUE = "#1d4ed8";
+const none = () => ({ type: "FeatureCollection", features: [] });
+const line = (coordinates, properties = {}) => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
+
+// Reads an encoded polyline with 6 decimals into [lon, lat] pairs.
+function decode(s) {
+  const out = [], v = [0, 0];
+  for (let i = 0; i < s.length;) {
+    for (const k of [0, 1]) {
+      let n = 0, shift = 0, c;
+      do { c = s.charCodeAt(i++) - 63; n |= (c & 31) << shift; shift += 5; } while (c >= 32);
+      v[k] += n & 1 ? ~(n >> 1) : n >> 1;
+    }
+    out.push([v[1] / 1e6, v[0] / 1e6]);
+  }
+  return out;
+}
+
+const metres = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111195;
+
+export function createDirections(ctx, config) {
+  const { el, get, post, root } = ctx;
+  let map, stops = [null, null], active = -1, mode = "car", chosen = 0, results = {}, asking = null, typing = 0, looking = null, markers = [];
+  let miles = localStorage.getItem("directions.units") ? localStorage.getItem("directions.units") === "mi" : /^en-(US|GB)$/i.test(navigator.language);
+  const wishes = { avoid: new Set(), hills: "" };
+
+  // ---------------------------------------------------------------- the form
+  const list = el("ol", { class: "stops" }), tips = el("ul", { class: "tips", role: "listbox", hidden: "" }), tabs = el("div", { class: "tabs", role: "tablist" });
+  const note = el("p", { class: "hint", role: "status" }), answer = el("div", { class: "answer" }), options = el("details", { class: "wishes" });
+  const button = (text, cls, fn, more = {}) => { const b = el("button", { type: "button", class: cls, text, ...more }); b.addEventListener("click", fn); return b; };
+  const add = button("+ Add stop", "textbtn", () => { stops.splice(-1, 0, null); active = stops.length - 2; drawStops(true); });
+  const close = button("← Close", "back", () => api.close());
+  root.append(close, el("h2", { text: "Directions" }), list, tips,
+    el("div", { class: "row" }, add, button("⇅ Swap", "textbtn", () => { stops.reverse(); changed(); }, { title: "Swap start and end" })), tabs, options, note, answer);
+
+  function drawStops(focus) {
+    add.hidden = stops.length >= config.maxStops;
+    list.replaceChildren(...stops.map((s, i) => {
+      const what = i === 0 ? "From" : i === stops.length - 1 ? "To" : "Stop " + i;
+      const input = el("input", { type: "text", placeholder: what, "aria-label": what, autocomplete: "off", maxlength: "200" });
+      input.value = s?.name || "";
+      input.addEventListener("focus", () => { active = i; mark(); input.select(); suggest(input, i); });
+      input.addEventListener("input", () => { active = i; clearTimeout(typing); typing = setTimeout(() => suggest(input, i), 250); });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { tips.hidden = true; input.blur(); }
+        if (e.key === "ArrowDown") { e.preventDefault(); tips.querySelector("[tabindex]")?.focus(); }
+        if (e.key === "Enter") { e.preventDefault(); clearTimeout(typing); enter(input, i); }
+      });
+      const li = el("li", {}, el("i", { class: "badge", text: letter(i) }), input);
+      if (stops.length > 2) li.append(button("×", "textbtn", () => { stops.splice(i, 1); changed(); }, { "aria-label": "Remove " + what }));
+      return li;
+    }));
+    mark();
+    if (focus) list.children[active]?.querySelector("input").focus();
+  }
+
+  const letter = (i) => String.fromCharCode(65 + i);
+  const mark = () => [...list.children].forEach((li, i) => li.classList.toggle("active", i === active));
+
+  function set(i, stop) {
+    stops[i] = stop;
+    tips.hidden = true;
+    active = stops.findIndex((s) => !s);
+    changed();
+  }
+
+  function changed() {
+    drawStops();
+    drawMarkers();
+    plan();
+  }
+
+  // ---------------------------------------------------------------- finding places
+  const pointOf = (text) => {
+    const m = text.match(/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,; ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
+    return m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180 ? { lat: +m[1], lon: +m[2], name: `${+m[1]}, ${+m[2]}` } : null;
+  };
+  const near = () => { const c = map.getCenter(); return { lat: +c.lat.toFixed(4), lon: +c.lng.toFixed(4) }; };
+  const search = (q, signal) => { const c = near(); return get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lon}&limit=6`, signal); };
+  const asStop = (p) => ({ placeId: p.id, lat: p.lat, lon: p.lon, name: p.name });
+
+  function tip(text, sub, fn) {
+    const li = el("li", { tabindex: "0", role: "option" }, el("div", { class: "name", text }), sub ? el("div", { class: "sub", text: sub }) : null);
+    li.addEventListener("click", fn);
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") fn();
+      const next = { ArrowDown: li.nextElementSibling, ArrowUp: li.previousElementSibling }[e.key];
+      if (next) { e.preventDefault(); next.focus(); }
+    });
+    return li;
+  }
+
+  async function suggest(input, i) {
+    looking?.abort();
+    const mine = (looking = new AbortController()), q = input.value.trim(), here = q === (stops[i]?.name || "");
+    const fixed = [tip("◎ My location", null, () => locate(i))];
+    if (!q || here) fixed.push(el("li", { class: "sub", text: "or type a place, or click the map" }));
+    tips.replaceChildren(...fixed);
+    tips.hidden = false;
+    if (!q || here) return;
+    const at = pointOf(q);
+    if (at) { tips.replaceChildren(tip(at.name, "Point on the map", () => set(i, at))); return; }
+    let found = [];
+    try { found = (await search(q, mine.signal)).places; } catch { return; }
+    if (mine.signal.aborted) return;
+    tips.replaceChildren(...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))),
+      tip(`Search live for “${q}”`, null, () => live(q, i)), ...fixed);
+  }
+
+  async function live(q, i) {
+    tips.replaceChildren(el("li", { class: "sub", text: "Searching live…" }));
+    try {
+      const { places } = await post("/places/search/live", { q, ...near() });
+      if (active !== i) return;
+      tips.replaceChildren(...(places.length ? places.slice(0, 8).map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))) : [el("li", { class: "sub", text: "Nothing found." })]));
+    } catch (e) { tips.replaceChildren(el("li", { class: "sub", text: e.message })); }
+  }
+
+  // Enter takes the best match.
+  async function enter(input, i) {
+    const q = input.value.trim(), at = pointOf(q);
+    if (at) return set(i, at);
+    if (!q) return;
+    looking?.abort();
+    try {
+      const { places } = await search(q);
+      if (places.length) set(i, asStop(places[0])); else live(q, i);
+    } catch (e) { note.textContent = e.message; }
+  }
+
+  function locate(i) {
+    tips.hidden = true;
+    note.textContent = "Finding where you are…";
+    navigator.geolocation.getCurrentPosition((p) => { note.textContent = ""; set(i, { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), name: "My location" }); },
+      () => { note.textContent = "Your browser didn't share your location."; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  }
+
+  // ---------------------------------------------------------------- wishes
+  function drawOptions() {
+    const box = (label, on, fn) => { const b = el("input", { type: "checkbox" }); b.checked = on; b.addEventListener("change", () => fn(b.checked)); return el("label", {}, b, " " + label); };
+    const select = (label, values, now, fn) => {
+      const s = el("select", {}, ...values.map(([v, t]) => el("option", { value: v, text: t })));
+      s.value = now;
+      s.addEventListener("change", () => fn(s.value));
+      return el("label", {}, label + " ", s);
+    };
+    const avoidable = mode === "car" ? Object.keys(AVOID) : mode === "transit" ? [] : ["ferries"];
+    options.replaceChildren(el("summary", { text: "Options" }), el("div", { class: "keys" },
+      ...avoidable.map((k) => box("Avoid " + AVOID[k].toLowerCase(), wishes.avoid.has(k), (on) => { wishes.avoid[on ? "add" : "delete"](k); plan(); })),
+      mode === "bike" ? select("Hills", [["", "as they come"], ["avoid", "avoid"], ["welcome", "welcome"]], wishes.hills, (v) => { wishes.hills = v; plan(); }) : null,
+      select("Distances in", [["km", "km"], ["mi", "miles"]], miles ? "mi" : "km", (v) => { miles = v === "mi"; localStorage.setItem("directions.units", v); plan(); })));
+  }
+
+  // ---------------------------------------------------------------- asking
+  async function plan() {
+    asking?.abort();
+    results = {}; chosen = 0;
+    drawOptions();
+    draw();
+    if (stops.some((s) => !s)) { note.textContent = ""; return; }
+    const mine = (asking = new AbortController());
+    note.textContent = "Finding routes…";
+    // The mode in view first; the others for the times on their tabs.
+    await Promise.all([mode, ...config.modes.filter((m) => m !== mode)].map(async (m) => {
+      const body = { points: stops.map((s) => (s.placeId ? { placeId: s.placeId } : { lat: s.lat, lon: s.lon })), mode: m, units: miles ? "mi" : "km", language: navigator.language.slice(0, 20),
+        avoid: [...wishes.avoid], ...(m === "bike" && wishes.hills ? { hills: wishes.hills } : {}) };
+      let r;
+      try { r = await post("/directions", body, mine.signal); } catch (e) { r = { error: e.message }; }
+      if (mine.signal.aborted) return;
+      for (const t of r.routes || []) t.path = t.legs.flatMap((l) => (l.path = decode(l.line)));
+      results[m] = r;
+      draw();
+      if (m === mode && r.routes) fit();
+    }));
+  }
+
+  const routes = () => results[mode]?.routes || [];
+  const far = (m) => {
+    if (miles) return m < 160 ? `${Math.round(m / 0.3048 / 10) * 10} ft` : `${(m / 1609.344).toFixed(m < 16000 ? 1 : 0)} mi`;
+    return m < 995 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 99500 ? 1 : 0)} km`;
+  };
+  const tall = (m) => (miles ? Math.round(m / 0.3048) + " ft" : Math.round(m) + " m");
+  const long = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d ${Math.round((m % 1440) / 60)} h`; };
+
+  // The longest streets tell routes apart.
+  function via(r) {
+    const sum = new Map();
+    for (const s of r.legs.flatMap((l) => l.steps)) if (s.streets[0]) sum.set(s.streets[0], (sum.get(s.streets[0]) || 0) + s.distance);
+    return [...sum].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => n).join(" and ");
+  }
+
+  // ---------------------------------------------------------------- the answer
+  function draw() {
+    drawLines();
+    tabs.replaceChildren(...config.modes.map((m) => {
+      const r = results[m], b = button(MODES[m][0], "tab", () => { mode = m; chosen = 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode) });
+      b.append(el("span", { text: r?.routes ? long(r.routes[0].duration) : r ? "–" : stops.every(Boolean) ? "…" : "" }));
+      return b;
+    }));
+    const r = results[mode];
+    if (r) note.textContent = r.error || "";
+    answer.replaceChildren(...(r?.routes ? show(r) : []));
+    if (stops.every(Boolean)) answer.append(google());
+  }
+
+  function show(r) {
+    const t = r.routes[chosen], out = [];
+    if (mode === "car" && t.traffic === "none") out.push(el("p", { class: "notice", text: "Times are without traffic. In busy hours it takes longer." }));
+    if (r.routes.length > 1) {
+      out.push(el("div", { class: "choices", role: "radiogroup", "aria-label": "Routes" }, ...r.routes.map((x, i) => {
+        const b = button("", "choice", () => choose(i), { role: "radio", "aria-checked": String(i === chosen) });
+        b.append(el("strong", { text: long(x.duration) }), ` ${far(x.distance)}`, el("span", { class: "sub", text: via(x) && "via " + via(x) }));
+        return b;
+      })));
+    } else out.push(el("p", {}, el("strong", { text: long(t.duration) }), ` · ${far(t.distance)}`, el("span", { class: "sub", text: via(t) && " · via " + via(t) })));
+    const has = [t.has.tolls && "toll roads", t.has.ferries && "a ferry"].filter(Boolean);
+    if (has.length) out.push(el("p", { class: "sub", text: "Uses " + has.join(" and ") + "." }));
+    const named = (c) => c.road + (c.from && c.to ? ` (${c.from} to ${c.to})` : c.from ? ` at ${c.from}` : "");
+    for (const c of t.avoidedClosures) out.push(el("p", { class: "notice good", text: `Avoids the closure on ${named(c)}.` }));
+    for (const c of t.crossedClosures) out.push(el("p", { class: "notice bad", text: mode === "car" ? `Runs into the closure on ${named(c)}.` : `${named(c)} is closed to cars; you may not get through either.` }));
+    if (t.elevation) out.push(profile(t));
+    out.push(steps(t), el("p", { class: "sub", text: "Routes: " + r.credits.join(", ") + ". Follow the signs on the road, not only this page." }));
+    return out;
+  }
+
+  function choose(i) { if (i !== chosen) { chosen = i; draw(); } }
+
+  function steps(t) {
+    const ol = el("ol", { class: "steps" });
+    t.legs.forEach((l, n) => {
+      for (const s of l.steps) {
+        const b = button("", "step", () => map.flyTo({ center: [s.lon, s.lat], zoom: Math.max(map.getZoom(), 16.5) }));
+        const there = l.steps[l.steps.indexOf(s) + 1];
+        const show = () => point([s.lon, s.lat], l.path.slice(s.at, there ? there.at + 1 : undefined));
+        for (const e of ["mouseenter", "focus"]) b.addEventListener(e, show);
+        for (const e of ["mouseleave", "blur"]) b.addEventListener(e, () => point(null));
+        b.append(el("i", { "aria-hidden": "true", text: ARROWS[s.kind] || "↑" }), el("span", { text: s.text }), el("span", { class: "sub", text: s.distance ? far(s.distance) : "" }));
+        ol.append(el("li", {}, b));
+      }
+      if (n < t.legs.length - 1) ol.append(el("li", { class: "sub", text: `Stop ${letter(n + 1)}: ${stops[n + 1]?.name || ""}` }));
+    });
+    return ol;
+  }
+
+  // ---------------------------------------------------------------- climbs
+  function profile(t) {
+    const { heights, interval, climb, descent } = t.elevation, W = 340, H = 70;
+    const low = Math.min(...heights), high = Math.max(low + 20, ...heights);
+    const x = (i) => (i / (heights.length - 1)) * W, y = (h) => H - 4 - ((h - low) / (high - low)) * (H - 10);
+    const ns = "http://www.w3.org/2000/svg", make = (tag, a) => { const n = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); return n; };
+    const svg = make("svg", { viewBox: `0 0 ${W} ${H}`, class: "profile", preserveAspectRatio: "none", role: "img", "aria-label": `Climbs ${tall(climb)}, descends ${tall(descent)}` });
+    const top = heights.map((h, i) => `${x(i).toFixed(1)},${y(h).toFixed(1)}`).join(" ");
+    const cursor = make("line", { y1: 0, y2: H, class: "cursor", visibility: "hidden" });
+    svg.append(make("polygon", { points: `0,${H} ${top} ${W},${H}` }), make("polyline", { points: top }), cursor);
+    const rest = `↑ ${tall(climb)}  ↓ ${tall(descent)}  ·  ${tall(low)} to ${tall(Math.max(...heights))} above the sea`;
+    const text = el("p", { class: "sub", text: rest });
+    // How far along the route each of its points is.
+    const along = [0];
+    for (let i = 1; i < t.path.length; i++) along.push(along[i - 1] + metres(t.path[i - 1], t.path[i]));
+    svg.addEventListener("pointermove", (e) => {
+      const b = svg.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)), i = Math.round(f * (heights.length - 1));
+      cursor.setAttribute("x1", x(i)); cursor.setAttribute("x2", x(i)); cursor.setAttribute("visibility", "visible");
+      const d = f * along.at(-1), k = Math.max(1, along.findIndex((a) => a >= d)), part = (d - along[k - 1]) / (along[k] - along[k - 1] || 1);
+      const [p, q] = [t.path[k - 1], t.path[k]];
+      point([p[0] + (q[0] - p[0]) * part, p[1] + (q[1] - p[1]) * part]);
+      text.textContent = `${tall(heights[i])} above the sea, after ${far(Math.min(i * interval, t.distance))}`;
+    });
+    svg.addEventListener("pointerleave", () => { cursor.setAttribute("visibility", "hidden"); point(null); text.textContent = rest; });
+    return el("div", { class: "climbs" }, svg, text);
+  }
+
+  // Google learns of the trip only when this link is followed.
+  // https://developers.google.com/maps/documentation/urls/get-started#directions-action
+  function google() {
+    const at = (s) => `${s.lat},${s.lon}`;
+    const q = new URLSearchParams({ api: "1", origin: at(stops[0]), destination: at(stops.at(-1)), travelmode: MODES[mode][1] });
+    if (stops.length > 2) q.set("waypoints", stops.slice(1, -1).map(at).join("|"));
+    const a = ctx.link("https://www.google.com/maps/dir/?" + q, "Open in Google Maps");
+    a.className = "btn small";
+    return el("p", { class: "google" }, a, el("span", { class: "sub", text: " Knows live traffic. Google sees this trip once you click." }));
+  }
+
+  // ---------------------------------------------------------------- on the map
+  function drawMarkers() {
+    for (const m of markers) m.remove();
+    markers = root.hidden && !stops.every(Boolean) ? [] : stops.flatMap((s, i) => {
+      if (!s) return [];
+      const m = new maplibregl.Marker({ draggable: true, element: el("div", { class: "pin", text: letter(i), title: s.name }) }).setLngLat([s.lon, s.lat]).addTo(map);
+      m.on("dragend", () => { const p = m.getLngLat().wrap(); set(i, { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` }); });
+      return [m];
+    });
+  }
+
+  function drawLines() {
+    if (!map?.getSource("directions")) return;
+    const rs = routes(), t = rs[chosen], features = rs.map((r, i) => line(r.path, { i, part: i === chosen ? "main" : "other" }));
+    if (t) { // from each stop to the road, and what is closed
+      stops.forEach((s, i) => {
+        const l = t.legs[Math.min(i, t.legs.length - 1)].path, end = i < t.legs.length ? l[0] : l.at(-1);
+        if (s && metres([s.lon, s.lat], end) > 8) features.push(line([[s.lon, s.lat], end], { part: "access" }));
+      });
+      for (const c of [...t.avoidedClosures, ...t.crossedClosures]) if (c.line.length > 1) features.push(line(c.line, { part: "closed" }));
+    }
+    map.getSource("directions").setData({ type: "FeatureCollection", features });
+    map.setPaintProperty("directions-main", "line-dasharray", mode === "walk" ? [0.1, 1.7] : null);
+    point(null);
+  }
+
+  function point(at, part) {
+    const f = at ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: at } }] : [];
+    if (part?.length > 1) f.push(line(part));
+    map.getSource("directions-here")?.setData({ type: "FeatureCollection", features: f });
+  }
+
+  function fit() {
+    const t = routes()[chosen];
+    if (!t) return;
+    const b = new maplibregl.LngLatBounds([t.bbox[0], t.bbox[1]], [t.bbox[2], t.bbox[3]]);
+    for (const s of stops) b.extend([s.lon, s.lat]);
+    map.fitBounds(b, { padding: 50, maxZoom: 17 });
+  }
+
+  const api = {
+    // Adds the map layers; again whenever the base style is replaced.
+    add(m) {
+      map = m;
+      map.addSource("directions", { type: "geojson", data: none() });
+      map.addSource("directions-here", { type: "geojson", data: none() });
+      const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id; // street names stay readable
+      const wide = (f) => ["interpolate", ["linear"], ["zoom"], 8, 3 * f, 14, 5.5 * f, 18, 10 * f];
+      const put = (id, part, paint, layout = {}) => map.addLayer({ id: "directions-" + id, type: "line", source: "directions", filter: ["==", ["get", "part"], part],
+        layout: { "line-cap": "round", "line-join": "round", ...layout }, paint }, before);
+      put("other-edge", "other", { "line-color": "#475569", "line-width": wide(1.35) });
+      put("other", "other", { "line-color": "#94a3b8", "line-width": wide(0.9) });
+      put("edge", "main", { "line-color": "#fff", "line-width": wide(1.7) });
+      put("main", "main", { "line-color": BLUE, "line-width": wide(1) });
+      put("access", "access", { "line-color": "#334155", "line-width": 3, "line-dasharray": [0.1, 2] });
+      put("closed", "closed", { "line-color": "#dc2626", "line-width": wide(1), "line-dasharray": [1.2, 1] }, { "line-cap": "butt" });
+      map.addLayer({ id: "directions-part", type: "line", source: "directions-here", filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#f59e0b", "line-width": wide(1) } }, before);
+      map.addLayer({ id: "directions-here", type: "circle", source: "directions-here", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#b45309", "circle-stroke-width": 4 } });
+      drawLines();
+    },
+
+    // Opens the panel, to a place if one is given.
+    open(place) {
+      if (place) {
+        stops = [stops.at(0)?.placeId === place.id ? null : stops[0], asStop(place)];
+        if (!stops[0]) navigator.permissions?.query({ name: "geolocation" }).then((p) => { if (p.state === "granted" && !stops[0] && !root.hidden) locate(0); }).catch(() => {});
+      }
+      root.hidden = false;
+      active = stops.findIndex((s) => !s);
+      ctx.opened(true);
+      root.scrollIntoView({ block: "start" });
+      if (place || !results[mode]) changed(); else drawMarkers();
+      if (active >= 0) list.children[active].querySelector("input").focus({ preventScroll: true });
+    },
+
+    // Puts the panel away but keeps the trip on the map.
+    hide() { root.hidden = true; active = -1; tips.hidden = true; drawMarkers(); ctx.opened(false); },
+
+    close() {
+      asking?.abort(); looking?.abort();
+      stops = [null, null]; results = {}; note.textContent = "";
+      api.hide();
+      draw();
+    },
+
+    get trip() { return stops.every(Boolean); },
+    // Whether the next click on the map is an answer to "from where, to where?"
+    picking: () => !root.hidden && active >= 0,
+
+    // Takes a click on the map if it means something here. place is what lies there, if anything.
+    click(e, place) {
+      if (api.picking()) {
+        const p = e.lngLat.wrap();
+        set(active, place ? asStop(place) : { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` });
+        return true;
+      }
+      if (place || routes().length < 2) return false;
+      const hit = map.queryRenderedFeatures([[e.point.x - 5, e.point.y - 5], [e.point.x + 5, e.point.y + 5]], { layers: ["directions-other"] })[0];
+      if (!hit) return false;
+      if (root.hidden) api.open();
+      choose(hit.properties.i);
+      return true;
+    },
+
+    // The server says that closures in an area changed: a car's route there may be another one now.
+    closuresChanged([w, s, e, n]) {
+      const b = results.car?.routes?.[0]?.bbox;
+      if (b && w <= b[2] && e >= b[0] && s <= b[3] && n >= b[1]) plan();
+    },
+  };
+  drawStops(); drawOptions();
+  return api;
+}

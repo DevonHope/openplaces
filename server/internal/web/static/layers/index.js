@@ -1,5 +1,6 @@
 // Optional map layers. Each one is a module in this folder that exports
-//   { id, label, on, add(map, ctx), show(map, visible) }
+//   { id, label, on, add(map, ctx), show(map, visible), needs }
+// needs, if given, names the part of the server's /config (ctx.cfg) without which the layer is left out.
 // add() creates its sources and map layers; it runs again whenever the base style
 // is replaced. show() switches them. Put sources and map layers under the id prefix
 // "<id>-". ctx offers get, post, el, link, font, before (insert map layers under the
@@ -11,8 +12,10 @@
 // The first in the list is drawn lowest.
 // docs/LAYERS.md explains the rules.
 import bikeLanes from "./bike-lanes.js";
+import closures from "./closures.js";
 import contributions from "./contributions.js";
 import meshtastic from "./meshtastic.js";
 import sharedMobility from "./shared-mobility.js";
+import traffic from "./traffic.js";
 
-export const layers = [bikeLanes, contributions, meshtastic, sharedMobility];
+export const layers = [traffic, bikeLanes, contributions, meshtastic, sharedMobility, closures];

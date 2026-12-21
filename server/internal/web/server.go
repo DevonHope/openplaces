@@ -22,9 +22,11 @@ import (
 	"sync"
 	"time"
 
+	"openplaces/internal/closures"
 	"openplaces/internal/collect"
 	"openplaces/internal/meshtastic"
 	"openplaces/internal/mobility"
+	"openplaces/internal/routing"
 	"openplaces/internal/store"
 )
 
@@ -45,6 +47,10 @@ type Config struct {
 	// Notes, photos and videos.
 	AdminGroups                               []string
 	MediaFileMax, MediaUserMax, MediaTotalMax int64
+	// Directions and traffic.
+	ClosureFeeds []closures.Feed
+	HereKey      string
+	HereTiles    int // per month
 }
 
 // ConfigFromEnv reads settings from the environment (see .env.example).
@@ -82,8 +88,7 @@ func ConfigFromEnv() (Config, error) {
 		}
 		c.DefaultZoom = z
 	}
-	err = contribFromEnv(&c)
-	return c, err
+	return c, errors.Join(contribFromEnv(&c), directionsFromEnv(&c))
 }
 
 func env(k, def string) string {
@@ -116,6 +121,10 @@ type Server struct {
 	limiter *limiter
 	pages   *pages
 	contrib *contrib
+	router  *routing.Router
+	closed  *closures.Service
+	trips   *limiter // directions, per user
+	colours *trafficColours
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -123,7 +132,9 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
+	router := routing.New(filepath.Join(cfg.DataDir, "routing"), routerHost)
+	return &Server{router: router, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -143,7 +154,7 @@ func (s *Server) Handler() http.Handler {
 		wrap   func(handler) http.Handler
 		post   func(handler) handler // extra check on requests that change something
 	}{{"/api/v1", false, api, func(h handler) handler { return h }}, {"/web/api/v1", true, web, s.sameOrigin}} {
-		mux.Handle("GET "+mount.prefix+"/config", mount.wrap(s.apiConfig))
+		mux.Handle("GET "+mount.prefix+"/config", mount.wrap(s.apiConfig(mount.prefix)))
 		mux.Handle("GET "+mount.prefix+"/places/search", mount.wrap(s.apiSearch))
 		mux.Handle("GET "+mount.prefix+"/places/in-bbox", mount.wrap(s.apiInBBox))
 		mux.Handle("GET "+mount.prefix+"/places/{id}", mount.wrap(s.apiPlace))
@@ -159,6 +170,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes/{id}", mount.wrap(s.apiMeshNode))
 		s.contribRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.cyclingRoutes(mux, mount.prefix, mount.wrap, mount.post)
+		s.directionRoutes(mux, mount.prefix, mount.wrap, mount.post)
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })
@@ -417,32 +429,35 @@ func (s *Server) readAPKInfo() *apkInfo {
 	return &i
 }
 
-func (s *Server) apiConfig(w http.ResponseWriter, r *http.Request, _ string) {
-	st, err := s.st.Stats(r.Context())
-	if err != nil {
-		serverError(w, err)
-		return
+func (s *Server) apiConfig(prefix string) handler {
+	return func(w http.ResponseWriter, r *http.Request, _ string) {
+		st, err := s.st.Stats(r.Context())
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		center := s.cfg.DefaultCenter
+		if center == nil {
+			center = s.st.Centroid(r.Context())
+		}
+		type latLon struct {
+			Lat float64 `json:"lat"`
+			Lon float64 `json:"lon"`
+		}
+		type app struct {
+			apkInfo
+			DownloadPath string `json:"downloadPath"`
+		}
+		out := map[string]any{
+			"name": "OpenPlaces", "mapStyleUrl": s.cfg.MapStyleURL, "defaultZoom": s.cfg.DefaultZoom,
+			"placeCount": st.Places, "attribution": s.cfg.Attribution, "defaultCenter": latLon{center[0], center[1]}, "app": nil,
+		}
+		s.directionConfig(r.Context(), prefix, out)
+		if i := s.readAPKInfo(); i != nil {
+			out["app"] = app{*i, "/api/v1/app/apk"}
+		}
+		writeJSON(w, out)
 	}
-	center := s.cfg.DefaultCenter
-	if center == nil {
-		center = s.st.Centroid(r.Context())
-	}
-	type latLon struct {
-		Lat float64 `json:"lat"`
-		Lon float64 `json:"lon"`
-	}
-	type app struct {
-		apkInfo
-		DownloadPath string `json:"downloadPath"`
-	}
-	out := map[string]any{
-		"name": "OpenPlaces", "mapStyleUrl": s.cfg.MapStyleURL, "defaultZoom": s.cfg.DefaultZoom,
-		"placeCount": st.Places, "attribution": s.cfg.Attribution, "defaultCenter": latLon{center[0], center[1]}, "app": nil,
-	}
-	if i := s.readAPKInfo(); i != nil {
-		out["app"] = app{*i, "/api/v1/app/apk"}
-	}
-	writeJSON(w, out)
 }
 
 func (s *Server) serveAPK(w http.ResponseWriter, r *http.Request) {

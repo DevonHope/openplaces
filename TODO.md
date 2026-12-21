@@ -52,7 +52,11 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] App: dark map style, recent searches, accessibility pass, translations
 
 ## Phase 3: maps-app parity
-- [ ] Routing container (Valhalla or GraphHopper) + route preview in the app
+- [x] Routing container (Valhalla), `/directions`, web map: car, bike, walk ([how](docs/ROUTING.md))
+- [x] Road closures on the map and in directions; traffic colours with the owner's key
+- [ ] App: directions, closures and traffic colours ([API](docs/API.md#directions))
+- [ ] Transit directions (MOTIS) once timetables are imported
+- [ ] Typical speeds by time of day
 - [ ] Turn-by-turn navigation
 - [ ] Self-hosted vector tiles (Planetiler → PMTiles), no third-party tile host
 - [ ] F-Droid metadata and reproducible builds

@@ -98,10 +98,10 @@ update once per launch.
 - Merge OpenStreetMap POIs (ODbL) so areas without scrapes still have places.
 
 ### Phase 3: maps-app parity
-- Routing: self-hosted Valhalla or GraphHopper container; in-app route preview, then
+- Routing: self-hosted Valhalla (on the web map since December 2026); in-app route preview, then
   turn-by-turn.
 - Self-hosted tiles (Planetiler → PMTiles) so no third-party tile host is needed.
-- Transit (GTFS) and live traffic are out of scope unless an open source exists.
+- Transit (GTFS). Live traffic only where an open source exists ([DIRECTIONS.md](DIRECTIONS.md)).
 - F-Droid listing (reproducible build, no proprietary deps).
 
 ## Risks and decisions

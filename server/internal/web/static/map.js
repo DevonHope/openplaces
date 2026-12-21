@@ -1,8 +1,9 @@
 // OpenPlaces web map. Every piece of place data is put on the page with
 // textContent or checked http(s) URLs, never as HTML.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
-import { layers } from "/static/layers/index.js";
+import { layers as allLayers } from "/static/layers/index.js";
 import { contributions } from "/static/contributions.js";
+import { createDirections } from "/static/directions.js";
 import { osmSection } from "/static/osm.js";
 
 {
@@ -12,7 +13,7 @@ import { osmSection } from "/static/osm.js";
   // Names this page to the server, which sends news about its view to it alone.
   const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const pushed = []; // [event name, function] of layers that follow live data
-  let map, category = "", lastResults = [], moveTimer = 0, inflight = null;
+  let map, cfg, layers = [], directions = null, category = "", lastResults = [], moveTimer = 0, inflight = null;
 
   const get = async (path, signal) => {
     const r = await fetch(API + path, { signal, credentials: "same-origin" });
@@ -43,10 +44,13 @@ import { osmSection } from "/static/osm.js";
 
   // ---------------------------------------------------------------- map
   async function start() {
-    const cfg = await get("/config");
+    cfg = await get("/config");
+    layers = allLayers.filter((l) => !l.needs || cfg[l.needs]);
+    if (cfg.directions) startDirections();
     map = new maplibregl.Map({
       container: "map", style: cfg.mapStyleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat],
       zoom: cfg.defaultZoom, hash: true, attributionControl: { compact: true },
+      refreshExpiredTiles: false, // MapLibre would load tiles again on a timer
     });
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");
@@ -112,8 +116,10 @@ import { osmSection } from "/static/osm.js";
       paint: { "text-color": color, "text-halo-color": "#fff", "text-halo-width": 1.6 } });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, placesAt: (pt) => placesAt(pt, 4),
+    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, cfg,
+      placesAt: (pt) => (directions?.picking() ? [0] : placesAt(pt, 4)), // that click is not for the layers
       legend: $("legend-" + l.id), client, on: (name, fn) => pushed.push([name, fn]) }); l.show(map, isOn(l)); }
+    directions?.add(map);
     draw();
   }
 
@@ -132,11 +138,26 @@ import { osmSection } from "/static/osm.js";
 
   function clicked(e) {
     const ids = placesAt(e.point, 4);
+    if (directions?.click(e, visible.find((p) => p.id === ids[0]))) return;
     if (ids.length === 1) return openPlace(ids[0]);
     if (!ids.length) return;
     // Several places on one spot, as in a mall: let the user pick.
     lastResults = visible.filter((p) => ids.includes(p.id));
     showResults();
+  }
+
+  // ---------------------------------------------------------------- directions
+  function startDirections() {
+    const root = $("directions"), go = $("go"), rest = ["search", "chips", "hint", "collecting", "searching"].map($);
+    go.hidden = false;
+    directions = createDirections({ el, link, get, post, root, opened: (open) => {
+      go.textContent = directions?.trip ? "← Back to the directions" : "Directions";
+      go.hidden = open;
+      for (const n of rest) n.hidden = open;
+      if (open) { leavePanel(); selectedId = null; draw(); detail.hidden = results.hidden = true; }
+    } }, cfg.directions);
+    go.addEventListener("click", () => directions.open());
+    pushed.push(["closures", (e) => directions.closuresChanged(JSON.parse(e.data).bbox)]);
   }
 
   // ---------------------------------------------------------------- optional layers
@@ -155,9 +176,10 @@ import { osmSection } from "/static/osm.js";
 
   let panelClosed = null; // tells a layer that its details are gone
   const leavePanel = () => { const f = panelClosed; panelClosed = null; f?.(); };
+  const leaveDirections = () => { if (directions && !$("directions").hidden) directions.hide(); };
 
   function panel(nodes, closed) {
-    leavePanel();
+    leavePanel(); leaveDirections();
     panelClosed = closed;
     const back = el("button", { class: "back", type: "button", text: "← Close" });
     back.addEventListener("click", () => { leavePanel(); detail.hidden = true; });
@@ -272,7 +294,7 @@ import { osmSection } from "/static/osm.js";
   }
 
   function showResults() {
-    leavePanel();
+    leavePanel(); leaveDirections();
     detail.hidden = true; results.hidden = false;
     results.replaceChildren(...(lastResults.length ? lastResults.map((p) => {
       const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: subline(p) }));
@@ -286,7 +308,7 @@ import { osmSection } from "/static/osm.js";
   async function openPlace(id, fly) {
     let p;
     try { p = await get(`/places/${encodeURIComponent(id)}`); } catch (e) { hint.textContent = e.message; return; }
-    leavePanel();
+    leavePanel(); leaveDirections();
     selectedId = p.id;
     if (!visible.some((v) => v.id === p.id)) visible.push(p);
     draw();
@@ -308,8 +330,10 @@ import { osmSection } from "/static/osm.js";
     if (p.status) out.push(el("p", { class: "sub", text: p.status }));
 
     const actions = el("div", { class: "actions" });
-    const dir = link(`https://www.openstreetmap.org/directions?route=%3B${p.lat}%2C${p.lon}`, "Directions");
-    if (dir) { dir.className = "btn small primary"; actions.append(dir); }
+    const dir = directions ? el("button", { type: "button", text: "Directions" }) : link(`https://www.openstreetmap.org/directions?route=%3B${p.lat}%2C${p.lon}`, "Directions");
+    if (directions) dir.addEventListener("click", () => directions.open(p));
+    dir.className = "btn small primary";
+    actions.append(dir);
     for (const [u, t] of [[p.website, "Website"], [p.links?.menu, "Menu"]]) { const a = u && link(u, t); if (a) { a.className = "btn small"; actions.append(a); } }
     if (p.phone) actions.append(el("a", { class: "btn small", href: "tel:" + p.phone.replace(/[^\d+]/g, ""), text: p.phone }));
     out.push(actions);

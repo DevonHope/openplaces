@@ -7,7 +7,7 @@ What people can switch on and off, where the data comes from, and in what order 
 One **Layers** button on the web map and in the app:
 
 - **Base map** (pick one): Plain · Detailed · Dark · Satellite
-- **On top** (any number): Transit · Terrain · Bike lanes · Shared bikes and scooters · Meshtastic nodes · Photos and notes
+- **On top** (any number): Transit · Terrain · Bike lanes · Shared bikes and scooters · Road closures and works · Traffic · Meshtastic nodes · Photos and notes
 
 Places always draw on top, each with its own marker and name; the better known one wins where
 they would overlap, and from zoom 17 every known place has a marker. Choices are remembered per
@@ -26,6 +26,8 @@ device.
 | Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |
 | Bike lanes | OSM cycleway tags and signed routes, read from the same extract as the places | ODbL |
 | Shared bikes and scooters | operators' GBFS feeds, found through MobilityData's `systems.csv` | per operator, linked in its details |
+| Road closures and works | feeds of road authorities the server's owner names ([ROUTING.md](ROUTING.md#road-closures)) | per authority |
+| Traffic | HERE's traffic pictures, with the owner's key ([ROUTING.md](ROUTING.md#traffic-colours)) | credit; one request per viewer, no copies on the server |
 | Where a shared system roughly is | GeoNames `cities1000` | CC BY 4.0 |
 
 ## Transit, step by step
@@ -41,7 +43,8 @@ device.
 4. **Live.** The server fetches GTFS-Realtime while someone has the layer on, and pushes
    positions and delays to them over `/events`. Agencies offer these feeds only for polling, so
    the server polls once for everyone, at the feed's own interval, and stops when nobody looks.
-5. **Trip planning** needs a routing engine (MOTIS, OpenTripPlanner or Valhalla) and belongs to phase 3.
+5. **Trip planning** will use MOTIS beside the router for car, bike and walking ([DIRECTIONS.md](DIRECTIONS.md)), as
+   the mode `transit` of `/directions`.
 
 ## Meshtastic nodes
 

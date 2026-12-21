@@ -35,6 +35,10 @@ services:
       - MEDIA_MAX_FILE_MB=${MEDIA_MAX_FILE_MB:-300}
       - MEDIA_MAX_USER_MB=${MEDIA_MAX_USER_MB:-5000}
       - MEDIA_MAX_TOTAL_MB=${MEDIA_MAX_TOTAL_MB:-50000}
+      - ROAD_CLOSURE_FEEDS=${ROAD_CLOSURE_FEEDS:-}
+      - HERE_API_KEY=${HERE_API_KEY:-}
+      - HERE_TILES_PER_MONTH=${HERE_TILES_PER_MONTH:-29000}
+    networks: [default, routing]
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -100,6 +104,58 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+
+  # Finds routes (Valhalla). Optional: COMPOSE_PROFILES=routing in .env turns it on. It has
+  # no way out, and only the server can reach it. See docs/ROUTING.md.
+  openplaces-routing:
+    image: &valhalla ghcr.io/valhalla/valhalla:3.9.3@sha256:cf618ccafdead96829282acc81a70aa00947c2f28ddcf118f0194acf2fbc7e9d
+    container_name: openplaces-routing
+    profiles: [routing]
+    restart: unless-stopped
+    init: true
+    command: [/scripts/serve.sh]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    networks: [routing]
+    mem_limit: 2g
+    cpus: 4
+    volumes: &routing-volumes
+      - type: bind
+        source: ${DATA_PATH:-./data}/routing
+        target: /routing
+        bind: { create_host_path: false } # Docker would make it for root
+      - ./deploy/routing:/scripts:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  # Makes the router's road data, then ends. Run it by hand or monthly from cron:
+  #   docker compose run --rm openplaces-routing-build
+  # It gives way to everything else on the host: low share of the processor, and the first
+  # to be stopped when memory runs out.
+  openplaces-routing-build:
+    image: *valhalla
+    profiles: [routing-build]
+    command: [/scripts/build.sh]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      - ROUTING_EXTRACTS=${ROUTING_EXTRACTS:-}
+    mem_limit: ${ROUTING_BUILD_MEMORY:-8g}
+    memswap_limit: ${ROUTING_BUILD_MEMORY:-8g}
+    cpus: 4
+    cpu_shares: 128
+    oom_score_adj: 800
+    volumes: *routing-volumes
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+networks:
+  routing:
+    internal: true
 
 volumes:
   collector-socket:
