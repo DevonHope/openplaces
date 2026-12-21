@@ -10,7 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math/rand/v2"
+	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -477,6 +480,17 @@ func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {
 	return c.pause(r.Background), nil
 }
 
+var dataID = regexp.MustCompile(`^0x[0-9a-f]+:0x[0-9a-f]+$`)
+
+// listingLink addresses one listing by its own id. Links that carry
+// only a name and place id are searched by name, which finds other branches of a chain.
+func listingLink(l store.Listing) string {
+	if !dataID.MatchString(l.DataID) {
+		return ""
+	}
+	return "https://www.google.com/maps/place/" + url.QueryEscape(l.Name) + "/data=!4m2!3m1!1s" + l.DataID
+}
+
 // detailStep opens a few places for their reviews, or closes the region.
 func (c *Collector) detailStep(ctx context.Context, r *store.Region) (time.Duration, error) {
 	var todo []store.Listing
@@ -497,13 +511,14 @@ func (c *Collector) detailStep(ctx context.Context, r *store.Region) (time.Durat
 		}
 	}
 	job := scrape.Job{Detailed: true}
-	var ids []int64
+	missed := map[int64]bool{}
 	for _, l := range todo {
-		ids = append(ids, l.ID)
-		if strings.HasPrefix(l.Link, "https://www.google.com/maps/") {
-			job.Inputs = append(job.Inputs, l.Link)
+		missed[l.ID] = true
+		if link := listingLink(l); link != "" {
+			job.Inputs = append(job.Inputs, link)
 		}
 	}
+	var opened []int64
 	if len(job.Inputs) > 0 {
 		out, err := c.run.Run(ctx, job)
 		if err != nil {
@@ -516,12 +531,24 @@ func (c *Collector) detailStep(ctx context.Context, r *store.Region) (time.Durat
 		if len(found) == 0 {
 			return 0, c.failed(errors.New("empty answer"))
 		}
+		for _, f := range found {
+			if missed[f.ID] {
+				delete(missed, f.ID)
+				opened = append(opened, f.ID)
+			}
+		}
 		c.mu.Lock()
 		c.failures = 0
 		c.mu.Unlock()
 	}
-	// Places the source didn't answer for count as looked at, or they would block the rest.
-	if err := c.st.MarkDetailed(ctx, ids); err != nil {
+	if err := c.st.MarkDetailed(ctx, opened, time.Now()); err != nil {
+		return 0, err
+	}
+	// The rest didn't open. Set them aside for a week, or they would block the others.
+	if len(missed) > 0 {
+		log.Printf("collect: %d of %d places did not open", len(missed), len(todo))
+	}
+	if err := c.st.MarkDetailed(ctx, slices.Collect(maps.Keys(missed)), time.Now().Add(7*24*time.Hour-freshDetail)); err != nil {
 		return 0, err
 	}
 	c.regionChanged(ctx, r)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -32,11 +33,14 @@ func (f *fake) Run(_ context.Context, j scrape.Job) ([]byte, error) {
 		return nil, f.err
 	}
 	var rows []map[string]any
+	if j.Detailed {
+		j.Lat, j.Lon = 10, 10 // answers with places nobody asked for
+	}
 	for i, in := range j.Inputs {
 		for n := range f.count(j, in) {
 			rows = append(rows, map[string]any{"input_id": fmt.Sprint(i), "title": "Made-up " + in,
 				"place_id": fmt.Sprintf("%s-%.4f-%.4f-%d", in, j.Lat, j.Lon, n), "latitude": j.Lat, "longitude": j.Lon,
-				"link": fmt.Sprintf("https://www.google.com/maps/search/?api=1&query_place_id=%d", n)})
+				"data_id": fmt.Sprintf("0x1:0x%x", n)})
 		}
 	}
 	b, err := json.Marshal(rows)
@@ -205,6 +209,30 @@ func TestRegionRunsToTheEndWithDetails(t *testing.T) {
 	}
 	if _, err := c.AddRegion(ctx, "bob", "Huge", store.BBox{MinLon: 0, MinLat: 51, MaxLon: 1, MaxLat: 51.1}, false); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("70 km region: %v", err)
+	}
+}
+
+func TestOnlyPlacesThatOpenedCountAsDetailed(t *testing.T) {
+	ctx := context.Background()
+	c, f, st := setup(t, few)
+	area := tileBBox(tileAt(51.5, -0.12, minZoom))
+	c.AddRegion(ctx, "alice", "Old Town", area, true)
+	for i := 0; f.n() == 0 || !f.jobs[f.n()-1].Detailed; i++ {
+		if i > 200 {
+			t.Fatal("details never started")
+		}
+		if _, err := c.regionStep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if link := f.jobs[f.n()-1].Inputs[0]; !strings.Contains(link, "/maps/place/Made-up+") || !strings.Contains(link, "!1s0x1:0x") {
+		t.Fatalf("link %q does not name the listing", link)
+	}
+	// The fake answers details with other places, so every one asked for must come up again after a week.
+	now, _ := st.NeedDetails(ctx, area, time.Now().Add(-freshDetail), 1000)
+	later, _ := st.NeedDetails(ctx, area, time.Now().Add(8*24*time.Hour-freshDetail), 1000)
+	if len(later)-len(now) != 10 {
+		t.Fatalf("%d places set aside, want 10", len(later)-len(now))
 	}
 }
 

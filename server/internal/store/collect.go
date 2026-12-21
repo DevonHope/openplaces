@@ -322,12 +322,13 @@ func (s *Store) FinishTask(ctx context.Context, region int64, t Task, more []Til
 type Listing struct {
 	ID       int64
 	Lat, Lon float64
-	Link     string
+	Name     string
+	DataID   string // the source's own id, e.g. 0x0:0x1
 }
 
 // NeedDetails lists places in b that were not opened in detail since the given time.
 func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit int) ([]Listing, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, coalesce(json_extract(detail,'$.links.source'),'') FROM places
+	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places
 		WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND coalesce(detail_at,0) < ? ORDER BY review_count DESC LIMIT ?`,
 		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon, since.Unix(), limit)
 	if err != nil {
@@ -337,7 +338,7 @@ func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit 
 	var out []Listing
 	for rows.Next() {
 		var l Listing
-		if err := rows.Scan(&l.ID, &l.Lat, &l.Lon, &l.Link); err != nil {
+		if err := rows.Scan(&l.ID, &l.Lat, &l.Lon, &l.Name, &l.DataID); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
@@ -345,11 +346,12 @@ func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit 
 	return out, rows.Err()
 }
 
-func (s *Store) MarkDetailed(ctx context.Context, ids []int64) error {
+// MarkDetailed records that places were opened in detail at the given time.
+func (s *Store) MarkDetailed(ctx context.Context, ids []int64, at time.Time) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	args := []any{time.Now().Unix()}
+	args := []any{at.Unix()}
 	for _, id := range ids {
 		args = append(args, id)
 	}
