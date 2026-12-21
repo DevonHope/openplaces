@@ -120,8 +120,7 @@ function draw() {
 
 function clicked(e) {
   // Places lie on top of the nodes, so a click on one is meant for the place.
-  const places = ["places-selected", "places", "places-all"].filter((l) => map.getLayer(l));
-  if (map.queryRenderedFeatures(e.point, { layers: places }).length) return;
+  if (ctx.placesAt(e.point).length) return;
   const nodes = spots[e.features[0].properties.spot];
   if (!nodes) return;
   if (nodes.length === 1) open(nodes[0].id); else choose(nodes);

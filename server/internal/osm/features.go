@@ -88,9 +88,9 @@ func place(tags map[string]string, now time.Time) *rule {
 	return r
 }
 
-// Read collects the places in area from an extract. It reads the file a few times
+// Read collects the places and bike lanes in area from an extract. It reads the file a few times
 // instead of holding it: a country-sized file needs little more memory than the area.
-func Read(path string, area Area) ([]Feature, Header, error) {
+func Read(path string, area Area) ([]Feature, []Lane, Header, error) {
 	now := time.Now()
 	var mu sync.Mutex
 	var out []Feature
@@ -99,6 +99,7 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 	base := point{area.Box.MinLat, area.Box.MinLon}
 	var inside [][]located
 	rels := map[int64]*relation{}
+	lanes := laneSet{routes: map[int64]bool{}}
 	head, err := scan(path, readNodes|readRelations, keys, func(b *block) {
 		var in []located
 		var found []Feature
@@ -120,18 +121,19 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 		out = append(out, found...)
 		for i := range b.relations {
 			r := &b.relations[i]
+			lanes.relation(r)
 			if t := r.tags["type"]; (t == "multipolygon" || t == "boundary" || t == "waterway") && place(r.tags, now) != nil {
 				rels[r.id] = r
 			}
 		}
 	})
 	if err != nil {
-		return nil, head, err
+		return nil, nil, head, err
 	}
 	near := newCoords(inside, base)
 	inside = nil
 
-	// 2. Ways that are places and touch the area; relations that have such a way.
+	// 2. Ways that are places or bike lanes and touch the area; relations that have such a way.
 	memberOf := map[int64][]int64{}
 	for _, r := range rels {
 		for _, m := range r.members {
@@ -145,13 +147,17 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 	err = again(path, readWays, func(b *block) {
 		for _, w := range b.ways {
 			parents := memberOf[w.id]
-			if w.tags == nil && parents == nil {
+			keep := w.tags != nil && place(w.tags, now) != nil
+			lane, isLane := lanes.lane(&w)
+			if !keep && !isLane && parents == nil {
 				continue
 			}
 			if !slices.ContainsFunc(w.refs, func(id int64) bool { _, ok := near.get(id); return ok }) {
 				continue
 			}
-			keep := w.tags != nil && place(w.tags, now) != nil
+			if isLane && len(area.Outline) > 0 {
+				isLane = slices.ContainsFunc(w.refs, func(id int64) bool { p, ok := near.get(id); return ok && area.contains(p.lat, p.lon) })
+			}
 			mu.Lock()
 			for _, p := range parents {
 				touching[p] = true
@@ -159,11 +165,14 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 			if keep {
 				ways[w.id] = w
 			}
+			if isLane {
+				lanes.ways = append(lanes.ways, lane)
+			}
 			mu.Unlock()
 		}
 	})
 	if err != nil {
-		return nil, head, err
+		return nil, nil, head, err
 	}
 
 	// 3. The other ways of those relations, wherever they are.
@@ -179,7 +188,7 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 			}
 		})
 		if err != nil {
-			return nil, head, err
+			return nil, nil, head, err
 		}
 	}
 
@@ -198,6 +207,9 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 	for _, refs := range parts {
 		need(refs)
 	}
+	for _, w := range lanes.ways {
+		need(w.refs)
+	}
 	var far []located
 	if len(missing) > 0 {
 		err = again(path, readNodes, func(b *block) {
@@ -210,7 +222,7 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 			}
 		})
 		if err != nil {
-			return nil, head, err
+			return nil, nil, head, err
 		}
 	}
 	others := newCoords([][]located{far}, base)
@@ -330,7 +342,7 @@ func Read(path string, area Area) ([]Feature, Header, error) {
 			}
 		}
 	}
-	return dedupe(out), head, nil
+	return dedupe(out), lanes.lanes(locate), head, nil
 }
 
 func again(path string, what int, f func(*block)) error {

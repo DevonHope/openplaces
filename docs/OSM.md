@@ -1,6 +1,7 @@
 # Places from OpenStreetMap
 
-OpenStreetMap (OSM) does two things for the places on the map:
+OpenStreetMap (OSM) brings the *Bike lanes* layer ([how they are told apart](LAYERS.md#bike-lanes)),
+and does two things for the places on the map:
 
 - **It confirms them.** A listed place that OSM knows too says so, with a link. What the listing
   lacks (website, phone, hours, wheelchair access, cuisine) is filled in from OSM. Where the two
@@ -32,7 +33,7 @@ An extract is one download from a server made for it. Asking the public Overpass
 whole city would mean hundreds of heavy queries, against their usage policy.
 
 The server keeps running during an import. A city with 66,000 OSM places takes about 2 minutes
-after the download, 1 GB of memory and 65 MB in the database. A downloaded extract is deleted
+after the download, 1 GB of memory and 70 MB in the database. A downloaded extract is deleted
 afterwards; leave room for it in the data folder.
 
 ## Refresh
@@ -41,7 +42,8 @@ afterwards; leave room for it in the data folder.
 docker compose exec -T openplaces openplaces osm-refresh
 ```
 
-This updates every imported area, and does nothing if the extract has not changed. Once a month
+This updates the places and bike lanes of every imported area, and does nothing if the extract has not
+changed. An area imported before there were bike lanes gets them at the next refresh, in seconds. Once a month
 is plenty; run it from cron on the host. New listed places are compared with OSM the moment they
 are collected, no refresh needed.
 
@@ -68,6 +70,6 @@ id for good; if a listing for it turns up later, the id leads to that listing.
 
 OSM data is © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the
 [Open Database License](https://opendatacommons.org/licenses/odbl/). It is stored apart, in the
-`osm_*` tables, with object id, tags and date of the last edit. Rows in `places` with source
+`osm_*` tables: places with object id, tags and date of the last edit, bike lanes with way id, class and shape. Rows in `places` with source
 `osm` are derived from there. Scraped records are never changed. If you pass the database on, the OSM part stays under
 the ODbL; do not mix scraped data into it, and never copy scraped data into OpenStreetMap.

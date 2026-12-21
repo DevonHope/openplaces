@@ -88,7 +88,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 	s := &Store{db: db}
-	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib} {
+	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateMobility} {
 		if err := migrate(); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("create schema: %w", err)

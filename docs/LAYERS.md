@@ -7,7 +7,7 @@ What people can switch on and off, where the data comes from, and in what order 
 One **Layers** button on the web map and in the app:
 
 - **Base map** (pick one): Plain · Detailed · Dark · Satellite
-- **On top** (any number): Transit · Terrain · Cycling · Meshtastic nodes · Photos and notes
+- **On top** (any number): Transit · Terrain · Bike lanes · Shared bikes and scooters · Meshtastic nodes · Photos and notes
 
 Places always draw on top, each with its own marker and name; the better known one wins where
 they would overlap, and from zoom 17 every known place has a marker. Choices are remembered per
@@ -23,8 +23,10 @@ device.
 | Transit lines and stops | GTFS feeds agencies publish, found through the Mobility Database catalogue | per agency, shown in the attribution |
 | Transit, where there is no GTFS | rail and stops already in the base map; route relations from OSM | ODbL |
 | Live vehicles, delays | GTFS-Realtime feeds | per agency; often needs a key |
-| Cycling | OSM cycle routes | ODbL |
 | Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |
+| Bike lanes | OSM cycleway tags and signed routes, read from the same extract as the places | ODbL |
+| Shared bikes and scooters | operators' GBFS feeds, found through MobilityData's `systems.csv` | per operator, linked in its details |
+| Where a shared system roughly is | GeoNames `cities1000` | CC BY 4.0 |
 
 ## Transit, step by step
 
@@ -70,18 +72,48 @@ minute to an hour while the last list stays up.
 
 Links show which gateway passed on a node's packets. Neighbour reports are not in the source,
 because the public server filters them out.
+## Shared bikes and scooters
+
+- **Finding systems.** The catalogue names a country and a town, not coordinates. When the layer is
+  first used the server downloads it (then weekly, still only when used) and looks the towns up in
+  GeoNames. Only systems whose town is within some 20-40 km of a view are asked for their feeds;
+  where their stations, vehicles or zones really are is then remembered as map tiles of zoom 10, so
+  systems with scattered areas don't claim what lies between. Systems listed under a region or a
+  whole country are asked when somebody first looks at that country. Systems that need a key are
+  skipped, and so are cars.
+- **Live numbers.** GBFS offers nothing but polling. One loop per system asks for all viewers, only
+  while its area is in someone's view, no faster than the feed's `ttl` or 30 s, and backs off
+  after errors. Changes are announced over `/events`; nothing live is written to disk.
+- **Safety.** Feed addresses come from strangers: https only, public addresses only (checked on the
+  resolved address of every connection, redirects included), with limits on size and time.
+
+## Bike lanes
+
+OpenStreetMap was chosen over cities' own data because one import works in any town, with one
+set of classes and one licence. City datasets differ in format, classes and terms, and many towns have none.
+
+- **Import.** `openplaces osm-import` and `osm-refresh` collect them in the same pass over the
+  extract as the places. A new set is written next to the old one and shown at once when complete.
+- **Classes.** *Protected*, *painted*, *trail*, *shared* and *path*. A road takes the class of its better
+  side. Ways on a signed bicycle route (OSM route relations) are at least *shared*, or a *trail* away from
+  roads. *Path* is the lowest: footpaths tagged as allowing bikes, and smooth ones
+  mapped as `path`, which OSM means to be open to bikes. Ordinary footways and pavements are left out.
+- **Tiles** are drawn on request: lines that continue each other are joined, simplified to half a
+  pixel and cut to the tile; minor classes appear as you zoom in.
 
 ## Order
 
 1. Layer switch on web and app, base map choice, terrain. *(small)*
 2. Transit import, lines and stops. *(large)*
-3. Departures. 4. Live vehicles. 5. Cycling, satellite.
+3. Departures. 4. Live vehicles. 5. Satellite.
 
 ## Rules for layer code
 
 - Web: one module per layer in `server/internal/web/static/layers/`, registered in `index.js`,
   which documents the interface. Everything is re-added when the base style changes.
-- Map layers go under the places (`ctx.before`); ids start with the layer's id.
+- Map layers go under the places (`ctx.before`); ids start with the layer's id. A click where
+  `ctx.placesAt` finds a place belongs to the place.
+- Live data comes over the page's one event stream (`ctx.on`), never by a timer or a second stream.
 - `contributions.js` (Notes and photos) is a small complete example.
 - Load by visible area when the camera stops, and only while the layer is on. No timers.
 - Browsers and phones talk to our server, not to the data's source, so a source sees one server

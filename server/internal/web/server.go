@@ -24,6 +24,7 @@ import (
 
 	"openplaces/internal/collect"
 	"openplaces/internal/meshtastic"
+	"openplaces/internal/mobility"
 	"openplaces/internal/store"
 )
 
@@ -110,6 +111,7 @@ type Server struct {
 	st      *store.Store
 	col     *collect.Collector
 	mesh    *meshtastic.Source
+	mob     *mobility.Service
 	proxies *proxyAllowList
 	limiter *limiter
 	pages   *pages
@@ -121,7 +123,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
+	return &Server{cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -156,6 +158,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes", mount.wrap(s.apiMeshNodes))
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes/{id}", mount.wrap(s.apiMeshNode))
 		s.contribRoutes(mux, mount.prefix, mount.wrap, mount.post)
+		s.cyclingRoutes(mux, mount.prefix, mount.wrap, mount.post)
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })

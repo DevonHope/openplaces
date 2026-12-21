@@ -365,6 +365,9 @@ var ruleIndex, keys = func() (map[string]int, map[string]bool) {
 		index[r.key+"="+r.value] = i
 		keys[r.key] = true
 	}
+	for _, k := range laneKeys {
+		keys[k] = true
+	}
 	return index, keys
 }()
 

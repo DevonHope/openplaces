@@ -47,6 +47,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] Favourites and lists per user (server-side), shown in app and web map
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
 - [ ] Layers: base map choice, terrain, transit lines and stops ([plan](docs/LAYERS.md))
+- [x] Web layers: bike lanes, shared bikes and scooters
+- [ ] App: bike lanes, shared bikes and scooters ([API](docs/API.md))
 - [ ] App: dark map style, recent searches, accessibility pass, translations
 
 ## Phase 3: maps-app parity

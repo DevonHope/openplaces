@@ -9,6 +9,9 @@ import { osmSection } from "/static/osm.js";
   const API = "/web/api/v1";
   const $ = (id) => document.getElementById(id);
   const results = $("results"), detail = $("detail"), hint = $("hint"), chips = $("chips");
+  // Names this page to the server, which sends news about its view to it alone.
+  const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const pushed = []; // [event name, function] of layers that follow live data
   let map, category = "", lastResults = [], moveTimer = 0, inflight = null;
 
   const get = async (path, signal) => {
@@ -22,7 +25,7 @@ import { osmSection } from "/static/osm.js";
     const r = await fetch(API + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
     if (r.status === 401 || r.redirected) { location.reload(); throw new Error("signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-    return r.json();
+    return r.status === 204 ? null : r.json();
   };
 
   const el = (tag, props = {}, ...kids) => {
@@ -109,7 +112,8 @@ import { osmSection } from "/static/osm.js";
       paint: { "text-color": color, "text-halo-color": "#fff", "text-halo-width": 1.6 } });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, placesAt: (pt) => placesAt(pt, 4) }); l.show(map, isOn(l)); }
+    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, placesAt: (pt) => placesAt(pt, 4),
+      legend: $("legend-" + l.id), client, on: (name, fn) => pushed.push([name, fn]) }); l.show(map, isOn(l)); }
     draw();
   }
 
@@ -145,7 +149,7 @@ import { osmSection } from "/static/osm.js";
       const box = el("input", { type: "checkbox" });
       box.checked = isOn(l);
       box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); l.show(map, box.checked); });
-      $("layers").append(el("label", {}, box, " " + l.label));
+      $("layers").append(el("label", {}, box, " " + l.label), el("div", { class: "legend", id: "legend-" + l.id, hidden: "" }));
     }
   }
 
@@ -198,7 +202,8 @@ import { osmSection } from "/static/osm.js";
 
   // The server pushes news about freshly stored places; EventSource reconnects by itself.
   function listen() {
-    const es = new EventSource(API + "/events");
+    const es = new EventSource(API + "/events?client=" + client);
+    for (const [name, fn] of pushed) es.addEventListener(name, fn);
     let lost = false;
     es.addEventListener("open", () => { if (lost) viewChanged(); lost = false; });
     es.addEventListener("error", () => { lost = true; });

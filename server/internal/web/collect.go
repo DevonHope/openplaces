@@ -196,12 +196,14 @@ func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user st
 	}
 }
 
-// events streams what the collector finds (Server-Sent Events).
+// events streams what the collector finds and news about shared bikes (Server-Sent Events).
 func (s *Server) events(web bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, user string) {
 		rc := longResponse(w, 0)
 		ch, cancel := s.col.Subscribe(user, web)
 		defer cancel()
+		mob, cancelMob := s.mobilityEvents(r, user)
+		defer cancelMob()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Accel-Buffering", "no") // nginx: pass events on at once
@@ -213,12 +215,17 @@ func (s *Server) events(web bool) handler {
 				return
 			}
 			var err error
+			send := func(name string, data any) {
+				var b []byte
+				if b, err = json.Marshal(data); err == nil {
+					_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", name, b)
+				}
+			}
 			select {
 			case e := <-ch:
-				var b []byte
-				if b, err = json.Marshal(e.Data); err == nil {
-					_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Name, b)
-				}
+				send(e.Name, e.Data)
+			case e := <-mob:
+				send("shared-mobility", e)
 			case <-keepalive.C:
 				_, err = io.WriteString(w, ": keepalive\n\n")
 			case <-r.Context().Done():

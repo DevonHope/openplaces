@@ -135,7 +135,113 @@ Server-Sent Events. Keep it open only while a screen needs it; reconnect with a 
   there; reload if it overlaps the visible map.
 - `event: contributions`, data `{"placeId": 17}`: notes, photos or videos on that place changed;
   reload them if the place is open. Changes to private ones are only sent to their owner.
+- `event: shared-mobility`: news for a client that follows shared bikes, see below. Only sent
+  when the stream was opened with `?client=<id>`.
 - Comment lines (`:`) are keepalives, every 25 s.
+
+### Shared bikes and scooters
+
+The server finds the systems that operate in the area being viewed, reads their public GBFS
+feeds once for everybody while someone looks, and tells clients when numbers in their view change.
+A client that shows this layer:
+
+1. makes up an id for itself, 8-64 characters of `A-Za-z0-9_-`, new for every start;
+2. opens `GET /api/v1/events?client=<id>`;
+3. sends its view when the camera stops, when the stream (re)opens, and when a `shared-mobility`
+   event says `"changed": true`. Never on a timer;
+4. sends `"bbox": null` when the layer is switched off. A view without an open stream lapses
+   after 45 s.
+
+#### `POST /api/v1/shared-mobility/view`
+
+Body: `{"client": "<id>", "bbox": [minLon,minLat,maxLon,maxLat], "zoom": 14.2}`. The box is at most
+2° × 2°. `zoom` counts as in MapLibre (512-pixel tiles) and decides how much is summed up.
+`"bbox": null` stops and answers 204. Otherwise (gzip if accepted):
+
+```json
+{
+  "loading": false,
+  "systems": [{"id": "example_bikes", "name": "Example Bikes", "url": "https://example.org",
+               "licence": "https://example.org/terms", "updatedAt": "2026-12-21T17:30:00Z"}],
+  "stations": [{"system": "example_bikes", "id": "7001", "name": "High Street", "lat": 51.5, "lon": -0.12,
+                "known": true, "vehicles": 7, "kinds": {"bike": 5, "ebike": 2}, "docks": 12,
+                "renting": true, "returning": true}],
+  "vehicles": [{"system": "example_scooters", "id": "a1", "kind": "scooter", "lat": 51.5, "lon": -0.12}],
+  "groups": [{"lat": 51.5, "lon": -0.12, "bikes": 142, "scooters": 31, "others": 0, "stations": 12}]
+}
+```
+
+- `loading`: more is being looked up; an event follows. The very first use can take half a minute.
+- Below zoom 14 everything that shares a 76-pixel cell is one `Group`; from 14 docked stations come
+  one by one, and from 16 single vehicles and marked parking spots too. Whatever is alone in
+  its cell is sent as itself at any zoom. `bikes` includes e-bikes and cargo bikes; `others` is mostly mopeds.
+- Vehicle kinds: `bike`, `ebike`, `cargo`, `scooter`, `moped`, `other`. Shared cars are left out.
+- `docks`: free docks, `null` where there are none to count. `known: false`: the operator reports no
+  numbers for the station. `url` and `licence` may be absent.
+- Web colours: green for 3 or more, orange for 1-2, red for none, grey when not renting or unknown.
+
+400 for a bad parameter, 503 when too many maps are open.
+
+#### Event `shared-mobility`
+
+`{"changed": true, "systems": {"example_bikes": "2026-12-21T17:30:30Z"}}`, at most every 10 s.
+`changed`: numbers in this client's view differ, so send the view again. When it is false, the
+numbers were only confirmed: use the times to update "updated x ago". `systems` can be `null`.
+
+#### `GET /api/v1/shared-mobility/details?system=<id>&station=<id>`
+
+Or `&vehicle=<id>`. Reads what the server holds, so it only works for something in a current view. 404
+when it is gone (vehicles leave, and many operators change their ids).
+
+```json
+{
+  "system": {"id": "example_bikes", "name": "Example Bikes", "updatedAt": "…", "url": "…", "licence": "…",
+             "operator": "Example Ltd", "credit": "Example Ltd", "creditUrl": "https://…",
+             "androidApp": "https://play.google.com/…", "iosApp": "https://apps.apple.com/…",
+             "plans": [{"id": "day", "name": "Day pass", "description": "…", "price": "EUR 5 + 0.1/min after 30 min", "url": "https://…"}],
+             "morePlans": 0},
+  "station": {"system": "example_bikes", "id": "7001", "…": "all fields of a station above",
+              "address": "…", "capacity": 20, "types": [{"name": "City bike", "kind": "bike", "count": 5}],
+              "reportedAt": "2026-12-21T17:29:40Z", "rent": {"web": "https://…", "android": "https://…", "ios": "https://…"}},
+  "vehicle": null
+}
+```
+
+For a vehicle, `vehicle` has the fields above plus `type`, `rangeMeters`, `batteryPercent` (or `null`) and
+`rent`. Text and links other than `id`, `name`, `updatedAt`, `plans`, `morePlans` and `price` are absent when
+unknown; `reportedAt` is then `null`. Links are always http(s). At most 12 plans are sent, the
+vehicle's own first. Show `credit` when present.
+
+Credit while the layer shows: "Shared bikes: the operators' GBFS feeds, listed by MobilityData;
+located with GeoNames (CC BY)".
+
+### Bike lanes
+
+#### `GET /api/v1/bike-lanes`
+
+```json
+{"areas": [{"bbox": [-0.5, 51.3, 0.3, 51.7], "importedAt": "2026-12-21T17:30:00Z"}],
+ "tiles": "/api/v1/bike-lanes/tiles/{z}/{x}/{y}?v=1797885000123456789", "minZoom": 9, "maxZoom": 15,
+ "attribution": "© OpenStreetMap contributors"}
+```
+
+`areas` are the areas the server's owner imported from OpenStreetMap, empty when none. `tiles` is a path on the same server.
+
+#### `GET /api/v1/bike-lanes/tiles/{z}/{x}/{y}`
+
+Mapbox Vector Tiles (needs the token like everything else; 204 when empty; may be cached for a week,
+because the address changes with every import). One layer, `lanes`, of lines with one property, `class`:
+
+| `class` | Meaning | Web style | From zoom |
+|---|---|---|---|
+| `protected` | a cycle track or a lane behind a barrier | thick blue `#1e40af` | 9 |
+| `trail` | away from cars, shared with people walking | green `#15803d` | 9 |
+| `painted` | a lane marked on the road | light blue dashes `#0284c7` | 11 |
+| `shared` | with cars or buses: signed routes, sharrows, cycle streets | brown dots `#b45309` | 12 |
+| `path` | a park path or the like that is also open to bikes | thin light green dashes `#65a30d` | 13 |
+
+Draw them in the order `path`, `shared`, `painted`, `trail`, `protected`, the last on top. More classes may
+be added: leave out what you don't know.
 
 ### `GET /api/v1/places/in-bbox`
 

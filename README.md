@@ -69,12 +69,15 @@ docker compose up -d --build
    pieces of at most 1 MiB, which also fits nginx's default (`client_max_body_size 1m`).
 5. **OpenStreetMap places** (optional, recommended). They confirm the collected places, fill in
    missing phone numbers, websites and hours, and add what was not found: parks, lakes,
-   town halls, public toilets, small shops. See [docs/OSM.md](docs/OSM.md):
+   town halls, public toilets, small shops. They also bring the *Bike lanes* layer. See
+   [docs/OSM.md](docs/OSM.md):
 
    ```bash
    docker compose exec openplaces openplaces osm-import -name "My city" \
      -extract https://download.bbbike.org/osm/bbbike/London/London.osm.pbf
    ```
+   The *Shared bikes and scooters* layer needs no setup: the server finds the operators for the area on
+   screen in a public catalogue. See [docs/LAYERS.md](docs/LAYERS.md).
 6. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
@@ -123,3 +126,5 @@ Keep instances private (that is why sign-in is required) and don't publish scrap
 Map data and places from OpenStreetMap © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
 available under the Open Database License; default tiles by [OpenFreeMap](https://openfreemap.org).
 Mesh node data from [MeshMap.net](https://meshmap.net/), via [Meshtastic](https://meshtastic.org/)'s public MQTT server.
+Shared bike systems come from [MobilityData's catalogue](https://github.com/MobilityData/gbfs) and the
+operators' own feeds, located with [GeoNames](https://www.geonames.org) (CC BY 4.0).

@@ -28,7 +28,7 @@ const (
 	maxOwnBox   = 3.0 // degrees; a larger extract needs -bbox or -area
 )
 
-// osmImport reads OpenStreetMap places for one area, and remembers it for osm-refresh.
+// osmImport reads OpenStreetMap places and bike lanes for one area, and remembers it for osm-refresh.
 func osmImport(args []string) error {
 	fs := flag.NewFlagSet("osm-import", flag.ExitOnError)
 	name := fs.String("name", "", "a name for the area")
@@ -114,7 +114,7 @@ func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.
 	if strings.Contains(path, "://") {
 		known := areas[0].Modified // nothing to do when no area has seen anything older
 		for _, a := range areas {
-			if a.Modified != known {
+			if a.Modified != known || a.LanesAt.IsZero() {
 				known = ""
 			}
 		}
@@ -141,9 +141,16 @@ func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.
 			a.Area.Box = box
 		}
 		log.Printf("%s: reading the extract", a.Name)
-		features, head, err := osm.Read(path, a.Area)
+		features, lanes, head, err := osm.Read(path, a.Area)
 		if err != nil {
 			return err
+		}
+		if a.Modified != "" && a.Modified == modified {
+			// The places are from this very extract; only the bike lanes were never read.
+			if err := bikeLanes(ctx, st, a.Name, lanes); err != nil {
+				return err
+			}
+			continue
 		}
 		a.Modified = modified
 		if !head.Time.IsZero() {
@@ -162,7 +169,18 @@ func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.
 		}
 		log.Printf("%s: done in %s. %d places in OpenStreetMap: %d confirm a listed place, %d are new, %d look like a listed place but not surely (not shown), %d removed",
 			a.Name, time.Since(start).Round(time.Second), res.Total, res.Matched, res.Own, res.Held, res.Removed)
+		if err := bikeLanes(ctx, st, a.Name, lanes); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func bikeLanes(ctx context.Context, st *store.Store, area string, lanes []osm.Lane) error {
+	if err := st.ReplaceBikeLanes(ctx, area, lanes); err != nil {
+		return err
+	}
+	log.Printf("%s: %d bike lanes and paths", area, len(lanes))
 	return nil
 }
 

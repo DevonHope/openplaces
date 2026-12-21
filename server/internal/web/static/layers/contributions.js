@@ -29,7 +29,7 @@ export default {
     wired = true;
     map.on("moveend", () => load(map));
     map.on("click", "contributions-ring", (e) => { if (!ctx.placesAt(e.point).length) ctx.openPlace(e.features[0].properties.id); });
-    addEventListener("contributions", () => load(map));
+    ctx.on("contributions", () => load(map));
   },
   show(map, visible) {
     on = visible;

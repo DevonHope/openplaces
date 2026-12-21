@@ -68,6 +68,18 @@ func (s *Store) migrateOSM() error {
 			}
 		}
 	}
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('osm_areas') WHERE name='lanes_run'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 { // 0: this area's bike lanes were never imported
+		if _, err := s.db.Exec(`ALTER TABLE osm_areas ADD COLUMN lanes_run INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(osmLaneSchema); err != nil {
+		return err
+	}
 	// Best-known first, so a zoomed-out map doesn't sort every place. Replaces places_reviews.
 	_, err := s.db.Exec(`DROP INDEX IF EXISTS places_reviews;
 		CREATE INDEX IF NOT EXISTS places_rank ON places(max(review_count, prominence) DESC, id)`)
@@ -682,10 +694,11 @@ type OSMArea struct {
 	Area     osm.Area
 	Modified string
 	DataAt   string
+	LanesAt  time.Time // when the bike lanes were imported; zero if never
 }
 
 func (s *Store) OSMAreas(ctx context.Context) ([]OSMArea, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT name, extract, area, modified, data_at FROM osm_areas ORDER BY extract, name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT name, extract, area, modified, data_at, lanes_run FROM osm_areas ORDER BY extract, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -694,8 +707,12 @@ func (s *Store) OSMAreas(ctx context.Context) ([]OSMArea, error) {
 	for rows.Next() {
 		var a OSMArea
 		var area string
-		if err := rows.Scan(&a.Name, &a.Extract, &area, &a.Modified, &a.DataAt); err != nil {
+		var lanes int64
+		if err := rows.Scan(&a.Name, &a.Extract, &area, &a.Modified, &a.DataAt, &lanes); err != nil {
 			return nil, err
+		}
+		if lanes > 0 {
+			a.LanesAt = time.Unix(0, lanes).UTC()
 		}
 		if err := json.Unmarshal([]byte(area), &a.Area); err != nil {
 			return nil, err
@@ -713,6 +730,18 @@ const (
 	osmPause = 100 * time.Millisecond // between them, to let the server write
 )
 
+// osmStep is one short transaction of a long import.
+func (s *Store) osmStep(ctx context.Context, f func(tx *sql.Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.inTx(ctx, f); err != nil {
+		return err
+	}
+	time.Sleep(osmPause)
+	return nil
+}
+
 // ReplaceOSM makes features the content of area. It works in small steps next to
 // a running server; if it is interrupted, running it again completes it.
 func (s *Store) ReplaceOSM(ctx context.Context, a OSMArea, features []osm.Feature, progress func(done, total int)) (OSMResult, error) {
@@ -729,26 +758,8 @@ func (s *Store) ReplaceOSM(ctx context.Context, a OSMArea, features []osm.Featur
 	slices.SortFunc(features, func(x, y osm.Feature) int {
 		return cmp.Or(cmp.Compare(int(x.Lat*50), int(y.Lat*50)), cmp.Compare(int(x.Lon*50), int(y.Lon*50)), cmp.Compare(x.ID(), y.ID()))
 	})
-	step := func(f func(tx *sql.Tx) error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if err := f(tx); err != nil {
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		time.Sleep(osmPause)
-		return nil
-	}
 	for part := range slices.Chunk(features, osmBatch) {
-		if err := step(func(tx *sql.Tx) error {
+		if err := s.osmStep(ctx, func(tx *sql.Tx) error {
 			for i := range part {
 				if err := putFeature(tx, a.Name, run, &part[i]); err != nil {
 					return err
@@ -761,7 +772,7 @@ func (s *Store) ReplaceOSM(ctx context.Context, a OSMArea, features []osm.Featur
 	}
 	for { // what the extract no longer has
 		var gone []int64
-		if err := step(func(tx *sql.Tx) (err error) {
+		if err := s.osmStep(ctx, func(tx *sql.Tx) (err error) {
 			if gone, err = ids(tx, `SELECT id FROM osm_features WHERE area=? AND run<>? LIMIT ?`, a.Name, run, osmBatch); err != nil {
 				return err
 			}
@@ -790,7 +801,7 @@ func (s *Store) ReplaceOSM(ctx context.Context, a OSMArea, features []osm.Featur
 	// All features are in: decide what each one is.
 	done := 0
 	for part := range slices.Chunk(features, osmBatch) {
-		if err := step(func(tx *sql.Tx) error {
+		if err := s.osmStep(ctx, func(tx *sql.Tx) error {
 			list := make([]int64, len(part))
 			for i := range part {
 				list[i] = part[i].ID()
@@ -806,7 +817,8 @@ func (s *Store) ReplaceOSM(ctx context.Context, a OSMArea, features []osm.Featur
 	if err != nil {
 		return res, err
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO osm_areas(name, extract, area, modified, data_at, imported_at) VALUES (?,?,?,?,?,?)`,
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO osm_areas(name, extract, area, modified, data_at, imported_at) VALUES (?,?,?,?,?,?)
+		ON CONFLICT(name) DO UPDATE SET extract=excluded.extract, area=excluded.area, modified=excluded.modified, data_at=excluded.data_at, imported_at=excluded.imported_at`,
 		a.Name, a.Extract, string(area), a.Modified, a.DataAt, now()); err != nil {
 		return res, err
 	}

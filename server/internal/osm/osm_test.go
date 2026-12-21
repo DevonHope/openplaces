@@ -158,7 +158,7 @@ func TestReadNodesWaysAndRelations(t *testing.T) {
 	e.way(200, []int64{20, 21, 22})
 	e.way(201, []int64{20, 23, 22})
 	e.relation(300, []int64{200, 201}, []string{"outer", "outer"}, "type", "multipolygon", "natural", "water", "name", "Example Lake")
-	got, head, err := Read(e.write(t), springfield)
+	got, _, head, err := Read(e.write(t), springfield)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,9 +193,9 @@ func TestReadRejectsDamagedFiles(t *testing.T) {
 	good, _ := os.ReadFile(path)
 	for cut := 1; cut < len(good); cut += 3 {
 		os.WriteFile(path, good[:cut], 0o600)
-		if _, _, err := Read(path, springfield); err == nil && cut > 60 {
+		if _, _, _, err := Read(path, springfield); err == nil && cut > 60 {
 			// Cutting exactly between two blocks leaves a valid, shorter file.
-			if f, _, _ := Read(path, springfield); len(f) > 0 {
+			if f, _, _, _ := Read(path, springfield); len(f) > 0 {
 				t.Fatalf("a file cut at %d still gave places", cut)
 			}
 		}
