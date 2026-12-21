@@ -1,0 +1,10 @@
+{
+  "name": "OpenPlaces",
+  "mapStyleUrl": "https://tiles.openfreemap.org/styles/liberty",
+  "defaultCenter": {"lat": 51.5, "lon": -0.12},
+  "defaultZoom": 12,
+  "placeCount": 0,
+  "attribution": null,
+  "app": null,
+  "someFutureField": {"nested": true}
+}

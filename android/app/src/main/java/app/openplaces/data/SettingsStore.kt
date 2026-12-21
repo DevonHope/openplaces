@@ -1,0 +1,62 @@
+package app.openplaces.data
+
+import android.content.Context
+import androidx.core.content.edit
+
+/** Last map position, restored on the next launch. */
+data class CameraSpot(val lat: Double, val lon: Double, val zoom: Double)
+
+/**
+ * App-private SharedPreferences. The token stays on the phone: backups and device transfer
+ * are off (allowBackup=false, data_extraction_rules.xml excludes everything).
+ */
+class SettingsStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("openplaces", Context.MODE_PRIVATE)
+
+    fun server(): ServerSettings? {
+        val url = prefs.getString(K_URL, null) ?: return null
+        val token = prefs.getString(K_TOKEN, null) ?: return null
+        return ServerSettings(url, token)
+    }
+
+    fun saveServer(s: ServerSettings) = prefs.edit {
+        putString(K_URL, s.serverUrl)
+        putString(K_TOKEN, s.token)
+    }
+
+    /** Sign out: forget the server, its token and everything learned from it. */
+    fun clearServer() = prefs.edit {
+        remove(K_URL); remove(K_TOKEN); remove(K_STYLE)
+    }
+
+    /** The server's map style from the last successful /config, so the map draws at once. */
+    var styleUrl: String?
+        get() = prefs.getString(K_STYLE, null)
+        set(v) = prefs.edit { if (v == null) remove(K_STYLE) else putString(K_STYLE, v) }
+
+    var camera: CameraSpot?
+        get() {
+            if (!prefs.contains(K_LAT)) return null
+            return CameraSpot(
+                prefs.getFloat(K_LAT, 0f).toDouble(),
+                prefs.getFloat(K_LON, 0f).toDouble(),
+                prefs.getFloat(K_ZOOM, 1f).toDouble(),
+            )
+        }
+        set(v) = prefs.edit {
+            if (v == null) {
+                remove(K_LAT); remove(K_LON); remove(K_ZOOM)
+            } else {
+                putFloat(K_LAT, v.lat.toFloat()); putFloat(K_LON, v.lon.toFloat()); putFloat(K_ZOOM, v.zoom.toFloat())
+            }
+        }
+
+    private companion object {
+        const val K_URL = "server_url"
+        const val K_TOKEN = "token"
+        const val K_STYLE = "style_url"
+        const val K_LAT = "camera_lat"
+        const val K_LON = "camera_lon"
+        const val K_ZOOM = "camera_zoom"
+    }
+}

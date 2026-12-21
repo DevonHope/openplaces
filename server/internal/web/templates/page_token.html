@@ -1,0 +1,21 @@
+{{define "title"}}Connect {{.Name}} · OpenPlaces{{end}}
+{{define "content"}}
+<main class="wrap">
+  <section class="card">
+    <h2>Connect “{{.Name}}”</h2>
+    <p>Do <strong>one</strong> of these. The key is shown only on this page; if you leave without using it, make a new one.</p>
+    <div class="connect">
+      <div>
+        <h3>On the phone</h3>
+        <p>Install the app first, then tap:</p>
+        <a class="btn primary" href="{{.Link}}">Open in OpenPlaces</a>
+        <h3>Or type it in</h3>
+        <p>In the app, open <em>Settings</em> and enter:</p>
+        <dl class="kv"><dt>Server</dt><dd><code>{{.Server}}</code></dd><dt>Key</dt><dd><code class="wrapcode">{{.Token}}</code></dd></dl>
+      </div>
+      <figure class="qr"><img src="{{.QR}}" alt="QR code with the connect link" width="220" height="220"><figcaption>On a computer? Scan this with the phone's camera.</figcaption></figure>
+    </div>
+    <p><a href="/#phones">← Done</a></p>
+  </section>
+</main>
+{{end}}

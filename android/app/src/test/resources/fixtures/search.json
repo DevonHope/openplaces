@@ -1,0 +1,26 @@
+{"places": [
+  {
+    "id": 17,
+    "name": "Example Café",
+    "category": "Cafe",
+    "lat": 51.5007321,
+    "lon": -0.1246254,
+    "address": "12 Example Street, Springfield",
+    "rating": 4.6,
+    "reviewCount": 1505,
+    "priceRange": null,
+    "thumbnail": "https://images.example.com/cafe.jpg"
+  },
+  {
+    "id": 18,
+    "name": "Unrated Spot",
+    "category": "Park",
+    "lat": 51.49,
+    "lon": -0.13,
+    "address": null,
+    "rating": null,
+    "reviewCount": 0,
+    "priceRange": "$$",
+    "thumbnail": null
+  }
+]}

@@ -1,0 +1,10 @@
+# Copy to compose.override.yaml (never committed) for host-specific extras.
+services:
+  openplaces-auth:
+    # If the sidecar can't resolve your OIDC provider's public name from inside
+    # Docker (split DNS, hairpin NAT), point it at an address that works:
+    # extra_hosts:
+    #   - "auth.example.org:192.0.2.10"
+    # A custom CA store, if your provider uses a private CA:
+    # volumes:
+    #   - /path/to/certs:/etc/ssl/certs:ro

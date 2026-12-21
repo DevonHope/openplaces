@@ -1,0 +1,13 @@
+# build output
+/dist/
+/build/
+/app/build/
+/.gradle/
+/.kotlin/
+/local.properties
+# signing keys never go in git (build.sh keeps them in ~/.config/openplaces/keystore)
+/keystore/
+/keystore.properties
+*.jks
+*.keystore
+*.apk

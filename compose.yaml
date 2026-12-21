@@ -1,0 +1,88 @@
+# OpenPlaces: self-hosted places server + download portal for the Android app.
+#
+#   cp .env.example .env    # then fill it in
+#   docker compose up -d --build
+#
+# Site settings live in .env (never committed). Host-specific extras (extra_hosts,
+# CA mounts, a VPN container for the scraper) go in compose.override.yaml, also
+# never committed; see compose.override.example.yaml.
+#
+# openplaces-auth (oauth2-proxy) is the only published port. It signs people in
+# with your OpenID Connect provider (Authelia, Authentik, Keycloak, ...) and
+# forwards signed-in requests to the app with X-Forwarded-Preferred-Username.
+# /api/v1/ and /healthz pass through without a session: the app checks device
+# tokens itself there and ignores identity headers.
+services:
+  openplaces:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: ${OPENPLACES_IMAGE:-openplaces:local}
+    container_name: openplaces
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    volumes:
+      - ${DATA_PATH:-./data}:/data
+    environment:
+      - PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL in .env}
+      - AUTH_PROXY=openplaces-auth
+      - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
+      - DEFAULT_CENTER=${DEFAULT_CENTER:-}
+      - DEFAULT_ZOOM=${DEFAULT_ZOOM:-12}
+      - SOURCE_URL=${SOURCE_URL:-}
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  openplaces-auth:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+    container_name: openplaces-auth
+    restart: unless-stopped
+    ports:
+      - "${BIND_IP:-127.0.0.1}:${HOST_PORT:-6220}:4180"
+    environment:
+      - OAUTH2_PROXY_HTTP_ADDRESS=0.0.0.0:4180
+      - OAUTH2_PROXY_PROVIDER=oidc
+      - OAUTH2_PROXY_PROVIDER_DISPLAY_NAME=${OIDC_DISPLAY_NAME:-Sign in}
+      - OAUTH2_PROXY_OIDC_ISSUER_URL=${OIDC_ISSUER_URL:?set OIDC_ISSUER_URL in .env}
+      - OAUTH2_PROXY_CLIENT_ID=${OIDC_CLIENT_ID:-openplaces}
+      - OAUTH2_PROXY_CLIENT_SECRET=${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      - OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256
+      - OAUTH2_PROXY_SCOPE=openid profile email groups
+      - OAUTH2_PROXY_REDIRECT_URL=${PUBLIC_URL}/oauth2/callback
+      # Any user of the provider may sign in; limit it there (e.g. an Authelia
+      # authorization_policy or group rule). Users are identified by username.
+      - OAUTH2_PROXY_EMAIL_DOMAINS=*
+      - OAUTH2_PROXY_OIDC_EMAIL_CLAIM=preferred_username
+      - OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL=true
+      - OAUTH2_PROXY_COOKIE_SECRET=${COOKIE_SECRET:?set COOKIE_SECRET in .env}
+      - OAUTH2_PROXY_COOKIE_NAME=_openplaces_session
+      - OAUTH2_PROXY_COOKIE_SECURE=true
+      - OAUTH2_PROXY_COOKIE_SAMESITE=lax
+      - OAUTH2_PROXY_COOKIE_EXPIRE=168h
+      - OAUTH2_PROXY_COOKIE_REFRESH=1h
+      - OAUTH2_PROXY_REVERSE_PROXY=true
+      # Only your reverse proxy may set X-Forwarded-* headers.
+      - OAUTH2_PROXY_TRUSTED_PROXY_IPS=${TRUSTED_PROXY_IPS:-127.0.0.1/32,172.16.0.0/12}
+      - OAUTH2_PROXY_WHITELIST_DOMAINS=${WHITELIST_DOMAINS:?set WHITELIST_DOMAINS in .env}
+      - OAUTH2_PROXY_UPSTREAMS=http://openplaces:8080/
+      - OAUTH2_PROXY_PASS_USER_HEADERS=true
+      - OAUTH2_PROXY_SKIP_AUTH_ROUTES=^/api/v1/,^/healthz$
+      - OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true
+      - OAUTH2_PROXY_API_ROUTES=^/web/api/
+      - OAUTH2_PROXY_APPROVAL_PROMPT=auto
+    depends_on:
+      - openplaces
+
+  # Runs only when asked: scripts/scrape.sh starts it once per query file.
+  # Its results go to stdout, so it never writes into ./data itself.
+  scraper:
+    image: gosom/google-maps-scraper:v1.32.0
+    profiles: ["scrape"]
+    network_mode: ${SCRAPER_NETWORK_MODE:-bridge}
+    volumes:
+      - scraper-browsers:/opt # browser download for detailed mode, kept between runs
+
+volumes:
+  scraper-browsers:

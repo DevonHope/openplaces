@@ -1,0 +1,6 @@
+# Only server/ is needed for the image; keep secrets, data and the Android tree out of the build context.
+*
+!server/
+server/bin/
+server/**/*_test.go
+server/internal/importer/testdata/

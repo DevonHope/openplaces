@@ -1,0 +1,13 @@
+# gitleaks settings: the default rules plus a few allowances for this repo.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Example values and test fixtures"
+paths = [
+  '''server/internal/importer/testdata/''',
+  '''(^|/)\.env\.example$''',
+]
+regexes = [
+  '''op_notarealtoken''',
+]

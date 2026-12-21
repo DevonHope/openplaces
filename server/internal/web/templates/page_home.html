@@ -1,0 +1,59 @@
+{{define "content"}}
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>Your own map of places, on your phone.</h1>
+      <p class="lede">OpenPlaces is a free, open-source maps app. It searches {{.Stats.Places}} places on this server: opening hours, phone numbers, ratings and reviews. There are no ads and no tracking.</p>
+    </div>
+  </section>
+
+  <section class="card" id="download">
+    <h2>1. Install the Android app</h2>
+    {{with .App}}
+      <div class="download">
+        <div>
+          <a class="btn primary" href="/download/openplaces.apk">Download OpenPlaces {{.VersionName}}</a>
+          <p class="meta">Android 8.0 or newer · {{kb .Size}} KB · version code {{.VersionCode}}{{if .BuiltAt}} · built {{date .BuiltAt}}{{end}}</p>
+          <details class="meta"><summary>Checksums</summary>
+            <p>APK SHA-256: <code class="wrapcode">{{.SHA256}}</code></p>
+            {{if .CertSHA256}}<p>Signing certificate SHA-256: <code class="wrapcode">{{.CertSHA256}}</code></p>{{end}}
+          </details>
+          <p class="hint">Your phone will ask you to allow installs from your browser the first time. Later updates are offered inside the app.</p>
+        </div>
+        {{if $.DownloadQR}}<figure class="qr"><img src="{{$.DownloadQR}}" alt="QR code linking to the download" width="180" height="180"><figcaption>On a computer? Scan this with your phone.</figcaption></figure>{{end}}
+      </div>
+    {{else}}
+      <p class="empty">No app has been published to this server yet. The owner publishes it with <code>android/build.sh --publish</code>.</p>
+    {{end}}
+  </section>
+
+  <section class="card" id="phones">
+    <h2>2. Connect your phone</h2>
+    <p>Each phone gets its own key, so you can disconnect a lost phone without affecting the others.</p>
+    <form method="post" action="/tokens" class="inline">
+      <label for="name">Phone name</label>
+      <input id="name" name="name" maxlength="60" placeholder="e.g. Pixel 8" autocomplete="off">
+      <button class="btn primary" type="submit">Make a connect link</button>
+    </form>
+    {{if .Tokens}}
+    <table class="tokens">
+      <thead><tr><th>Phone</th><th>Connected</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+      {{range .Tokens}}
+        <tr>
+          <td>{{.Name}}</td><td>{{date .CreatedAt}}</td><td>{{if .LastUsedAt}}{{date .LastUsedAt}}{{else}}never{{end}}</td>
+          <td><form method="post" action="/tokens/{{.ID}}/revoke"><button class="btn small danger" type="submit">Disconnect</button></form></td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+
+  <section class="card">
+    <h2>What's on the map</h2>
+    <p><strong>{{.Stats.Places}}</strong> places{{if .Stats.LastImport}}, last updated {{date .Stats.LastImport}}{{end}}. <a href="/map">Open the web map →</a></p>
+    {{if .Categories}}<ul class="chips">{{range .Categories}}<li>{{.Name}} <span>{{.Count}}</span></li>{{end}}</ul>{{end}}
+  </section>
+</main>
+{{end}}

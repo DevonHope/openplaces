@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Builds the OpenPlaces Android app in Docker: no local JDK or Android SDK needed.
+#
+#   ./build.sh                 lint, unit tests, then a signed dist/OpenPlaces-<version>.apk
+#   ./build.sh --publish DIR   also put it in DIR as openplaces.apk + info.json (atomically);
+#                              the OpenPlaces server serves those to phones as updates
+#   ./build.sh --debug         lint, unit tests and an unsigned-key debug APK; needs no signing
+#                              key or secrets at all (for CI)
+#
+# The release signing key is made on the first release build in $OPENPLACES_KEY_DIR (default
+# ~/.config/openplaces/keystore), outside the repo. Keep it and back it up: Android only
+# installs an update signed with the same key. Raise versionCode in app/build.gradle.kts for
+# every release.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+MODE=release
+PUBLISH=""
+case "${1:-}" in
+  "") ;;
+  --publish) PUBLISH=${2:?--publish needs a folder} ;;
+  --debug) MODE=debug ;;
+  *) echo "usage: $0 [--publish DIR | --debug]" >&2; exit 2 ;;
+esac
+
+IMAGE=openplaces-android-build
+GRADLE_CACHE=${GRADLE_CACHE:-$HOME/.cache/openplaces-gradle}
+KEY_DIR=${OPENPLACES_KEY_DIR:-$HOME/.config/openplaces/keystore}
+mkdir -p "$GRADLE_CACHE" dist
+
+docker build -q -t "$IMAGE" docker/ > /dev/null
+run() {
+  local keys=()
+  if [[ $MODE == release ]]; then
+    keys=(-e OPENPLACES_KEYSTORE_PROPERTIES=/keys/keystore.properties -v "$KEY_DIR":/keys)
+  fi
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GRADLE_USER_HOME=/gradle "${keys[@]}" \
+    -v "$PWD":/work -v "$GRADLE_CACHE":/gradle -w /work "$IMAGE" "$@"
+}
+
+version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
+TOOLS=/opt/android-sdk/build-tools/35.0.0
+
+# The APK may ask for exactly these. AndroidX also declares (and uses) an app-private
+# permission, <applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which no other app
+# can hold; it is allowed too.
+check_permissions() {
+  local apk=$1 want got
+  want=$(printf '%s\n' android.permission.ACCESS_COARSE_LOCATION android.permission.ACCESS_FINE_LOCATION \
+    android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES)
+  got=$(run $TOOLS/aapt2 dump permissions "$apk" | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
+    | grep -v '^app\.openplaces\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$' | sort -u)
+  if [[ "$got" != "$want" ]]; then
+    echo "APK permissions are not exactly the expected four:" >&2
+    diff <(echo "$want") <(echo "$got") >&2 || true
+    exit 1
+  fi
+}
+
+if [[ $MODE == debug ]]; then
+  run gradle --no-daemon -q lintDebug testDebugUnitTest assembleDebug
+  apk="dist/OpenPlaces-$version-debug.apk"
+  cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+  check_permissions "$apk"
+  echo "Built $apk ($(( $(stat -c %s "$apk") / 1024 )) KB, debug: signed with a throwaway debug key, not for release)"
+  exit 0
+fi
+
+mkdir -p "$KEY_DIR"
+chmod 700 "$KEY_DIR"
+if [[ ! -f "$KEY_DIR/keystore.properties" ]]; then
+  pass=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
+  run keytool -genkeypair -keystore /keys/release.jks -alias openplaces -keyalg RSA -keysize 3072 \
+    -validity 10000 -storepass "$pass" -keypass "$pass" -dname "CN=OpenPlaces" > /dev/null
+  printf 'storeFile=/keys/release.jks\nstorePassword=%s\nkeyAlias=openplaces\nkeyPassword=%s\n' "$pass" "$pass" > "$KEY_DIR/keystore.properties"
+  chmod 600 "$KEY_DIR/keystore.properties" "$KEY_DIR/release.jks"
+  echo "Made a new signing key in $KEY_DIR: back it up. Without it no phone will accept an update."
+fi
+
+run gradle --no-daemon -q lintRelease testReleaseUnitTest assembleRelease
+
+apk="dist/OpenPlaces-$version.apk"
+cp app/build/outputs/apk/release/app-release.apk "$apk"
+
+# ---- checks: signed, aligned, and exactly the expected permissions
+cert=$(run $TOOLS/apksigner verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+[[ -n "$cert" ]] || { echo "APK is not signed" >&2; exit 1; }
+run $TOOLS/zipalign -c -P 16 4 "$apk" > /dev/null
+check_permissions "$apk"
+
+size=$(stat -c %s "$apk")
+sha=$(sha256sum "$apk" | cut -d' ' -f1)
+printf '{"app":"OpenPlaces","versionName":"%s","versionCode":%s,"size":%s,"sha256":"%s","certSha256":"%s","builtAt":"%s"}\n' \
+  "$version" "$code" "$size" "$sha" "$cert" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/info.json
+echo "Built $apk ($((size / 1024)) KB), permissions OK, signing cert SHA-256 $cert"
+
+if [[ -n "$PUBLISH" ]]; then
+  mkdir -p "$PUBLISH"
+  cp "$apk" "$PUBLISH/.openplaces.apk.tmp" && mv "$PUBLISH/.openplaces.apk.tmp" "$PUBLISH/openplaces.apk"
+  cp dist/info.json "$PUBLISH/.info.json.tmp" && mv "$PUBLISH/.info.json.tmp" "$PUBLISH/info.json"
+  echo "Published to $PUBLISH"
+fi

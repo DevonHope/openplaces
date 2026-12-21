@@ -1,0 +1,441 @@
+package app.openplaces.ui
+
+import android.Manifest
+import android.content.Context
+import android.location.LocationManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.location.LocationManagerCompat
+import app.openplaces.data.PlaceSummary
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+
+@Composable
+fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val focus = LocalFocusManager.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val mapHandle = remember { MapHandle() }
+
+    LaunchedEffect(vm) {
+        for (msg in vm.messages) snackbar.showSnackbar(msg)
+    }
+
+    fun say(msg: String) {
+        scope.launch { snackbar.showSnackbar(msg) }
+    }
+
+    fun showLocation() {
+        if (!locationEnabled(context)) say("Location is turned off on this phone.")
+        if (!mapHandle.showMyLocation()) say("The map is still loading.")
+    }
+
+    // Asked only when the user taps the button, never at start-up.
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) showLocation() else say("Location permission was not granted.")
+    }
+
+    BackHandler(enabled = vm.searchResults != null) { vm.closeResults() }
+
+    Box(Modifier.fillMaxSize()) {
+        PlacesMap(
+            styleUrl = vm.styleUrl,
+            initialCamera = vm.initialCamera,
+            places = vm.places,
+            cameraCommands = vm.cameraCommands,
+            handle = mapHandle,
+            markerColor = MaterialTheme.colorScheme.primary.toArgb(),
+            onCameraIdle = vm::onCameraIdle,
+            onPlaceClick = vm::openPlaceById,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SearchField(
+                query = vm.query,
+                onQueryChange = { vm.query = it },
+                onSearch = {
+                    focus.clearFocus()
+                    vm.search()
+                },
+                onClear = vm::clearSearch,
+                onOpenSettings = onOpenSettings,
+            )
+            if (vm.searching || vm.searchResults != null) {
+                SearchResults(
+                    results = vm.searchResults,
+                    searching = vm.searching,
+                    onPick = {
+                        focus.clearFocus()
+                        vm.openPlace(it, flyTo = true)
+                    },
+                )
+            } else if (vm.categories.isNotEmpty()) {
+                CategoryChips(vm)
+            }
+            UpdateBanner(vm)
+            ConnectionCard(vm.connection, vm.server?.host, onOpenSettings = onOpenSettings, onRetry = vm::refreshConfig)
+        }
+
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 36.dp, start = 80.dp, end = 80.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val hint = when {
+                vm.zoomInHint -> "Zoom in to see places"
+                vm.truncated -> "Showing the ${vm.places.size} best-known places here. Zoom in for more."
+                else -> null
+            }
+            if (hint != null) MapHint(hint)
+            if (vm.loadingPlaces) {
+                Spacer(Modifier.size(6.dp))
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        }
+
+        (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { text ->
+            Text(
+                "Places: $text",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF333333),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 8.dp, bottom = 30.dp)
+                    .background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp),
+            )
+        }
+
+        FloatingActionButton(
+            onClick = {
+                if (hasLocationPermission(context)) {
+                    showLocation()
+                } else {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 32.dp),
+        ) {
+            Icon(Icons.Filled.MyLocation, contentDescription = "Show my location")
+        }
+
+        SnackbarHost(
+            snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 96.dp),
+        )
+    }
+
+    vm.sheet?.let { sheet ->
+        PlaceDetailsSheet(sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() })
+    }
+}
+
+/** Confirms an `openplaces://connect` link, showing which server it points at, before saving it. */
+@Composable
+fun ConnectDialog(vm: MainViewModel) {
+    vm.pendingConnect?.let { pending ->
+        AlertDialog(
+            onDismissRequest = vm::cancelConnect,
+            title = { Text("Connect to this server?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(pending.host, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(pending.serverUrl, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "OpenPlaces will load places from this server using the token in the link. " +
+                            "Only continue if you made this link on your own server's web portal." +
+                            if (vm.server != null) " This replaces the server you use now." else "",
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::confirmConnect) { Text("Connect") } },
+            dismissButton = { TextButton(onClick = vm::cancelConnect) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun locationEnabled(context: Context): Boolean {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return true
+    return LocationManagerCompat.isLocationEnabled(lm)
+}
+
+@Composable
+private fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onClear: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(shape = RoundedCornerShape(28.dp), shadowElevation = 4.dp, tonalElevation = 2.dp) {
+        TextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Search places") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                Row {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = onClear) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
+                    }
+                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun CategoryChips(vm: MainViewModel) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
+        items(vm.categories, key = { it.name }) { c ->
+            FilterChip(
+                selected = vm.selectedCategory == c.name,
+                onClick = { vm.selectCategory(c.name) },
+                label = { Text(c.name) },
+                colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = FilterChipDefaults.filterChipElevation(elevation = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchResults(results: List<PlaceSummary>?, searching: Boolean, onPick: (PlaceSummary) -> Unit) {
+    Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
+        when {
+            searching && results == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(28.dp))
+            }
+            results.isNullOrEmpty() -> Text("No places match.", Modifier.padding(20.dp))
+            else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                items(results, key = { it.id }) { p ->
+                    ResultRow(p, onClick = { onPick(p) })
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultRow(p: PlaceSummary, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (p.thumbnail != null) {
+            AsyncImage(
+                model = p.thumbnail,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
+            )
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val meta = listOfNotNull(ratingText(p.rating, p.reviewCount), p.category, p.priceRange).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            p.address?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MapHint(text: String) {
+    Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 3.dp, color = MaterialTheme.colorScheme.inverseSurface) {
+        Text(
+            text,
+            color = MaterialTheme.colorScheme.inverseOnSurface,
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun UpdateBanner(vm: MainViewModel) {
+    val context = LocalContext.current
+    val state = vm.update
+    if (state is UpdateState.None || vm.updateDismissed && state is UpdateState.Available) return
+
+    LaunchedEffect(state) {
+        if (state is UpdateState.Ready) Intents.installApk(context, state.apk)
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+            val release = when (state) {
+                is UpdateState.Available -> state.release
+                is UpdateState.Downloading -> state.release
+                is UpdateState.Ready -> state.release
+                is UpdateState.Failed -> state.release
+                UpdateState.None -> return@Column
+            }
+            Text("OpenPlaces ${release.versionName} is available", style = MaterialTheme.typography.titleSmall)
+            when (state) {
+                is UpdateState.Downloading -> {
+                    Spacer(Modifier.size(8.dp))
+                    LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth().padding(end = 8.dp))
+                    Spacer(Modifier.size(12.dp))
+                }
+                is UpdateState.Failed -> Text(state.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                else -> Unit
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (state is UpdateState.Available) TextButton(onClick = vm::dismissUpdate) { Text("Later") }
+                when (state) {
+                    is UpdateState.Available, is UpdateState.Failed -> TextButton(onClick = {
+                        if (Intents.canInstallPackages(context)) {
+                            vm.downloadUpdate()
+                        } else {
+                            Intents.openInstallPermissionSettings(context)
+                        }
+                    }) { Text(if (state is UpdateState.Failed) "Try again" else "Download") }
+                    is UpdateState.Ready -> TextButton(onClick = { Intents.installApk(context, state.apk) }) { Text("Install") }
+                    else -> Unit
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionCard(connection: Connection, host: String?, onOpenSettings: () -> Unit, onRetry: () -> Unit) {
+    val (title, body, action) = when (connection) {
+        is Connection.Connected -> return
+        Connection.Connecting -> {
+            Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 2.dp) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Connecting to ${host ?: "server"}…", style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            return
+        }
+        Connection.NotConfigured -> Triple(
+            "No server connected",
+            "OpenPlaces shows places from a server you or a friend run. Open that server's web portal, " +
+                "choose \u201cConnect a phone\u201d, and open the link (or scan its QR code) on this phone. " +
+                "You can also type the address and token in Settings.",
+            "Settings" to onOpenSettings,
+        )
+        Connection.Unauthorized -> Triple(
+            "Token not accepted",
+            "${host ?: "The server"} no longer accepts this phone's token; it may have been revoked. " +
+                "Get a new link from the server's web portal, or enter a new token in Settings.",
+            "Open settings" to onOpenSettings,
+        )
+        Connection.Offline -> Triple(
+            "Offline",
+            "Can't reach ${host ?: "the server"}. Check your connection, then try again.",
+            "Retry" to onRetry,
+        )
+        is Connection.Failed -> Triple("Server problem", connection.message, "Retry" to onRetry)
+    }
+    Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(body, style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(onClick = action.second, modifier = Modifier.align(Alignment.End)) { Text(action.first) }
+        }
+    }
+}

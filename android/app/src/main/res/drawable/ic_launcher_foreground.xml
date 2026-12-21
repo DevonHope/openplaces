@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A white map pin with a hollow centre, inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,28 C43.5,28 35,36.5 35,47 C35,61 54,80 54,80 C54,80 73,61 73,47 C73,36.5 64.5,28 54,28 Z M54,40 C57.9,40 61,43.1 61,47 C61,50.9 57.9,54 54,54 C50.1,54 47,50.9 47,47 C47,43.1 50.1,40 54,40 Z" />
+</vector>

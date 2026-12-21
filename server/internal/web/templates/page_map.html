@@ -1,0 +1,19 @@
+{{define "title"}}Map · OpenPlaces{{end}}
+{{define "bodyclass"}}mappage{{end}}
+{{define "head"}}<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">{{end}}
+{{define "content"}}
+<div class="mapshell">
+  <aside class="panel" id="panel">
+    <form id="search" class="search" role="search">
+      <input id="q" type="search" placeholder="Search places" autocomplete="off" aria-label="Search places">
+    </form>
+    <ul id="chips" class="chips small" aria-label="Categories"></ul>
+    <p id="hint" class="hint"></p>
+    <ol id="results" class="results"></ol>
+    <article id="detail" class="detail" hidden></article>
+  </aside>
+  <div id="map" class="map" role="application" aria-label="Map"></div>
+</div>
+<script type="module" src="/static/map.js"></script>
+{{end}}
+{{define "footer"}}<!-- no page footer: the map shows its own attribution -->{{end}}

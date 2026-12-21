@@ -1,0 +1,93 @@
+# OpenPlaces
+
+A free, open-source maps app for Android, with a small server you host yourself.
+
+The map is [OpenStreetMap](https://www.openstreetmap.org). The places on it (names, opening
+hours, phone numbers, ratings and reviews) come from public Google Maps listings that
+**you** collect with [google-maps-scraper](https://github.com/gosom/google-maps-scraper)
+and keep on your own server. There are no ads and no tracking, and the repository holds no data.
+
+- **Android app:** map with clustered places, search, category filters, place details
+  (hours, phone, website, menu and booking links, amenities, reviews, photos), directions
+  through your navigation app, my location, in-app updates.
+- **Server:** imports scraper output, full-text search, an API for the app, a web map,
+  and a private download portal where signed-in people get the app and connect their phones.
+- **Self-hosted:** one `docker compose up`. Sign-in goes through your own OpenID Connect
+  provider (Authelia, Authentik, Keycloak and others).
+
+> **Status:** early (0.1). Works end to end; see [TODO.md](TODO.md) for what's next and
+> [docs/PLAN.md](docs/PLAN.md) for the design.
+
+## How it fits together
+
+```
+phone app ──► your reverse proxy ──► openplaces-auth (oauth2-proxy) ──► openplaces (Go + SQLite)
+                                          └── signs people in with your OIDC provider
+scripts/scrape.sh ──► google-maps-scraper ──► data/scrapes/*.json ──► openplaces import-dir
+```
+
+The portal and web map need a signed-in session. Phones use `/api/v1/` with a per-device key
+made in the portal, which you can revoke at any time. API details: [docs/API.md](docs/API.md).
+
+## Self-hosting
+
+You need Docker with Compose, an OIDC provider, and a reverse proxy with HTTPS.
+
+```bash
+git clone https://github.com/<owner>/openplaces && cd openplaces
+cp .env.example .env && chmod 600 .env
+# fill in PUBLIC_URL, OIDC_ISSUER_URL, OIDC_CLIENT_SECRET, COOKIE_SECRET, WHITELIST_DOMAINS
+docker compose up -d --build
+```
+
+1. **OIDC client.** Register a confidential client with redirect URI
+   `https://<your host>/oauth2/callback`, scopes `openid profile email groups`, PKCE S256.
+   Authelia users can run `sudo AUTHELIA_CONFIG=/path/to/configuration.yml deploy/register-authelia-client.sh`.
+2. **Reverse proxy.** Forward your domain to `HOST_PORT` (default 6220) with HTTPS. Add no
+   extra auth there; the sidecar handles sign-in.
+3. **Places.** Write the searches you want, one per line, and scrape around a point:
+
+   ```bash
+   printf '%s\n' restaurants cafes pharmacies "grocery stores" > my-area.txt
+   scripts/scrape.sh my-area.txt --geo 51.5072,-0.1276          # fast mode, ~60 places per search
+   scripts/scrape.sh my-area.txt --geo 51.5072,-0.1276 --detailed   # adds reviews and owner info; slow
+   ```
+
+   Re-running merges rather than duplicating. To route scraper traffic through a VPN container
+   (e.g. [gluetun](https://github.com/qdm12/gluetun)), set `SCRAPER_NETWORK_MODE=container:gluetun`.
+4. **The app.** Build and publish the APK to your portal with
+   `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
+   Then open the portal on your phone, install the app and tap **Connect your phone**.
+
+Prefer a prebuilt image? Set `OPENPLACES_IMAGE=ghcr.io/<owner>/openplaces:<version>` in `.env`
+and run `docker compose pull && docker compose up -d`.
+
+### Backups
+
+Everything lives in `DATA_PATH` (default `./data`): `openplaces.db` (places and device keys),
+`downloads/` (the published APK) and `scrapes/` (raw scraper output, enough to rebuild
+the database). Back up the Android signing key too (`~/.config/openplaces/keystore`).
+
+## Development
+
+| Part | Where | Test |
+|---|---|---|
+| Server (Go) | `server/` | `cd server && go test ./...` (or run it in `golang:1.27-alpine`) |
+| Android app | `android/` | `android/build.sh --debug` (Docker, no SDK needed) |
+| Leak checks | `scripts/check-leaks.sh` | runs as git hooks and in CI |
+
+Maintainers: set up hooks and GitHub as in [docs/REPO_SETUP.md](docs/REPO_SETUP.md).
+Never commit site details or data. Keep them in `.env`, `compose.override.yaml` or `LOCAL.md`.
+
+## A note on the data
+
+Scraping Google Maps is against Google's Terms of Service, and listing content (reviews,
+photos) is copyrighted and includes personal data such as reviewers' names. OpenPlaces ships
+code only. What you collect, and who you share your instance with, is your responsibility.
+Keep instances private (that is why sign-in is required) and don't publish scraped data.
+
+## License
+
+[GNU AGPL-3.0](LICENSE). If you run a modified server for other people, offer them its source
+(set `SOURCE_URL`). The scraper is a separate MIT-licensed project, run as its own container.
+Map data © OpenStreetMap contributors; default tiles by [OpenFreeMap](https://openfreemap.org).

@@ -6,8 +6,9 @@ compose.override.yaml
 docker-compose.override.yml
 LOCAL.md
 .private-patterns
-data/
+/data/
 *.jsonl
+!server/internal/importer/testdata/*.jsonl
 *.db
 *.db-*
 *.sqlite
