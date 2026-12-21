@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"openplaces/internal/collect"
 	"openplaces/internal/store"
 )
 
@@ -95,20 +96,24 @@ func parsePair(s string) (float64, float64, bool) {
 	return x, y, err1 == nil && err2 == nil && x >= -90 && x <= 90 && y >= -180 && y <= 180
 }
 
+// handler serves a request from a known user.
+type handler = func(http.ResponseWriter, *http.Request, string)
+
 type Server struct {
 	cfg     Config
 	st      *store.Store
+	col     *collect.Collector
 	proxies *proxyAllowList
 	limiter *limiter
 	pages   *pages
 }
 
-func New(cfg Config, st *store.Store) (*Server, error) {
+func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	pg, err := loadPages()
 	if err != nil {
 		return nil, err
 	}
-	return &Server{cfg: cfg, st: st, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg}, nil
+	return &Server{cfg: cfg, st: st, col: col, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -117,21 +122,31 @@ func (s *Server) Handler() http.Handler {
 
 	// Device API: bearer tokens only. Identity headers are ignored here, because
 	// the sign-in proxy lets /api/v1/ through without a session.
-	api := func(h func(http.ResponseWriter, *http.Request, string)) http.Handler { return s.tokenAuth(h) }
+	api := func(h handler) http.Handler { return s.tokenAuth(h) }
 	mux.Handle("GET /api/v1/me", s.tokenAuth(s.apiMe))
 	mux.Handle("GET /api/v1/app/apk", api(func(w http.ResponseWriter, r *http.Request, _ string) { s.serveAPK(w, r) }))
 	// Web API: the same handlers for the signed-in portal's map page.
-	web := func(h func(http.ResponseWriter, *http.Request, string)) http.Handler { return s.sessionAuth(h) }
+	web := func(h handler) http.Handler { return s.sessionAuth(h) }
 	for _, mount := range []struct {
 		prefix string
-		wrap   func(func(http.ResponseWriter, *http.Request, string)) http.Handler
-	}{{"/api/v1", api}, {"/web/api/v1", web}} {
+		web    bool
+		wrap   func(handler) http.Handler
+		post   func(handler) handler // extra check on requests that change something
+	}{{"/api/v1", false, api, func(h handler) handler { return h }}, {"/web/api/v1", true, web, s.sameOrigin}} {
 		mux.Handle("GET "+mount.prefix+"/config", mount.wrap(s.apiConfig))
 		mux.Handle("GET "+mount.prefix+"/places/search", mount.wrap(s.apiSearch))
 		mux.Handle("GET "+mount.prefix+"/places/in-bbox", mount.wrap(s.apiInBBox))
 		mux.Handle("GET "+mount.prefix+"/places/{id}", mount.wrap(s.apiPlace))
 		mux.Handle("GET "+mount.prefix+"/categories", mount.wrap(s.apiCategories))
+		mux.Handle("POST "+mount.prefix+"/places/search/live", mount.wrap(mount.post(s.apiLiveSearch)))
+		mux.Handle("GET "+mount.prefix+"/events", mount.wrap(s.events(mount.web)))
+		mux.Handle("GET "+mount.prefix+"/regions", mount.wrap(s.apiRegions))
+		mux.Handle("POST "+mount.prefix+"/regions", mount.wrap(mount.post(s.apiAddRegion)))
+		mux.Handle("GET "+mount.prefix+"/regions/{id}", mount.wrap(s.apiRegion))
+		mux.Handle("DELETE "+mount.prefix+"/regions/{id}", mount.wrap(mount.post(s.apiDeleteRegion)))
+		mux.Handle("GET "+mount.prefix+"/regions/{id}/places", mount.wrap(s.apiRegionPlaces))
 	}
+	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })
 
 	// Portal.
@@ -173,7 +188,7 @@ func securityHeaders(next http.Handler) http.Handler {
 
 // sessionAuth trusts the signed-in user header only on requests that come from
 // one of the configured sign-in proxies; anything else is refused.
-func (s *Server) sessionAuth(h func(http.ResponseWriter, *http.Request, string)) http.Handler {
+func (s *Server) sessionAuth(h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.proxies.allowed(r.RemoteAddr) {
 			http.Error(w, "OpenPlaces must be reached through its sign-in proxy.", http.StatusForbidden)
@@ -188,7 +203,7 @@ func (s *Server) sessionAuth(h func(http.ResponseWriter, *http.Request, string))
 	})
 }
 
-func (s *Server) tokenAuth(h func(http.ResponseWriter, *http.Request, string)) http.Handler {
+func (s *Server) tokenAuth(h handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		plain, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok {
@@ -218,7 +233,7 @@ type tokenKey struct{}
 
 // sameOrigin blocks cross-site form posts (CSRF): the browser's Origin header
 // must be this site's public origin.
-func (s *Server) sameOrigin(h func(http.ResponseWriter, *http.Request, string)) func(http.ResponseWriter, *http.Request, string) {
+func (s *Server) sameOrigin(h handler) handler {
 	want, _ := url.Parse(s.cfg.PublicURL)
 	wantOrigin := want.Scheme + "://" + want.Host
 	return func(w http.ResponseWriter, r *http.Request, user string) {

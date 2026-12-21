@@ -81,7 +81,7 @@ Set `SOURCE_URL=https://github.com/<login>/openplaces` in your `.env` and restar
 
 **Server image (for self-hosters):** tag a version and push the tag. The
 `Release image` workflow builds amd64 and arm64 images and pushes them to
-`ghcr.io/<login>/openplaces`.
+`ghcr.io/<login>/openplaces` and `…/openplaces-collector`.
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0
@@ -103,7 +103,6 @@ refuse updates.
 
 ## 6. Day to day
 
-- `scripts/scrape.sh queries.txt --geo LAT,LON` to add places (see the README).
 - Dependabot PRs arrive weekly. CI must pass before merging.
 - If a check ever blocks a commit, move the value into `.env` or `LOCAL.md` instead of
   bypassing the hook. If something private does get pushed, treat it as leaked:

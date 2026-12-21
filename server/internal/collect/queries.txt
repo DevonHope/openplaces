@@ -1,0 +1,115 @@
+restaurants
+cafes
+coffee shops
+bakeries
+bars
+pubs
+fast food
+pizza
+sushi
+chinese restaurants
+indian restaurants
+italian restaurants
+breakfast and brunch
+ice cream and dessert
+bubble tea
+grocery stores
+supermarkets
+butchers and fish markets
+liquor stores
+cannabis stores
+convenience stores
+pharmacies
+hardware stores
+furniture stores
+home goods stores
+electronics stores
+mobile phone stores
+computer repair
+clothing stores
+shoe stores
+jewelry stores
+bookstores
+toy stores
+sporting goods stores
+bicycle shops
+pet stores
+florists
+gift shops
+thrift stores
+shopping malls
+department stores
+dollar stores
+art supply and craft stores
+banks
+atms
+currency exchange
+insurance agencies
+accountants
+lawyers
+real estate agencies
+gas stations
+ev charging stations
+parking
+car repair
+car dealers
+car washes
+car rental
+tire shops
+hotels
+gyms
+yoga and pilates studios
+swimming pools
+community centres
+sports fields and arenas
+parks
+playgrounds
+dog parks
+museums
+art galleries
+tourist attractions
+movie theaters
+theatres and concert venues
+night clubs
+libraries
+schools
+daycares
+universities and colleges
+tutoring centres
+hospitals
+walk-in clinics
+doctors
+dentists
+optometrists
+physiotherapists
+massage and spas
+veterinarians
+hair salons
+barber shops
+nail salons
+tattoo shops
+laundromats
+dry cleaners
+tailors
+post offices and shipping
+printing services
+storage facilities
+churches
+mosques
+temples and synagogues
+government offices
+police stations
+fire stations
+transit stations
+public washrooms
+plumbers
+electricians
+contractors
+cleaning services
+locksmiths
+event venues
+funeral homes
+non-profit organizations
+corporate offices
+industrial suppliers
+wholesalers

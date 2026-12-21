@@ -15,6 +15,13 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
     return r.json();
   };
 
+  const post = async (path, body, signal) => {
+    const r = await fetch(API + path, { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
+    if (r.status === 401 || r.redirected) { location.reload(); throw new Error("signed out"); }
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    return r.json();
+  };
+
   const el = (tag, props = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
@@ -61,8 +68,9 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
         map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
         map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
       }
-      map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(loadVisible, 300); });
-      loadVisible();
+      map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
+      listen();
+      viewChanged();
     });
     loadCategories();
   }
@@ -98,6 +106,39 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
     } catch (e) { if (e.name !== "AbortError") hint.textContent = "Couldn't load places: " + e.message; }
   }
 
+  const box = () => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
+
+  // ---------------------------------------------------------------- collecting what is on screen
+  let collectTimer = 0, reloadTimer = 0;
+  const showCollecting = (v) => {
+    $("collecting").textContent = v.status === "too-large" ? "Zoom in further to collect places here automatically."
+      : v.status === "collecting" ? `Collecting places here… ${((100 * v.done) / v.total).toFixed(1)}%` : "";
+  };
+
+  function viewChanged() {
+    loadVisible();
+    // Wait until the map has rested a moment, so passing over places doesn't collect them.
+    clearTimeout(collectTimer);
+    collectTimer = setTimeout(async () => {
+      try { showCollecting(await post("/view", { bbox: box() })); } catch (e) { $("collecting").textContent = "Not collecting: " + e.message; }
+    }, 1200);
+  }
+
+  // The server pushes news about freshly stored places; EventSource reconnects by itself.
+  function listen() {
+    const es = new EventSource(API + "/events");
+    let lost = false;
+    es.addEventListener("open", () => { if (lost) viewChanged(); lost = false; });
+    es.addEventListener("error", () => { lost = true; });
+    es.addEventListener("view", (e) => showCollecting(JSON.parse(e.data)));
+    es.addEventListener("places", (e) => {
+      const [w, s, ea, n] = JSON.parse(e.data).bbox, [vw, vs, ve, vn] = box();
+      if (w > ve || ea < vw || s > vn || n < vs) return;
+      clearTimeout(reloadTimer);
+      reloadTimer = setTimeout(loadVisible, 300);
+    });
+  }
+
   async function loadCategories() {
     const { categories } = await get("/categories?limit=14");
     for (const c of categories) {
@@ -114,22 +155,43 @@ import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
   }
 
   // ---------------------------------------------------------------- search
+  // Stored results show at once; the live answer from the source follows a moment later.
+  let searching = null;
   $("search").addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $("q").value.trim();
     if (!q) return;
-    const c = map.getCenter();
+    searching?.abort();
+    const mine = (searching = new AbortController());
+    const c = map.getCenter(), lat = +c.lat.toFixed(5), lon = +c.lng.toFixed(5);
+    const live = post("/places/search/live", { q, lat, lon }, mine.signal);
+    live.catch(() => {});
+    let stored = [];
     try {
-      const r = await get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(5)}&lon=${c.lng.toFixed(5)}&limit=30`);
-      lastResults = r.places;
-      showResults();
-      if (r.places.length) {
-        const b = new maplibregl.LngLatBounds();
-        r.places.forEach((p) => b.extend([p.lon, p.lat]));
-        map.fitBounds(b, { padding: 60, maxZoom: 16 });
-      }
-    } catch (err) { hint.textContent = "Search failed: " + err.message; }
+      stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=30`, mine.signal)).places;
+      if (stored.length) { lastResults = stored; showResults(); fit(stored); }
+      $("searching").textContent = "Searching live…";
+      const fresh = (await live).places;
+      const ids = new Set(fresh.map((p) => p.id));
+      lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];
+      // Don't pull the page away from someone already reading a place.
+      if (detail.hidden) { showResults(); if (fresh.length) fit(fresh); }
+      $("searching").textContent = "";
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      lastResults = stored;
+      if (detail.hidden) showResults();
+      $("searching").textContent = "Showing saved places only: " + err.message;
+    }
   });
+
+  function fit(places) {
+    // Only the nearest few: far-away hits would zoom the map out over everything.
+    const c = map.getCenter(), away = (p) => Math.hypot(p.lat - c.lat, (p.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180));
+    const b = new maplibregl.LngLatBounds();
+    [...places].sort((x, y) => away(x) - away(y)).slice(0, 8).forEach((p) => b.extend([p.lon, p.lat]));
+    map.fitBounds(b, { padding: 60, maxZoom: 16 });
+  }
 
   function showResults() {
     detail.hidden = true; results.hidden = false;

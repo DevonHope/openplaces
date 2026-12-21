@@ -4,7 +4,7 @@
 #   docker compose up -d --build
 #
 # Site settings live in .env (never committed). Host-specific extras (extra_hosts,
-# CA mounts, a VPN container for the scraper) go in compose.override.yaml, also
+# CA mounts) go in compose.override.yaml, also
 # never committed; see compose.override.example.yaml.
 #
 # openplaces-auth (oauth2-proxy) is the only published port. It signs people in
@@ -23,6 +23,7 @@ services:
     user: "${PUID:-1000}:${PGID:-1000}"
     volumes:
       - ${DATA_PATH:-./data}:/data
+      - collector-socket:/run/openplaces
     environment:
       - PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL in .env}
       - AUTH_PROXY=openplaces-auth
@@ -75,14 +76,30 @@ services:
     depends_on:
       - openplaces
 
-  # Runs only when asked: scripts/scrape.sh starts it once per query file.
-  # Its results go to stdout, so it never writes into ./data itself.
-  scraper:
-    image: gosom/google-maps-scraper:v1.32.0
-    profiles: ["scrape"]
+  # Runs google-maps-scraper when the server asks: live searches, the area on
+  # screen, and regions. It only shares a socket with the server, never the data.
+  # On a VPN container's network it restarts itself when that connection is lost.
+  openplaces-collector:
+    build:
+      context: .
+      dockerfile: server/Dockerfile.collector
+    image: ${OPENPLACES_COLLECTOR_IMAGE:-openplaces-collector:local}
+    container_name: openplaces-collector
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
     network_mode: ${SCRAPER_NETWORK_MODE:-bridge}
+    shm_size: 512m
+    mem_limit: 3g
+    cpus: 4
     volumes:
-      - scraper-browsers:/opt # browser download for detailed mode, kept between runs
+      - collector-socket:/run/openplaces
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
 
 volumes:
-  scraper-browsers:
+  collector-socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "uid=${PUID:-1000},gid=${PGID:-1000},mode=0770"

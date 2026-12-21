@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"openplaces/internal/collect"
 	"openplaces/internal/importer"
+	"openplaces/internal/scrape"
 	"openplaces/internal/store"
 )
 
@@ -32,11 +35,19 @@ func setup(t *testing.T) (*Server, http.Handler) {
 	cfg := Config{DataDir: dir, PublicURL: "https://maps.example.org", AuthProxies: []string{proxyIP},
 		UserHeader: "X-Forwarded-Preferred-Username", GroupsHeader: "X-Forwarded-Groups",
 		MapStyleURL: "https://tiles.example.org/style.json", DefaultZoom: 12}
-	s, err := New(cfg, st)
+	s, err := New(cfg, st, collect.New(st, fakeRunner{}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s, s.Handler()
+}
+
+// fakeRunner is a collector that finds one made-up place for every search.
+type fakeRunner struct{}
+
+func (fakeRunner) Available(context.Context) bool { return true }
+func (fakeRunner) Run(_ context.Context, j scrape.Job) ([]byte, error) {
+	return []byte(`[{"input_id":"0","title":"Made-up Ramen","place_id":"LIVE1","latitude":51.5,"longitude":-0.12}]`), nil
 }
 
 func do(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -230,4 +241,71 @@ func TestRateLimit(t *testing.T) {
 		}
 	}
 	t.Fatalf("80 rapid requests never limited (last %d)", last)
+}
+
+func TestLiveSearchAndRegions(t *testing.T) {
+	s, h := setup(t)
+	tok := newToken(t, s, "alice")
+	call := func(token, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+token)
+		return do(h, r)
+	}
+	if w := call(tok, "POST", "/api/v1/places/search/live", `{"q":"ramen","lat":51.5,"lon":-0.12}`); w.Code != 200 || !strings.Contains(w.Body.String(), "Made-up Ramen") {
+		t.Fatalf("live: %d %s", w.Code, w.Body)
+	}
+	if w := call(tok, "POST", "/api/v1/places/search/live", `{"q":"ramen"}`); w.Code != 400 {
+		t.Fatalf("live without position: %d", w.Code)
+	}
+	w := call(tok, "POST", "/api/v1/regions", `{"name":"Old Town","bbox":[-0.13,51.49,-0.10,51.51],"details":true}`)
+	var reg store.Region
+	json.Unmarshal(w.Body.Bytes(), &reg)
+	if w.Code != 201 || reg.Status != "queued" || reg.ID == 0 {
+		t.Fatalf("add region: %d %s", w.Code, w.Body)
+	}
+	path := "/api/v1/regions/" + jsonID(reg.ID)
+	w = call(tok, "GET", path+"/places", "")
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	var p store.Place
+	if w.Code != 200 || json.Unmarshal([]byte(lines[0]), &p) != nil || p.Name == "" {
+		t.Fatalf("region places: %d %s", w.Code, w.Body)
+	}
+	other := newToken(t, s, "mallory")
+	if a, b := call(other, "GET", path+"/places", "").Code, call(other, "DELETE", path, "").Code; a != 404 || b != 404 {
+		t.Fatalf("another user reached the region: %d %d", a, b)
+	}
+	if w := call(tok, "POST", "/api/v1/regions", `{"name":"Huge","bbox":[-1,51,1,52]}`); w.Code != 400 {
+		t.Fatalf("huge region: %d", w.Code)
+	}
+	if w := call(tok, "DELETE", path, ""); w.Code != 204 {
+		t.Fatalf("delete: %d", w.Code)
+	}
+}
+
+func TestWebViewNeedsSameOrigin(t *testing.T) {
+	_, h := setup(t)
+	for origin, want := range map[string]int{"https://evil.example.net": 403, "https://maps.example.org": 200} {
+		r := asUser(httptest.NewRequest("POST", "/web/api/v1/view", strings.NewReader(`{"bbox":[-0.128,51.503,-0.124,51.505]}`)), "carol")
+		r.Header.Set("Origin", origin)
+		if w := do(h, r); w.Code != want || (want == 200 && !strings.Contains(w.Body.String(), `"collecting"`)) {
+			t.Fatalf("%s: %d %s", origin, w.Code, w.Body)
+		}
+	}
+}
+
+func TestEventStream(t *testing.T) {
+	s, h := setup(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	r, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
+	r.Header.Set("Authorization", "Bearer "+newToken(t, s, "alice"))
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b := make([]byte, 9)
+	if _, err := io.ReadFull(resp.Body, b); err != nil || string(b) != ": hello\n\n" || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("%q %v", b, err)
+	}
 }

@@ -34,9 +34,9 @@ ships code only, never scraped data.
      │ map tiles                              └─ OIDC ──► Authelia / Authentik / …
      ▼                                                        └─ SQLite (FTS5) in ./data
  OpenFreeMap (or your own tiles)
-                                     scripts/scrape.sh ──► google-maps-scraper (on demand,
-                                                           optionally via a VPN container)
-                                                       └─► openplaces import-dir
+                                     openplaces ──Unix socket──► openplaces-collector
+                                     (queue, coverage)           (google-maps-scraper,
+                                                                  optionally on a VPN network)
 ```
 
 | Part | Choice | Why |
@@ -49,22 +49,30 @@ ships code only, never scraped data.
 | App | Kotlin, Jetpack Compose, OkHttp, kotlinx.serialization, Coil | Standard modern Android stack |
 | Scraper | gosom/google-maps-scraper (MIT), pinned image, run on demand | Maintained, JSON output, fast mode (HTTP) and detailed mode (browser) |
 
-### Data flow
+### Collecting places
 
-1. `scripts/scrape.sh queries.txt --geo LAT,LON` runs the scraper container (fast mode by
-   default; `--detailed` for reviews and owner info). Output goes to `data/scrapes/*.json`.
-2. `openplaces import-dir` imports new or changed files. Records are keyed by Google place
-   id, so re-scrapes **update** places and **merge**: a fast re-scrape refreshes ratings and
-   hours without wiping reviews from an earlier detailed scrape. The raw record is kept, so a
-   future version can re-normalise without scraping again.
-3. The app asks `/api/v1/places/in-bbox` when the map stops moving and
-   `/api/v1/places/search` for text search. See [API.md](API.md).
+The server decides what to fetch; the collector container only runs the scraper and hands
+back its output. It gets no database and no Docker access, just a socket on a shared volume.
+
+1. **Live search:** one quick request around the map centre, answered in seconds.
+2. **The area on screen** (web map): collected while someone looks at it, dropped when they
+   move on or close the page.
+3. **Regions** users picked, optionally opening every place for its reviews.
+4. **Background regions,** such as a whole city, with long pauses.
+
+Areas are map tiles (zoom 13, about 3.5 km). Each of ~115 searches runs per tile, and one that
+comes back full is repeated on the tile's quarters, down to zoom 16. What was searched where is
+kept for 30 days and shared by all of the above. Failed or empty runs back off, up to 2 hours.
+
+Records are keyed by Google place id: collecting again **updates** and **merges**, so a quick
+look refreshes ratings and hours without wiping reviews from a detailed one. The raw record is
+kept, so a later version can re-normalise without fetching again.
 
 ### Live updates without polling
 
-Nothing polls. The map fetches places when the camera stops moving; the app checks for an
-update once per launch. If data later needs to reach open screens live (e.g. "a new scrape
-just landed"), add Server-Sent Events on the server rather than timers in clients.
+Nothing polls. The server pushes new places and progress over Server-Sent Events
+(`/events`); maps fetch when the camera stops or such an event arrives; the app checks for an
+update once per launch.
 
 ## Phases
 
@@ -80,11 +88,9 @@ just landed"), add Server-Sent Events on the server rather than timers in client
   actions, security policy.
 
 ### Phase 2: daily use
-- Coverage tooling: grid scraping of a whole city (`-grid-bbox`), scheduled refreshes of old
-  places, an admin page to start scrapes and imports from the portal.
+- Scheduled refreshes of old places; an admin page showing all regions and their progress.
 - Image proxy and cache on the server, so phones don't fetch photos from Google directly
   (privacy) and photos survive link expiry.
-- Offline: download a region (places as a SQLite pack + PMTiles map) for use without signal.
 - Favourites and lists, synced per user.
 - "Open now" computed from hours and the place's time zone.
 - Merge OpenStreetMap POIs (ODbL) so areas without scrapes still have places.

@@ -1,0 +1,232 @@
+package web
+
+import (
+	"compress/gzip"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"openplaces/internal/collect"
+	"openplaces/internal/store"
+)
+
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(v); err != nil {
+		jsonError(w, http.StatusBadRequest, "the body must be valid JSON")
+		return false
+	}
+	return true
+}
+
+func boxOf(f []float64) (*store.BBox, error) {
+	parts := make([]string, len(f))
+	for i, x := range f {
+		parts[i] = strconv.FormatFloat(x, 'f', -1, 64)
+	}
+	return parseBBox(strings.Join(parts, ","))
+}
+
+func (s *Server) apiLiveSearch(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		Q   string
+		Lat *float64
+		Lon *float64
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Q = strings.TrimSpace(in.Q)
+	if in.Q == "" || utf8.RuneCountInString(in.Q) > 200 {
+		jsonError(w, http.StatusBadRequest, "q must be 1-200 characters")
+		return
+	}
+	if in.Lat == nil || in.Lon == nil || *in.Lat < -90 || *in.Lat > 90 || *in.Lon < -180 || *in.Lon > 180 {
+		jsonError(w, http.StatusBadRequest, "lat and lon must be valid coordinates")
+		return
+	}
+	places, err := s.col.Live(r.Context(), in.Q, *in.Lat, *in.Lon)
+	if err != nil {
+		if r.Context().Err() == nil {
+			log.Printf("live search: %v", err)
+			jsonError(w, http.StatusServiceUnavailable, "live search is not available right now")
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"places": places})
+}
+
+func (s *Server) apiView(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct{ BBox []float64 }
+	if !readJSON(w, r, &in) {
+		return
+	}
+	b, err := boxOf(in.BBox)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.col.Available(r.Context()) {
+		jsonError(w, http.StatusServiceUnavailable, "collecting is not available right now")
+		return
+	}
+	v, err := s.col.SetView(r.Context(), user, *b)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, v)
+}
+
+func (s *Server) apiRegions(w http.ResponseWriter, r *http.Request, user string) {
+	rs, err := s.st.Regions(r.Context(), user)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"regions": rs})
+}
+
+func (s *Server) apiAddRegion(w http.ResponseWriter, r *http.Request, user string) {
+	var in struct {
+		Name    string
+		BBox    []float64
+		Details bool
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 60 {
+		jsonError(w, http.StatusBadRequest, "name must be 1-60 characters")
+		return
+	}
+	b, err := boxOf(in.BBox)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.col.Available(r.Context()) {
+		jsonError(w, http.StatusServiceUnavailable, "collecting is not available right now")
+		return
+	}
+	reg, err := s.col.AddRegion(r.Context(), user, in.Name, *b, in.Details)
+	switch {
+	case errors.Is(err, collect.ErrTooLarge):
+		jsonError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, collect.ErrTooMany):
+		jsonError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		serverError(w, err)
+	default:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(reg)
+	}
+}
+
+// region loads the user's region from the path, or answers with an error.
+func (s *Server) region(w http.ResponseWriter, r *http.Request, user string) (store.Region, bool) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	reg, err := s.st.Region(r.Context(), user, id)
+	if errors.Is(err, store.ErrNotFound) {
+		jsonError(w, http.StatusNotFound, "no such region")
+	} else if err != nil {
+		serverError(w, err)
+	}
+	return reg, err == nil
+}
+
+func (s *Server) apiRegion(w http.ResponseWriter, r *http.Request, user string) {
+	if reg, ok := s.region(w, r, user); ok {
+		writeJSON(w, reg)
+	}
+}
+
+func (s *Server) apiDeleteRegion(w http.ResponseWriter, r *http.Request, user string) {
+	reg, ok := s.region(w, r, user)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteRegion(r.Context(), user, reg.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		serverError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// longResponse lifts the server's time limits for a stream.
+func longResponse(w http.ResponseWriter, limit time.Duration) *http.ResponseController {
+	rc := http.NewResponseController(w)
+	var until time.Time
+	if limit > 0 {
+		until = time.Now().Add(limit)
+	}
+	rc.SetReadDeadline(until)
+	rc.SetWriteDeadline(until)
+	return rc
+}
+
+func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user string) {
+	reg, ok := s.region(w, r, user)
+	if !ok {
+		return
+	}
+	longResponse(w, time.Hour)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Vary", "Accept-Encoding")
+	var out io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+		out = gz
+	}
+	enc := json.NewEncoder(out)
+	if err := s.st.EachInBBox(r.Context(), reg.Box(), func(p store.Place) error { return enc.Encode(p) }); err != nil {
+		log.Printf("region places: %v", err)
+		panic(http.ErrAbortHandler) // cut the connection so the phone sees an incomplete download
+	}
+}
+
+// events streams what the collector finds (Server-Sent Events).
+func (s *Server) events(web bool) handler {
+	return func(w http.ResponseWriter, r *http.Request, user string) {
+		rc := longResponse(w, 0)
+		ch, cancel := s.col.Subscribe(user, web)
+		defer cancel()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no") // nginx: pass events on at once
+		io.WriteString(w, ": hello\n\n")
+		keepalive := time.NewTicker(25 * time.Second)
+		defer keepalive.Stop()
+		for {
+			if rc.Flush() != nil {
+				return
+			}
+			var err error
+			select {
+			case e := <-ch:
+				var b []byte
+				if b, err = json.Marshal(e.Data); err == nil {
+					_, err = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Name, b)
+				}
+			case <-keepalive.C:
+				_, err = io.WriteString(w, ": keepalive\n\n")
+			case <-r.Context().Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+}

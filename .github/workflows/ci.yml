@@ -42,8 +42,10 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt -w ."; exit 1; }
           go vet ./...
           go test -race ./...
-      - name: Build the image
-        run: docker build -f server/Dockerfile -t openplaces:ci .
+      - name: Build the images
+        run: |
+          docker build -f server/Dockerfile -t openplaces:ci .
+          docker build -f server/Dockerfile.collector -t openplaces-collector:ci .
 
   android:
     runs-on: ubuntu-latest

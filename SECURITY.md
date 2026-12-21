@@ -25,6 +25,9 @@ Only the latest release (and `main`) is supported.
 - Pages are served with a strict Content-Security-Policy (no inline script, no
   third-party script). Browser libraries are vendored at build time from a
   lockfile with integrity hashes.
+- The collector runs the scraper and its browser as a normal user without capabilities. It
+  shares only a Unix socket with the server, never the database. Search text is reduced to one
+  plain line without links before it reaches the scraper.
 - Imported links are reduced to absolute `http(s)` URLs, and the web map writes
   place data with `textContent`, never as HTML.
 - Secrets (`OIDC_CLIENT_SECRET`, `COOKIE_SECRET`) live in `.env`, which is never

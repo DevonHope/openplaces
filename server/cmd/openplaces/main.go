@@ -3,14 +3,19 @@
 //	openplaces serve                 run the web portal and API
 //	openplaces import FILE...        import google-maps-scraper JSON/JSONL files
 //	openplaces import-dir [DIR]      import new or changed files in DIR (default $DATA_DIR/scrapes)
+//	openplaces collector             run the scrape worker (in the collector container)
+//	openplaces add-region -user U -name N -area FILE.geojson [-details] [-background]
+//	                                 queue a whole outline; restart the server afterwards
 //	openplaces healthcheck           exit 0 if the local server answers /healthz
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,7 +23,9 @@ import (
 	"syscall"
 	"time"
 
+	"openplaces/internal/collect"
 	"openplaces/internal/importer"
+	"openplaces/internal/scrape"
 	"openplaces/internal/store"
 	"openplaces/internal/web"
 )
@@ -43,10 +50,16 @@ func main() {
 		err = withStore(func(st *store.Store) error {
 			return importer.ImportDir(context.Background(), st, dir, func(s string) { log.Print(s) })
 		})
+	case "collector":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		err = scrape.Serve(ctx, socketPath(), "google-maps-scraper")
+	case "add-region":
+		err = addRegion(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, import-dir, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -108,7 +121,8 @@ func serve() error {
 		return err
 	}
 	return withStore(func(st *store.Store) error {
-		srv, err := web.New(cfg, st)
+		col := collect.New(st, scrape.NewClient(socketPath()))
+		srv, err := web.New(cfg, st, col)
 		if err != nil {
 			return err
 		}
@@ -119,6 +133,9 @@ func serve() error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		col.Start(ctx)
+		// Event streams never end by themselves; tie them to ctx so shutdown is quick.
+		hs.BaseContext = func(net.Listener) context.Context { return ctx }
 		go func() {
 			<-ctx.Done()
 			shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -130,6 +147,48 @@ func serve() error {
 			return err
 		}
 		return nil
+	})
+}
+
+func socketPath() string {
+	if p := os.Getenv("COLLECTOR_SOCKET"); p != "" {
+		return p
+	}
+	return "/run/openplaces/collector.sock"
+}
+
+func addRegion(args []string) error {
+	fs := flag.NewFlagSet("add-region", flag.ExitOnError)
+	user := fs.String("user", "", "owner's sign-in name")
+	name := fs.String("name", "", "region name")
+	area := fs.String("area", "", "GeoJSON file with a Polygon or MultiPolygon")
+	details := fs.Bool("details", false, "also open every place for its reviews (slow)")
+	background := fs.Bool("background", false, "work slowly, after everything else")
+	fs.Parse(args)
+	if *user == "" || *name == "" || *area == "" {
+		return errors.New("-user, -name and -area are required")
+	}
+	b, err := os.ReadFile(*area)
+	if err != nil {
+		return err
+	}
+	rings, err := collect.ParseOutline(b)
+	if err != nil {
+		return err
+	}
+	box := [4]float64{180, 90, -180, -90}
+	for _, r := range rings {
+		for _, p := range r {
+			box = [4]float64{min(box[0], p[0]), min(box[1], p[1]), max(box[2], p[0]), max(box[3], p[1])}
+		}
+	}
+	return withStore(func(st *store.Store) error {
+		id, err := collect.QueueRegion(context.Background(), st, store.Region{User: *user, Name: *name, BBox: box,
+			Outline: rings, Details: *details, Background: *background})
+		if err == nil {
+			log.Printf("queued region %d; restart the server to begin", id)
+		}
+		return err
 	})
 }
 

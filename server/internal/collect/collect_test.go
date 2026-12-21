@@ -1,0 +1,227 @@
+package collect
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"openplaces/internal/scrape"
+	"openplaces/internal/store"
+)
+
+// fake answers searches with made-up places around the asked point.
+type fake struct {
+	mu    sync.Mutex
+	jobs  []scrape.Job
+	count func(j scrape.Job, input string) int
+	err   error
+}
+
+func (f *fake) Available(context.Context) bool { return true }
+func (f *fake) Run(_ context.Context, j scrape.Job) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs = append(f.jobs, j)
+	if f.err != nil {
+		return nil, f.err
+	}
+	var rows []map[string]any
+	for i, in := range j.Inputs {
+		for n := range f.count(j, in) {
+			rows = append(rows, map[string]any{"input_id": fmt.Sprint(i), "title": "Made-up " + in,
+				"place_id": fmt.Sprintf("%s-%.4f-%.4f-%d", in, j.Lat, j.Lon, n), "latitude": j.Lat, "longitude": j.Lon,
+				"link": fmt.Sprintf("https://www.google.com/maps/search/?api=1&query_place_id=%d", n)})
+		}
+	}
+	b, err := json.Marshal(rows)
+	return b, err
+}
+func (f *fake) n() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.jobs) }
+
+func setup(t *testing.T, count func(scrape.Job, string) int) (*Collector, *fake, *store.Store) {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	f := &fake{count: count}
+	c := New(st, f)
+	c.pause = func(bool) time.Duration { return 0 }
+	return c, f, st
+}
+
+func few(scrape.Job, string) int { return 2 }
+
+var small = store.BBox{MinLon: -0.1280, MinLat: 51.5030, MaxLon: -0.1240, MaxLat: 51.5050}
+
+func TestTiles(t *testing.T) {
+	tile := tileAt(51.5, -0.12, 13)
+	b := tileBBox(tile)
+	if !(b.MinLat <= 51.5 && 51.5 < b.MaxLat && b.MinLon <= -0.12 && -0.12 < b.MaxLon) {
+		t.Fatalf("tile %v = %v does not hold its point", tile, b)
+	}
+	kids := children(tile)
+	if k := tileBBox(kids[0]); math.Abs(k.MaxLat-b.MaxLat) > 1e-9 || math.Abs(k.MinLon-b.MinLon) > 1e-9 {
+		t.Fatalf("first child %v not in the corner of %v", k, b)
+	}
+}
+
+func TestOutlineLimitsTiles(t *testing.T) {
+	rings, err := ParseOutline([]byte(`{"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,51],[0.3,51],[0,51.2],[0,51]]]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !inOutline(51.05, 0.05, rings) || inOutline(51.19, 0.29, rings) {
+		t.Fatal("inOutline is wrong")
+	}
+	area := store.BBox{MinLon: 0, MinLat: 51, MaxLon: 0.3, MaxLat: 51.2}
+	if touches(store.BBox{MinLon: 0.25, MinLat: 51.15, MaxLon: 0.29, MaxLat: 51.19}, area, rings) {
+		t.Fatal("tile outside the triangle was kept")
+	}
+	if _, err := ParseOutline([]byte(`{"type":"Point","coordinates":[1,2]}`)); err == nil {
+		t.Fatal("a point is not an outline")
+	}
+}
+
+func TestLiveSearchIsStoredAndCached(t *testing.T) {
+	c, f, _ := setup(t, few)
+	for range 2 {
+		got, err := c.Live(context.Background(), "ramen\nhttps://x.example.org #!#7", 51.5, -0.12)
+		if err != nil || len(got) != 2 {
+			t.Fatalf("live: %v %v", got, err)
+		}
+	}
+	if f.n() != 1 {
+		t.Fatalf("second search was not answered from the store (%d runs)", f.n())
+	}
+	if q := f.jobs[0].Inputs[0]; q != scrape.CleanQuery(q) || q != "ramen https: x.example.org 7" {
+		t.Fatalf("unsafe scraper input %q", q)
+	}
+}
+
+func TestViewIsCollectedOnceAndSplitsWhenFull(t *testing.T) {
+	ctx := context.Background()
+	c, f, _ := setup(t, func(j scrape.Job, in string) int {
+		if in == Queries[0] && j.Zoom == 15 {
+			return 60 // full
+		}
+		return 2
+	})
+	wide := store.BBox{MinLon: -0.15, MinLat: 51.495, MaxLon: -0.11, MaxLat: 51.515} // z14 tiles
+	v, err := c.SetView(ctx, "alice", wide)
+	if err != nil || v.Status != "collecting" || v.Total == 0 {
+		t.Fatalf("view: %+v %v", v, err)
+	}
+	events, cancel := c.Subscribe("alice", true)
+	defer cancel()
+	for {
+		wait, err := c.viewStep(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wait < 0 {
+			break
+		}
+		for len(events) > 0 {
+			<-events
+		}
+	}
+	closer := 0
+	for _, j := range f.jobs {
+		if j.Zoom == 16 {
+			closer++
+		}
+	}
+	if closer == 0 {
+		t.Fatal("a full answer did not lead to closer searches")
+	}
+	n := f.n()
+	if v, _ = c.SetView(ctx, "alice", wide); v.Status != "done" {
+		t.Fatalf("known view is collected again: %+v", v)
+	}
+	if v, _ = c.SetView(ctx, "alice", store.BBox{MinLon: -1, MinLat: 51, MaxLon: 1, MaxLat: 52}); v.Status != "too-large" {
+		t.Fatalf("huge view: %+v", v)
+	}
+	if f.n() != n {
+		t.Fatal("searched again")
+	}
+}
+
+func TestLeavingThePageStopsItsView(t *testing.T) {
+	c, _, _ := setup(t, few)
+	_, cancel := c.Subscribe("alice", true)
+	c.SetView(context.Background(), "alice", small)
+	if len(c.views) != 1 {
+		t.Fatal("no view queued")
+	}
+	cancel()
+	if len(c.views) != 0 {
+		t.Fatal("view is still collected after the page closed")
+	}
+}
+
+func TestRegionRunsToTheEndWithDetails(t *testing.T) {
+	ctx := context.Background()
+	c, f, st := setup(t, few)
+	r, err := c.AddRegion(ctx, "alice", "Old Town", small, true)
+	if err != nil || r.Status != "queued" || r.SearchesTotal != len(Queries) {
+		t.Fatalf("added %+v %v", r, err)
+	}
+	for i := 0; ; i++ {
+		if wait, err := c.regionStep(ctx); err != nil || i > 500 {
+			t.Fatal(i, err)
+		} else if wait < 0 {
+			break
+		}
+	}
+	r, err = st.Region(ctx, "alice", r.ID)
+	if err != nil || r.Status != "done" || r.SearchesDone != r.SearchesTotal || r.FinishedAt == nil {
+		t.Fatalf("finished %+v %v", r, err)
+	}
+	if _, err := st.Region(ctx, "mallory", r.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("someone else can see the region")
+	}
+	// A second region over the same ground needs no new searches.
+	n := f.n()
+	if _, err := c.AddRegion(ctx, "bob", "Again", small, false); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if wait, err := c.regionStep(ctx); err != nil {
+			t.Fatal(err)
+		} else if wait < 0 {
+			break
+		}
+	}
+	if f.n() != n {
+		t.Fatalf("%d repeated searches", f.n()-n)
+	}
+	if _, err := c.AddRegion(ctx, "bob", "Huge", store.BBox{MinLon: 0, MinLat: 51, MaxLon: 1, MaxLat: 51.1}, false); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("70 km region: %v", err)
+	}
+}
+
+func TestFailuresBackOffAndKeepTheTask(t *testing.T) {
+	ctx := context.Background()
+	c, f, st := setup(t, few)
+	f.err = errors.New("blocked")
+	r, _ := c.AddRegion(ctx, "alice", "Old Town", small, false)
+	for range 2 {
+		if _, err := c.regionStep(ctx); err == nil {
+			t.Fatal("failure not reported")
+		}
+	}
+	if wait := time.Until(c.blocked); wait < 90*time.Second {
+		t.Fatalf("second failure waits only %s", wait)
+	}
+	if r, _ = st.Region(ctx, "alice", r.ID); r.SearchesDone != 0 {
+		t.Fatal("failed searches were ticked off")
+	}
+}

@@ -39,6 +39,7 @@ type rawReview struct {
 }
 
 type rawPlace struct {
+	InputID          string              `json:"input_id"`
 	Link             string              `json:"link"`
 	CID              string              `json:"cid"`
 	Title            string              `json:"title"`
@@ -89,6 +90,14 @@ type rawPlace struct {
 type Result struct {
 	Places  int // stored (new or updated)
 	Skipped int // records without a name, a stable id or a valid position
+	Found   []Found
+}
+
+// Found is one stored place and the search (input_id) that found it.
+type Found struct {
+	ID       int64
+	Input    string
+	Lat, Lon float64
 }
 
 // ImportFile imports one scraper output file inside a single transaction.
@@ -114,7 +123,7 @@ func Import(ctx context.Context, st *store.Store, r io.Reader, source string) (R
 	for sc.Scan() {
 		line++
 		b := bytes.TrimSpace(sc.Bytes())
-		if len(b) == 0 {
+		if len(b) == 0 || string(b) == "null" { // fast mode writes null for an empty answer
 			continue
 		}
 		var records []json.RawMessage
@@ -135,9 +144,11 @@ func Import(ctx context.Context, st *store.Store, r io.Reader, source string) (R
 				res.Skipped++
 				continue
 			}
-			if _, err := tx.Upsert(key, p, rec, source); err != nil {
+			id, err := tx.Upsert(key, p, rec, source)
+			if err != nil {
 				return res, fmt.Errorf("%s line %d: %w", source, line, err)
 			}
+			res.Found = append(res.Found, Found{id, rp.InputID, p.Lat, p.Lon})
 			res.Places++
 		}
 	}

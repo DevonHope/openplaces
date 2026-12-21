@@ -87,6 +87,50 @@ Full-text search over name, categories, address and description.
 {"places": [PlaceSummary, …]}
 ```
 
+### `POST /api/v1/places/search/live`
+
+Searches the source right now (1-10 s), stores what it finds, and returns it in the
+source's order. Show the stored results of `/places/search` first and replace or extend
+them when this answers. Repeating a search nearby within a day is answered from the store.
+
+Body: `{"q": "ramen", "lat": 51.5, "lon": -0.12}` (`lat`/`lon`: the map centre, required).
+Answer: `{"places": [PlaceSummary, …]}`. 503 when the server has no collector or the
+source can't be reached: keep the stored results.
+
+### Regions
+
+A region is a rectangle a user picked to be collected in full. The server works through
+it in the background, sharing what is already known, and phones can then save it for
+offline use.
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/regions` | `{"regions": [Region, …]}`: the user's own, newest first |
+| `POST /api/v1/regions` with `{"name": "Old Town", "bbox": [minLon,minLat,maxLon,maxLat], "details": true}` | 201 and the `Region`. 400 if a side is over 50 km or the name is not 1-60 characters; 409 with 10 unfinished regions; 503 without a collector |
+| `GET /api/v1/regions/{id}` | `Region` |
+| `DELETE /api/v1/regions/{id}` | 204. Stops collecting; places stay on the server |
+| `GET /api/v1/regions/{id}/places` | every place in the rectangle as `application/x-ndjson`, one full `Place` per line (gzip if accepted). Works at any time, also before the region is done |
+
+```json
+{"id": 3, "name": "Old Town", "bbox": [-0.14, 51.49, -0.10, 51.52], "details": true,
+ "status": "collecting", "searchesDone": 40, "searchesTotal": 230,
+ "detailsDone": 0, "detailsTotal": 0, "placeCount": 812,
+ "createdAt": "2026-12-21T17:30:00Z", "finishedAt": null}
+```
+
+`details: true` also opens every place for its reviews, which is much slower. `status` is
+`queued`, `collecting`, `details` or `done`. Totals can grow while collecting, because busy
+areas are searched more closely.
+
+### `GET /api/v1/events`
+
+Server-Sent Events. Keep it open only while a screen needs it; reconnect with a backoff.
+
+- `event: region`, data `Region`: progress of one of the user's regions.
+- `event: places`, data `{"bbox": [minLon,minLat,maxLon,maxLat]}`: new places were stored
+  there; reload if it overlaps the visible map.
+- Comment lines (`:`) are keepalives, every 25 s.
+
 ### `GET /api/v1/places/in-bbox`
 
 Places inside the visible map area, for markers. Call it when the camera stops

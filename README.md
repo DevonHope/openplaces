@@ -23,7 +23,7 @@ and keep on your own server. There are no ads and no tracking, and the repositor
 ```
 phone app ──► your reverse proxy ──► openplaces-auth (oauth2-proxy) ──► openplaces (Go + SQLite)
                                           └── signs people in with your OIDC provider
-scripts/scrape.sh ──► google-maps-scraper ──► data/scrapes/*.json ──► openplaces import-dir
+openplaces ──► openplaces-collector (google-maps-scraper, optionally on a VPN's network)
 ```
 
 The portal and web map need a signed-in session. Phones use `/api/v1/` with a per-device key
@@ -35,7 +35,7 @@ You need Docker with Compose, an OIDC provider, and a reverse proxy with HTTPS.
 
 ```bash
 git clone https://github.com/<owner>/openplaces && cd openplaces
-cp .env.example .env && chmod 600 .env
+cp .env.example .env && chmod 600 .env && mkdir -p data
 # fill in PUBLIC_URL, OIDC_ISSUER_URL, OIDC_CLIENT_SECRET, COOKIE_SECRET, WHITELIST_DOMAINS
 docker compose up -d --build
 ```
@@ -45,20 +45,23 @@ docker compose up -d --build
    Authelia users can run `sudo AUTHELIA_CONFIG=/path/to/configuration.yml deploy/register-authelia-client.sh`.
 2. **Reverse proxy.** Forward your domain to `HOST_PORT` (default 6220) with HTTPS. Add no
    extra auth there; the sidecar handles sign-in.
-3. **Places.** Write the searches you want, one per line, and scrape around a point:
+3. **Places.** They are collected as you use it, by the `openplaces-collector` container:
+   - **Search** (web map and app): saved places show at once, live results follow in a few seconds.
+   - **Web map:** the area on screen is collected automatically while you look at it.
+   - **App:** *Settings → Download regions* collects a rectangle you choose, with reviews if
+     you want, and saves it to the phone for offline use.
+   - **A whole city,** slowly, from its GeoJSON outline (put the file in `./data`):
 
-   ```bash
-   printf '%s\n' restaurants cafes pharmacies "grocery stores" > my-area.txt
-   scripts/scrape.sh my-area.txt --geo 51.5072,-0.1276          # fast mode, ~60 places per search
-   scripts/scrape.sh my-area.txt --geo 51.5072,-0.1276 --detailed   # adds reviews and owner info; slow
-   ```
+     ```bash
+     docker compose exec openplaces openplaces add-region -user <your sign-in name> \
+       -name "My city" -area /data/my-city.geojson -background
+     docker compose restart openplaces
+     ```
 
-   Re-running merges rather than duplicating. To route scraper traffic through a VPN container
-   (e.g. [gluetun](https://github.com/qdm12/gluetun)), set `SCRAPER_NETWORK_MODE=container:gluetun`.
-   For a whole city, put its outline (`area.geojson`) and searches (`queries.txt`) in
-   `data/crawls/<name>/` and run `scripts/crawl-area.py data/crawls/<name>`. It works slowly
-   through a grid, looks closer where a search comes back full, and can be stopped and
-   resumed. `--status` shows progress.
+   Searched areas are remembered for 30 days, so nothing is fetched twice. To route this
+   traffic through a VPN container (e.g. [gluetun](https://github.com/qdm12/gluetun)), set
+   `SCRAPER_NETWORK_MODE=container:gluetun`. You can also import files made with the scraper
+   yourself: `openplaces import FILE...`.
 4. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
@@ -69,8 +72,7 @@ and run `docker compose pull && docker compose up -d`.
 ### Backups
 
 Everything lives in `DATA_PATH` (default `./data`): `openplaces.db` (places and device keys),
-`downloads/` (the published APK) and `scrapes/` (raw scraper output, enough to rebuild
-the database). Back up the Android signing key too (`~/.config/openplaces/keystore`).
+and `downloads/` (the published APK). Back up the Android signing key too (`~/.config/openplaces/keystore`).
 
 ## Development
 

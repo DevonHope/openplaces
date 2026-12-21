@@ -26,7 +26,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 
 ### Deploy and repo
 - [x] compose.yaml with oauth2-proxy sidecar and on-demand scraper (optional VPN network)
-- [x] `scripts/scrape.sh`, Authelia client registration script
+- [x] Authelia client registration script
 - [x] Leak checks: gitleaks + private patterns + built-in IP/path/e-mail rules, hooks and CI
 - [x] CI (server tests, image build, Android debug build), image release to GHCR on tags
 - [ ] Create the GitHub repo and turn on its security settings ([REPO_SETUP.md](docs/REPO_SETUP.md))
@@ -34,17 +34,16 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] Screenshots in the README
 
 ## Phase 2: daily use
-- [x] Slow, resumable crawl of a whole city (`scripts/crawl-area.py`)
+- [x] Collector container: live search, the area on screen, regions, slow whole-city background runs
+- [x] App: download a chosen region, use it offline
 - [ ] Coverage map in the portal
-- [ ] Scheduled refresh of the oldest places (cron in the scraper profile, not app timers)
-- [ ] Admin page (ADMIN group): start scrapes/imports, see import history
+- [ ] Scheduled refresh of the oldest places (on the server, not app timers)
+- [ ] Admin page (ADMIN group): all regions, their progress and errors
 - [ ] "Facts only" import switch (drop reviews, reviewer names and photo links)
 - [ ] Server-side image proxy and cache (no direct Google image requests from phones)
 - [ ] "Open now" from hours + time zone; filter by it
 - [ ] Favourites and lists per user (server-side), shown in app and web map
-- [ ] Offline region packs (places SQLite + PMTiles)
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
-- [ ] Server-Sent Events for "new places imported" if live refresh is wanted
 - [ ] App: dark map style, recent searches, accessibility pass, translations
 
 ## Phase 3: maps-app parity
