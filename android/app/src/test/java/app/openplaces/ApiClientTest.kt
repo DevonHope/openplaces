@@ -92,7 +92,7 @@ class ApiClientTest {
         assertEquals("/api/v1/places/in-bbox", url.encodedPath)
         assertEquals("-0.300000,51.400000,-0.100000,51.600000", url.queryParameter("bbox"))
         assertEquals("Cafe", url.queryParameter("category"))
-        assertEquals("500", url.queryParameter("limit"))
+        assertEquals("1000", url.queryParameter("limit"))
     }
 
     @Test fun inBboxWithoutCategory() = runBlocking {

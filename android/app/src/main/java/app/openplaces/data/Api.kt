@@ -87,7 +87,7 @@ class ApiClient(
         return get<PlacesResponse>(u.build()).places
     }
 
-    suspend fun inBbox(bbox: Bbox, category: String?, limit: Int = 500): PlacesResponse {
+    suspend fun inBbox(bbox: Bbox, category: String?, limit: Int = 1000): PlacesResponse {
         val u = url("places", "in-bbox").newBuilder()
             .addQueryParameter("bbox", bbox.toParam())
             .addQueryParameter("limit", limit.toString())

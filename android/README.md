@@ -10,9 +10,23 @@ they or a friend run.
 - Full-screen vector map (MapLibre). The style comes from the server's `/api/v1/config`;
   before a server is connected the app uses OpenFreeMap's public "liberty" style. Map
   credits are behind the ⓘ button on the map.
-- Places in view load when the camera stops moving (debounced, never on a timer) and are
-  drawn as clustered markers. Tap a cluster to zoom in, tap a marker for details. Zoomed out
-  past the server's 2° × 2° limit, the app shows "Zoom in to see places" instead of asking.
+- Places in view load when the camera stops moving (debounced, never on a timer), up to
+  1,000 at a time, and each one is drawn on the map as its own dot, coloured by kind (food,
+  shops, health, nature, culture, travel, public, other) with its name beside it. Where names
+  would overlap, the better-known place wins (the server's order is the rank), so zooming in
+  shows more and more; from zoom 17 every known place has a dot even where names still
+  collide. The base map's own shop and POI symbols are hidden (transit stops stay) so places
+  don't show twice; labels use a font the style already serves, upright preferred. The open
+  place is highlighted. A tap counts places within a finger's width (24 dp); if several sit
+  on the same spot (a mall, a market hall) a list lets you pick. Same look and behaviour
+  from saved regions offline, and the same as the web map. Zoomed out past the server's
+  2° × 2° limit, the app shows "Zoom in to see places" instead of asking.
+- **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
+  server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
+  are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
+  the server's style and no button. Overlay layers (transit, cycling, shared bikes,
+  Meshtastic, contributions) plug into `ui/MapOverlays.kt` and appear in the same sheet once
+  they exist; none are listed before then.
 - Search (biased towards the map centre), with a results list that flies the map to the
   place you pick. Stored results from `/places/search` show at once; at the same time
   `/places/search/live` asks the source (up to 30 s, thin progress bar). When it answers,
@@ -44,6 +58,10 @@ they or a friend run.
   a half-replaced copy (leftovers are cleaned up at the next start). *Remove* deletes the
   phone's copy (places another saved region covers stay) and, if you tick the box, the
   region on the server. The screen shows the space used.
+- **Saved regions and base maps.** A region's map is saved with the base map chosen at the
+  time, and the list says which one. Offline, if the chosen base map isn't one a region was
+  saved with, the map switches to the saved one (the Layers sheet says so) and switches back
+  once the server is reachable. *Update* re-saves a region with the current base map.
 - **Offline.** When the server can't be reached (no connection, not an HTTP error), the
   map, search, category chips and place details answer from the saved regions, with a small
   "Offline: saved regions only" banner. Signing out, or connecting a different server,
@@ -147,7 +165,7 @@ app/src/main/java/app/openplaces/
   data/AndroidSql.kt      SqlDb on android.database.sqlite (offline.db)
   data/SettingsStore.kt   app-private SharedPreferences
   ui/MainViewModel.kt     app state; debounced place loading; update download
-  ui/PlacesMap.kt         MapLibre MapView in Compose: clustered layers, taps, location
+  ui/PlacesMap.kt         MapLibre MapView in Compose: place markers, taps, overlays, location
   ui/MainScreen.kt        search bar, chips, results, banners, empty and error states
   ui/PlaceSheet.kt        place details bottom sheet
   ui/SettingsScreen.kt    server, token, test connection, sign out
@@ -155,6 +173,8 @@ app/src/main/java/app/openplaces/
   ui/RegionsScreen.kt     "Download regions" list
   ui/AddRegionScreen.kt   frame an area on a map and ask the server to collect it
   ui/MapTiles.kt          MapLibre offline map downloads
+  ui/MapOverlays.kt       the interface optional overlay layers implement (docs/LAYERS.md)
+  data/PlaceMarkers.kt    marker kinds and colours, ranking, tap selection, base map choices
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

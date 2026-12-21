@@ -3,6 +3,9 @@ package app.openplaces.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
@@ -28,8 +31,10 @@ import app.openplaces.data.Bbox
 import app.openplaces.data.CameraSpot
 import app.openplaces.data.LatLon
 import app.openplaces.data.PlaceSummary
-import app.openplaces.data.PlacesGeoJson
+import app.openplaces.data.PlaceMarkers
+import app.openplaces.data.TapSelection
 import kotlinx.coroutines.flow.Flow
+import kotlin.math.roundToInt
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -45,15 +50,13 @@ import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
-import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Point
 
-private const val SOURCE = "op-places"
-private const val CLUSTERS = "op-clusters"
-private const val CLUSTER_COUNT = "op-cluster-count"
-private const val POINTS = "op-points"
-private const val LABELS = "op-labels"
+private const val SOURCE = "op-places-src"
+private const val PLACES_ALL = "op-places-all"
+private const val PLACES = "op-places"
+private const val SELECTED = "op-places-selected"
 
 /**
  * A MapLibre MapView that follows the screen's lifecycle (start, resume, pause, stop) and is
@@ -101,25 +104,26 @@ class MapHandle {
 }
 
 /**
- * The MapLibre map inside Compose. Places arrive as a list and are drawn as one clustered
- * GeoJSON source; camera moves are reported once the camera is idle.
+ * The MapLibre map inside Compose. Every place is its own dot and name (see [PlaceMarkers]);
+ * camera moves are reported once the camera is idle; taps come back as a [TapSelection.Result].
  */
 @Composable
 fun PlacesMap(
     styleUrl: String,
     initialCamera: CameraSpot?,
     places: List<PlaceSummary>,
+    selectedId: Long?,
+    overlaysOn: Map<String, Boolean>,
     cameraCommands: Flow<CameraCommand>,
     handle: MapHandle,
-    markerColor: Int,
     onCameraIdle: (Viewport) -> Unit,
-    onPlaceClick: (Long) -> Unit,
+    onTap: (TapSelection.Result) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val idleCallback by rememberUpdatedState(onCameraIdle)
-    val clickCallback by rememberUpdatedState(onPlaceClick)
+    val tapCallback by rememberUpdatedState(onTap)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
@@ -143,7 +147,10 @@ fun PlacesMap(
                     )
                 )
             }
-            m.addOnMapClickListener { latLng -> handleClick(m, latLng, density.density) { clickCallback(it) } }
+            m.addOnMapClickListener { latLng ->
+                val result = placesAt(m, latLng, density.density)
+                if (result is TapSelection.Result.Nothing) false else { tapCallback(result); true }
+            }
             map = m
         }
     }
@@ -164,14 +171,24 @@ fun PlacesMap(
         val m = map ?: return@LaunchedEffect
         style = null
         m.setStyle(Style.Builder().fromUri(styleUrl)) { s ->
-            addPlaceLayers(s, markerColor)
+            val font = decorate(s, density.density)
+            val ctx = OverlayContext(context, font, PLACES_ALL)
+            for (overlay in MapOverlays.all) overlay.add(s, ctx)
             style = s
         }
     }
 
     LaunchedEffect(style, places) {
+        style?.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(PlaceMarkers.geoJson(places))
+    }
+
+    LaunchedEffect(style, selectedId) {
+        (style?.getLayer(SELECTED) as? CircleLayer)?.setFilter(Expression.eq(Expression.get("id"), Expression.literal(selectedId ?: -1L)))
+    }
+
+    LaunchedEffect(style, overlaysOn) {
         val s = style ?: return@LaunchedEffect
-        s.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(PlacesGeoJson.build(places))
+        for (overlay in MapOverlays.all) overlay.show(s, overlaysOn[overlay.id] ?: overlay.defaultOn)
     }
 
     LaunchedEffect(map) {
@@ -222,82 +239,99 @@ private fun enableLocation(context: Context, map: MapLibreMap, style: Style) {
     }
 }
 
-private fun handleClick(map: MapLibreMap, latLng: LatLng, density: Float, onPlace: (Long) -> Unit): Boolean {
+/** Finger-sized: places whose dot is within 24 dp of the touch count; within 8 dp of the nearest is "the same spot". */
+private fun placesAt(map: MapLibreMap, latLng: LatLng, density: Float): TapSelection.Result {
     val p = map.projection.toScreenLocation(latLng)
-    val slop = 14 * density
-    val features = map.queryRenderedFeatures(RectF(p.x - slop, p.y - slop, p.x + slop, p.y + slop), CLUSTERS, POINTS, LABELS)
-    val f = features.firstOrNull() ?: return false
-    if (f.hasProperty("point_count")) {
-        val source = map.style?.getSourceAs<GeoJsonSource>(SOURCE) ?: return true
-        val point = f.geometry() as? Point ?: return true
-        val zoom = source.getClusterExpansionZoom(f).toDouble()
-        map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(point.latitude(), point.longitude()), zoom), 500)
-        return true
+    val reach = 24 * density
+    val features = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), SELECTED, PLACES, PLACES_ALL)
+    val hits = features.mapNotNull { f ->
+        val id = f.getNumberProperty("id")?.toLong() ?: return@mapNotNull null
+        val point = f.geometry() as? Point ?: return@mapNotNull null
+        val s = map.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
+        TapSelection.Hit(id, TapSelection.distance(s.x, s.y, p.x, p.y))
     }
-    val id = f.getNumberProperty("id")?.toLong() ?: return false
-    onPlace(id)
-    return true
+    return TapSelection.choose(hits, samePlacePx = 8 * density)
 }
 
-/** The font the server's style already uses for labels: the glyphs come from its own server. */
-private fun styleFont(style: Style): Array<String> {
+/** A white-ringed dot with a white centre, 18 dp, drawn at the screen's density. */
+private fun dot(color: Int, density: Float): Bitmap {
+    val size = (18 * density).roundToInt().coerceAtLeast(8)
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val unit = size / 36f
+    for ((radius, fill) in listOf(16f to android.graphics.Color.WHITE, 12.5f to color, 4.5f to android.graphics.Color.WHITE)) {
+        paint.color = fill
+        canvas.drawCircle(size / 2f, size / 2f, radius * unit, paint)
+    }
+    return bmp
+}
+
+/**
+ * Adds our places to a freshly loaded base style, like `decorate()` in the web map: the style's
+ * own POI symbols hidden (transit kept), one dot image per kind, the places source and three
+ * layers. Returns the label font, for overlays.
+ */
+private fun decorate(style: Style, density: Float): Array<String> {
+    val fonts = style.layers.filterIsInstance<SymbolLayer>().mapNotNull { l ->
+        val f = l.textFont
+        if (f.isExpression) null else f.value?.toList()
+    }
+    val font = PlaceMarkers.pickFont(fonts).toTypedArray()
     for (layer in style.layers) {
-        if (layer !is SymbolLayer) continue
-        val font = layer.textFont
-        if (!font.isExpression) font.value?.takeIf { it.isNotEmpty() }?.let { return it }
+        val sourceLayer = when (layer) {
+            is SymbolLayer -> layer.sourceLayer
+            is CircleLayer -> layer.sourceLayer
+            else -> null
+        }
+        if (PlaceMarkers.hidesBaseLayer(sourceLayer, layer.id)) layer.setProperties(PropertyFactory.visibility(Property.NONE))
     }
-    return arrayOf("Noto Sans Regular")
-}
+    if (style.getSource(SOURCE) != null) return font
+    for (kind in PlaceMarkers.KINDS) style.addImage("op-dot-${kind.id}", dot(android.graphics.Color.parseColor(kind.color), density))
+    style.addSource(GeoJsonSource(SOURCE))
 
-private fun addPlaceLayers(style: Style, color: Int) {
-    if (style.getSource(SOURCE) != null) return
-    val font = styleFont(style)
-    style.addSource(
-        GeoJsonSource(SOURCE, GeoJsonOptions().withCluster(true).withClusterRadius(48).withClusterMaxZoom(15)),
+    val image = Expression.concat(Expression.literal("op-dot-"), Expression.get("kind"))
+    val others = PlaceMarkers.KINDS.dropLast(1).map { Expression.stop(it.id, Expression.color(android.graphics.Color.parseColor(it.color))) }
+    val textColor = Expression.match(
+        Expression.get("kind"), Expression.color(android.graphics.Color.parseColor(PlaceMarkers.KINDS.last().color)), *others.toTypedArray(),
     )
-    val isCluster = Expression.has("point_count")
+    // From ALL_ZOOM every place has its dot, overlapping or not; names still give way.
     style.addLayer(
-        CircleLayer(CLUSTERS, SOURCE).withFilter(isCluster).withProperties(
-            PropertyFactory.circleColor(color),
-            PropertyFactory.circleOpacity(0.85f),
-            PropertyFactory.circleRadius(
-                Expression.step(Expression.get("point_count"), Expression.literal(15f),
-                    Expression.stop(25, 19f), Expression.stop(100, 24f), Expression.stop(500, 30f)),
-            ),
-            PropertyFactory.circleStrokeColor("#FFFFFF"),
-            PropertyFactory.circleStrokeWidth(2f),
-        ),
+        SymbolLayer(PLACES_ALL, SOURCE).withProperties(
+            PropertyFactory.iconImage(image),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.symbolSortKey(Expression.subtract(Expression.literal(0), Expression.get("rank"))),
+        ).apply { minZoom = PlaceMarkers.ALL_ZOOM },
     )
+    // Dot and name; where they would collide the lower rank (better known) wins.
     style.addLayer(
-        SymbolLayer(CLUSTER_COUNT, SOURCE).withFilter(isCluster).withProperties(
-            PropertyFactory.textField(Expression.toString(Expression.get("point_count_abbreviated"))),
-            PropertyFactory.textFont(font),
-            PropertyFactory.textSize(12f),
-            PropertyFactory.textColor("#FFFFFF"),
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
-        ),
-    )
-    style.addLayer(
-        CircleLayer(POINTS, SOURCE).withFilter(Expression.not(isCluster)).withProperties(
-            PropertyFactory.circleColor(color),
-            PropertyFactory.circleRadius(7f),
-            PropertyFactory.circleStrokeColor("#FFFFFF"),
-            PropertyFactory.circleStrokeWidth(2f),
-        ),
-    )
-    style.addLayer(
-        SymbolLayer(LABELS, SOURCE).withFilter(Expression.not(isCluster)).withProperties(
+        SymbolLayer(PLACES, SOURCE).withProperties(
+            PropertyFactory.iconImage(image),
             PropertyFactory.textField(Expression.get("name")),
             PropertyFactory.textFont(font),
-            PropertyFactory.textSize(12f),
-            PropertyFactory.textOffset(arrayOf(0f, 1.1f)),
-            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
-            PropertyFactory.textColor("#202124"),
+            PropertyFactory.textSize(
+                Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(12, 11f), Expression.stop(17, 13f)),
+            ),
+            PropertyFactory.textVariableAnchor(arrayOf(Property.TEXT_ANCHOR_LEFT, Property.TEXT_ANCHOR_RIGHT, Property.TEXT_ANCHOR_TOP, Property.TEXT_ANCHOR_BOTTOM)),
+            PropertyFactory.textRadialOffset(0.85f),
+            PropertyFactory.textJustify(Property.TEXT_JUSTIFY_AUTO),
+            PropertyFactory.textMaxWidth(9f),
+            PropertyFactory.iconPadding(1f),
+            PropertyFactory.textPadding(2f),
+            PropertyFactory.symbolSortKey(Expression.get("rank")),
+            PropertyFactory.textColor(textColor),
             PropertyFactory.textHaloColor("#FFFFFF"),
-            PropertyFactory.textHaloWidth(1.5f),
-            PropertyFactory.textOptional(true),
-            PropertyFactory.textMaxWidth(8f),
-        ).apply { minZoom = 14f },
+            PropertyFactory.textHaloWidth(1.6f),
+        ),
     )
+    style.addLayer(
+        CircleLayer(SELECTED, SOURCE).withFilter(Expression.eq(Expression.get("id"), Expression.literal(-1L))).withProperties(
+            PropertyFactory.circleColor("#DC2626"),
+            PropertyFactory.circleRadius(9f),
+            PropertyFactory.circleStrokeWidth(3f),
+            PropertyFactory.circleStrokeColor("#FFFFFF"),
+        ),
+    )
+    return font
 }

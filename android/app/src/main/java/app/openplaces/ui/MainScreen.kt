@@ -32,6 +32,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -62,7 +72,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -82,6 +91,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val mapHandle = remember { MapHandle() }
+    var showLayers by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(vm) {
         for (msg in vm.messages) snackbar.showSnackbar(msg)
@@ -107,12 +117,13 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         PlacesMap(
             styleUrl = vm.styleUrl,
             initialCamera = vm.initialCamera,
-            places = vm.places,
+            places = vm.shownPlaces,
+            selectedId = vm.sheet?.summary?.id,
+            overlaysOn = vm.overlaysOn,
             cameraCommands = vm.cameraCommands,
             handle = mapHandle,
-            markerColor = MaterialTheme.colorScheme.primary.toArgb(),
             onCameraIdle = vm::onCameraIdle,
-            onPlaceClick = vm::openPlaceById,
+            onTap = vm::onMapTap,
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -189,6 +200,20 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             )
         }
 
+        // Only when there is a choice to make: no empty Layers sheet.
+        if (vm.baseMapOptions.size > 1 || MapOverlays.all.isNotEmpty()) {
+            SmallFloatingActionButton(
+                onClick = { showLayers = true },
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 100.dp),
+            ) {
+                Icon(Icons.Filled.Layers, contentDescription = "Layers")
+            }
+        }
+
         FloatingActionButton(
             onClick = {
                 if (hasLocationPermission(context)) {
@@ -216,6 +241,72 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
 
     vm.sheet?.let { sheet ->
         PlaceDetailsSheet(sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() })
+    }
+
+    vm.chooser?.let { list -> PlaceChooser(list, onPick = { vm.openPlace(it, flyTo = false) }, onDismiss = vm::closeChooser) }
+
+    if (showLayers) LayersSheet(vm, onDismiss = { showLayers = false })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaceChooser(places: List<PlaceSummary>, onPick: (PlaceSummary) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Text(
+            "${places.size} places here",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        )
+        LazyColumn(Modifier.padding(bottom = 24.dp)) {
+            items(places, key = { it.id }) { p ->
+                ResultRow(p, onClick = { onPick(p) })
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+/** Layers: base map (Plain, Detailed, Dark) and, once any exist, overlays on top. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val options = vm.baseMapOptions
+            if (options.size > 1) {
+                Text("Base map", style = MaterialTheme.typography.titleMedium)
+                options.forEach { o ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { vm.chooseBaseMap(o.id) }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = vm.baseMap == o.id, onClick = { vm.chooseBaseMap(o.id) })
+                        Text(o.id.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                if (vm.hasOfflineData) {
+                    Text(
+                        if (vm.showingSavedStyle) {
+                            "Offline: showing the map your regions were saved with. Your choice comes back once the server is reachable."
+                        } else {
+                            "Saved regions keep the map they were saved with. Offline, the app shows that one; tap Update on a region to save it with this base map."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (MapOverlays.all.isNotEmpty()) {
+                Text("On top", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                MapOverlays.all.forEach { layer ->
+                    val on = vm.overlaysOn[layer.id] ?: layer.defaultOn
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(layer.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Switch(checked = on, onCheckedChange = { vm.setOverlay(layer.id, it) })
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -28,6 +28,9 @@ import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.SearchMerge
+import app.openplaces.data.BaseMaps
+import app.openplaces.data.PlaceMarkers
+import app.openplaces.data.TapSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -105,7 +108,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         api = { api },
         store = offline,
         tiles = MapTiles(app),
-        styleUrl = { styleUrl },
+        styleUrl = { chosenStyleUrl },
         databaseBytes = { dbHelper.sizeBytes(app) },
         onMessage = { messages.trySend(it) },
         onUnauthorized = { connection = Connection.Unauthorized },
@@ -114,7 +117,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var server by mutableStateOf(store.server()); private set
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
-    var styleUrl by mutableStateOf(store.styleUrl ?: DEFAULT_STYLE_URL); private set
+    /** The server's own map style (Detailed), from the last /config. */
+    var serverStyleUrl by mutableStateOf(store.styleUrl ?: DEFAULT_STYLE_URL); private set
+    var baseMap by mutableStateOf(store.baseMap?.let { n -> BaseMaps.Id.entries.firstOrNull { it.name == n } } ?: BaseMaps.Id.DETAILED); private set
+    var overlaysOn by mutableStateOf(store.overlays()); private set
+    /** Styles the saved regions' maps were saved with, newest first. */
+    private var savedStyles by mutableStateOf<List<String?>>(emptyList())
+    val baseMapOptions get() = BaseMaps.options(serverStyleUrl)
+    /** The style the user picked. */
+    val chosenStyleUrl get() = BaseMaps.resolve(serverStyleUrl, baseMap).url
+    /** True when the map shows the saved regions' style instead of the chosen one (offline). */
+    val showingSavedStyle get() = styleUrl != chosenStyleUrl
+    /**
+     * What the map draws: the chosen base map, except offline, where it falls back to the style
+     * the saved regions were saved with (only that map is on the phone).
+     */
+    val styleUrl: String get() {
+        val offline = hasOfflineData && (offlineMode || connection is Connection.Offline)
+        return if (offline) BaseMaps.offlineStyle(chosenStyleUrl, savedStyles) else chosenStyleUrl
+    }
+
+    fun chooseBaseMap(id: BaseMaps.Id) {
+        baseMap = id
+        store.baseMap = id.name
+    }
+
+    fun setOverlay(id: String, on: Boolean) {
+        store.setOverlay(id, on)
+        overlaysOn = store.overlays()
+    }
+
+    /** Several places under the finger (a mall, a market hall): the user picks one. */
+    var chooser by mutableStateOf<List<PlaceSummary>?>(null); private set
+
+    fun onMapTap(result: TapSelection.Result) {
+        when (result) {
+            TapSelection.Result.Nothing -> Unit
+            is TapSelection.Result.Open -> openPlaceById(result.id)
+            is TapSelection.Result.Choose -> {
+                val byId = places.associateBy { it.id } + listOfNotNull(sheet?.summary).associateBy { it.id }
+                chooser = result.ids.mapNotNull { byId[it] }.takeIf { it.isNotEmpty() }
+            }
+        }
+    }
+
+    fun closeChooser() {
+        chooser = null
+    }
+
+    /** What the map draws: the loaded places plus the open one, if it came from elsewhere. */
+    val shownPlaces get() = PlaceMarkers.shown(places, sheet?.summary)
     /** Where the map starts: the last position, else the server's default once config arrives. */
     val initialCamera: CameraSpot? = store.camera
 
@@ -166,6 +218,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun refreshOfflineFlag() {
         hasOfflineData = withContext(Dispatchers.IO) { offline.hasData() }
+        savedStyles = withContext(Dispatchers.IO) { offline.savedRegions().map { it.styleUrl } }
         if (!hasOfflineData) offlineMode = false
     }
 
@@ -193,7 +246,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshConfig() {
         val client = api ?: run {
             connection = Connection.NotConfigured
-            styleUrl = DEFAULT_STYLE_URL
+            serverStyleUrl = DEFAULT_STYLE_URL
             return
         }
         connection = Connection.Connecting
@@ -204,7 +257,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 connection = Connection.Connected(config)
                 val style = config.mapStyleUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_STYLE_URL
                 store.styleUrl = style
-                styleUrl = style
+                serverStyleUrl = style
                 if (store.camera == null && config.defaultCenter != null) {
                     cameraChannel.send(CameraCommand.JumpTo(config.defaultCenter.lat, config.defaultCenter.lon, config.defaultZoom ?: 12.0))
                 }
@@ -387,7 +440,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A tap on a marker: the map only knows the id, the list has the rest. */
     fun openPlaceById(id: Long) {
-        val summary = places.firstOrNull { it.id == id } ?: return
+        chooser = null
+        val summary = places.firstOrNull { it.id == id } ?: sheet?.summary?.takeIf { it.id == id } ?: return
         openPlace(summary, flyTo = false)
     }
 

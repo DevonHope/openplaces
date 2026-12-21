@@ -114,6 +114,7 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
                     error = model.saveErrors[row.id],
                     canSave = vm.server != null && row.server != null,
                     onSave = { row.server?.let(model::save) },
+                    baseMapLabel = { url -> vm.baseMapOptions.firstOrNull { it.url == url }?.id?.label },
                     onRemove = { removing = row.id },
                 )
             }
@@ -170,6 +171,7 @@ private fun RegionCard(
     canSave: Boolean,
     onSave: () -> Unit,
     onRemove: () -> Unit,
+    baseMapLabel: (String?) -> String?,
 ) {
     val context = LocalContext.current
     val nf = NumberFormat.getIntegerInstance()
@@ -205,7 +207,9 @@ private fun RegionCard(
                 saved != null -> {
                     val newer = row.server?.let { it.isDone && (it.finishedAt != saved.serverFinishedAt || it.placeCount != saved.placeCount) } == true
                     Text(
-                        "On this phone: ${nf.format(saved.placeCount)} places, map ${Formatter.formatShortFileSize(context, saved.mapBytes)}" +
+                        "On this phone: ${nf.format(saved.placeCount)} places, " +
+                            (baseMapLabel(saved.styleUrl)?.let { "$it map" } ?: "map") +
+                            " ${Formatter.formatShortFileSize(context, saved.mapBytes)}" +
                             if (newer) " · newer data on the server" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,

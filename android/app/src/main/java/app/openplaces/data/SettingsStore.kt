@@ -34,6 +34,19 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(K_STYLE, null)
         set(v) = prefs.edit { if (v == null) remove(K_STYLE) else putString(K_STYLE, v) }
 
+    /** The chosen base map (BaseMaps.Id name); per device. */
+    var baseMap: String?
+        get() = prefs.getString(K_BASE_MAP, null)
+        set(v) = prefs.edit { if (v == null) remove(K_BASE_MAP) else putString(K_BASE_MAP, v) }
+
+    /** Overlay layers switched on or off; absent means the layer's default. */
+    fun overlays(): Map<String, Boolean> = prefs.all
+        .filterKeys { it.startsWith(K_OVERLAY) }
+        .mapNotNull { (k, v) -> (v as? Boolean)?.let { k.removePrefix(K_OVERLAY) to it } }
+        .toMap()
+
+    fun setOverlay(id: String, on: Boolean) = prefs.edit { putBoolean(K_OVERLAY + id, on) }
+
     var camera: CameraSpot?
         get() {
             if (!prefs.contains(K_LAT)) return null
@@ -58,5 +71,7 @@ class SettingsStore(context: Context) {
         const val K_LAT = "camera_lat"
         const val K_LON = "camera_lon"
         const val K_ZOOM = "camera_zoom"
+        const val K_BASE_MAP = "base_map"
+        const val K_OVERLAY = "overlay."
     }
 }

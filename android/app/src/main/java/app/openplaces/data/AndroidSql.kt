@@ -18,6 +18,7 @@ class OfflineDbHelper(context: Context) : SQLiteOpenHelper(context.applicationCo
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        OfflineSchema.upgrade(oldVersion).forEach(db::execSQL)
         OfflineSchema.statements.forEach(db::execSQL)
     }
 

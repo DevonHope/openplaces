@@ -1,11 +1,5 @@
 package app.openplaces.data
 
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.Locale
 import kotlin.math.asin
@@ -42,29 +36,6 @@ data class Bbox(val minLon: Double, val minLat: Double, val maxLon: Double, val 
 
         private fun r6(v: Double) = round(v * 1e6) / 1e6
     }
-}
-
-object PlacesGeoJson {
-    /** A FeatureCollection for the map's clustered source; each point carries `id` and `name`. */
-    fun build(places: List<PlaceSummary>): String = buildJsonObject {
-        put("type", "FeatureCollection")
-        putJsonArray("features") {
-            for (p in places) {
-                add(buildJsonObject {
-                    put("type", "Feature")
-                    putJsonObject("geometry") {
-                        put("type", "Point")
-                        put("coordinates", JsonArray(listOf(JsonPrimitive(p.lon), JsonPrimitive(p.lat))))
-                    }
-                    putJsonObject("properties") {
-                        put("id", p.id)
-                        put("name", p.name)
-                    }
-                })
-            }
-        }
-    }.toString()
-
 }
 
 /** Intents and text for handing a place to other apps. */

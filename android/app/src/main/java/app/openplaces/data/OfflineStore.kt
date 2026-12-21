@@ -33,10 +33,12 @@ data class SavedRegion(
     val mapBytes: Long,
     /** The server's `finishedAt` when this copy was taken (null: saved before it finished). */
     val serverFinishedAt: String?,
+    /** The map style the tiles were saved with (null: saved by app 0.2, before this was kept). */
+    val styleUrl: String? = null,
 )
 
 object OfflineSchema {
-    const val VERSION = 1
+    const val VERSION = 2
 
     private const val PLACE_COLUMNS = """
         id INTEGER NOT NULL, name TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL,
@@ -53,12 +55,17 @@ object OfflineSchema {
         """CREATE TABLE IF NOT EXISTS regions(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
             min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
             place_count INTEGER NOT NULL, saved_at TEXT NOT NULL, map_region_id INTEGER, map_bytes INTEGER NOT NULL DEFAULT 0,
-            server_finished_at TEXT)""",
+            server_finished_at TEXT, style_url TEXT)""",
         // A save is written here first, then swapped in by one transaction (commit), so an
         // interrupted save never leaves a half-replaced copy.
         "CREATE TABLE IF NOT EXISTS staging_places(region_id INTEGER NOT NULL, $PLACE_COLUMNS, PRIMARY KEY(region_id, id))",
         "CREATE TABLE IF NOT EXISTS staging_categories(region_id INTEGER NOT NULL, place_id INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(region_id, place_id, name))",
     )
+
+    /** Brings a database made by an older app version up to [VERSION]. */
+    fun upgrade(from: Int): List<String> = buildList {
+        if (from < 2) add("ALTER TABLE regions ADD COLUMN style_url TEXT")
+    }
 }
 
 /**
@@ -138,10 +145,10 @@ class OfflineStore(private val db: SqlDb) {
         db.execute("INSERT INTO region_places(region_id, place_id) SELECT region_id, id FROM staging_places WHERE region_id = ?", id)
         val count = db.query("SELECT COUNT(*) FROM region_places WHERE region_id = ?", id) { it.long(0) ?: 0 }.first()
         db.execute(
-            """INSERT OR REPLACE INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+            """INSERT OR REPLACE INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at, style_url)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             id, region.name, region.bbox.minLon, region.bbox.minLat, region.bbox.maxLon, region.bbox.maxLat,
-            count, region.savedAt, region.mapRegionId, region.mapBytes, region.serverFinishedAt,
+            count, region.savedAt, region.mapRegionId, region.mapBytes, region.serverFinishedAt, region.styleUrl,
         )
         deleteOrphans()
         db.execute("DELETE FROM staging_places WHERE region_id = ?", id)
@@ -171,11 +178,11 @@ class OfflineStore(private val db: SqlDb) {
         db.query("SELECT map_region_id FROM regions WHERE map_region_id IS NOT NULL") { it.long(0)!! }.toSet()
 
     fun savedRegions(): List<SavedRegion> = db.query(
-        "SELECT id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at FROM regions ORDER BY saved_at DESC",
+        "SELECT id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at, style_url FROM regions ORDER BY saved_at DESC",
     ) { r ->
         SavedRegion(
             r.long(0)!!, r.string(1)!!, Bbox(r.double(2)!!, r.double(3)!!, r.double(4)!!, r.double(5)!!),
-            (r.long(6) ?: 0).toInt(), r.string(7)!!, r.long(8), r.long(9) ?: 0, r.string(10),
+            (r.long(6) ?: 0).toInt(), r.string(7)!!, r.long(8), r.long(9) ?: 0, r.string(10), r.string(11),
         )
     }
 
@@ -185,7 +192,7 @@ class OfflineStore(private val db: SqlDb) {
 
     // ---- the API's read endpoints, answered from the phone
 
-    fun inBbox(bbox: Bbox, category: String?, limit: Int = 500): PlacesResponse {
+    fun inBbox(bbox: Bbox, category: String?, limit: Int = 1000): PlacesResponse {
         val n = limit.coerceIn(1, 1000)
         val catFilter = if (category != null) " AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND c.name = ?)" else ""
         val args = listOfNotNull<Any>(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, category)

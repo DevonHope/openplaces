@@ -1,6 +1,7 @@
 package app.openplaces.ui
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -52,7 +53,7 @@ class RegionsModel(
     var listError by mutableStateOf<String?>(null); private set
     var loading by mutableStateOf(false); private set
     var live by mutableStateOf<LiveStatus>(LiveStatus.Off); private set
-    var bytesUsed by mutableStateOf(0L); private set
+    var bytesUsed by mutableLongStateOf(0L); private set
     val saving = mutableStateMapOf<Long, SaveProgress>()
     val saveErrors = mutableStateMapOf<Long, String>()
 
@@ -156,14 +157,15 @@ class RegionsModel(
                     store.stage(region.id, lines) { n -> saving[region.id] = SaveProgress.Places(n) }
                 }
                 saving[region.id] = SaveProgress.Map(0f)
-                val map = tiles.download(styleUrl(), box) { f -> saving[region.id] = SaveProgress.Map(f) }
+                val style = styleUrl()
+                val map = tiles.download(style, box) { f -> saving[region.id] = SaveProgress.Map(f) }
                 newMap = map.mapRegionId
                 val old = withContext(Dispatchers.IO) {
                     store.commit(
                         SavedRegion(
                             id = region.id, name = region.name, bbox = box, placeCount = 0,
                             savedAt = Instant.now().toString(), mapRegionId = map.mapRegionId,
-                            mapBytes = map.bytes, serverFinishedAt = region.finishedAt,
+                            mapBytes = map.bytes, serverFinishedAt = region.finishedAt, styleUrl = style,
                         ),
                     )
                 }

@@ -170,6 +170,39 @@ class OfflineStoreTest {
         assertNull(store.place(9))
     }
 
+    @Test fun keepsTheStyleEachRegionWasSavedWith() {
+        store.stage(1, ndjson(place(1, "A", 51.50, -0.12)))
+        store.commit(saved(1, oldTown).copy(styleUrl = "https://tiles.example.org/styles/positron"))
+        assertEquals("https://tiles.example.org/styles/positron", store.savedRegions().single().styleUrl)
+    }
+
+    @Test fun inBboxReturnsUpTo1000InRankOrder() {
+        val many = (1..1100).map { place(it.toLong(), "P$it", 51.50 + it * 1e-6, -0.12, reviews = it) }.toTypedArray()
+        save(1, oldTown, *many)
+        val r = store.inBbox(oldTown, null)
+        assertEquals(1000, r.places.size)
+        assertTrue(r.truncated)
+        assertEquals(1100L, r.places.first().id) // most reviews first: rank 0
+    }
+
+    @Test fun upgradesAVersion1Database() {
+        val old = JdbcSqlDb()
+        old.execute(
+            """CREATE TABLE regions(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+            min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
+            place_count INTEGER NOT NULL, saved_at TEXT NOT NULL, map_region_id INTEGER, map_bytes INTEGER NOT NULL DEFAULT 0,
+            server_finished_at TEXT)""",
+        )
+        old.execute("INSERT INTO regions VALUES (1, 'Old', 0, 0, 1, 1, 0, '2026-12-01T00:00:00Z', 5, 0, NULL)")
+        OfflineSchema.upgrade(1).forEach { old.execute(it) }
+        OfflineSchema.statements.forEach { old.execute(it) }
+        val r = OfflineStore(old).savedRegions().single()
+        assertEquals("Old", r.name)
+        assertNull(r.styleUrl)
+        assertTrue(OfflineSchema.upgrade(OfflineSchema.VERSION).isEmpty())
+        old.close()
+    }
+
     @Test fun normalize() {
         assertEquals("cafe creme", OfflineStore.normalize("Café Crème"))
         assertEquals("strasse", OfflineStore.normalize("STRASSE"))
