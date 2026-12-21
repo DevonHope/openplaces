@@ -55,6 +55,10 @@ docker compose up -d --build
 
    Re-running merges rather than duplicating. To route scraper traffic through a VPN container
    (e.g. [gluetun](https://github.com/qdm12/gluetun)), set `SCRAPER_NETWORK_MODE=container:gluetun`.
+   For a whole city, put its outline (`area.geojson`) and searches (`queries.txt`) in
+   `data/crawls/<name>/` and run `scripts/crawl-area.py data/crawls/<name>`. It works slowly
+   through a grid, looks closer where a search comes back full, and can be stopped and
+   resumed. `--status` shows progress.
 4. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.

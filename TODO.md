@@ -34,7 +34,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] Screenshots in the README
 
 ## Phase 2: daily use
-- [ ] Grid scraping for whole cities (`-grid-bbox`) + a coverage map in the portal
+- [x] Slow, resumable crawl of a whole city (`scripts/crawl-area.py`)
+- [ ] Coverage map in the portal
 - [ ] Scheduled refresh of the oldest places (cron in the scraper profile, not app timers)
 - [ ] Admin page (ADMIN group): start scrapes/imports, see import history
 - [ ] "Facts only" import switch (drop reviews, reviewer names and photo links)
