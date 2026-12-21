@@ -50,7 +50,15 @@ data class PlaceSummary(
     val reviewCount: Int = 0,
     val priceRange: String? = null,
     val thumbnail: String? = null,
-)
+    /** How well known, on the scale of review counts (more for big parks, town halls...). */
+    val prominence: Long? = null,
+    /** "google", "osm" or both. */
+    val sources: List<String> = emptyList(),
+    /** The id this place had while only OpenStreetMap knew it; a place held under that id is replaced by this one. */
+    val osmPlaceId: Long? = null,
+) {
+    val rank: Long get() = prominence ?: reviewCount.toLong()
+}
 
 @Serializable
 data class PlacesResponse(val places: List<PlaceSummary> = emptyList(), val truncated: Boolean = false)
@@ -107,6 +115,25 @@ data class PlaceLinks(
 )
 
 @Serializable
+data class OsmDiff(val field: String, val value: String)
+
+/** `Place.osm` (docs/API.md). Showing any of it needs the ODbL credit. */
+@Serializable
+data class OsmInfo(
+    val id: String? = null,
+    val url: String? = null,
+    val name: String? = null,
+    val otherNames: List<String> = emptyList(),
+    val updatedAt: String? = null,
+    val checkedAt: String? = null,
+    val distance: Double? = null,
+    val openingHours: String? = null,
+    val area: Double? = null,
+    val filled: List<String> = emptyList(),
+    val differs: List<OsmDiff> = emptyList(),
+)
+
+@Serializable
 data class Owner(val name: String? = null, val url: String? = null)
 
 @Serializable
@@ -138,8 +165,15 @@ data class Place(
     val links: PlaceLinks? = null,
     val owner: Owner? = null,
     val updatedAt: String? = null,
+    val prominence: Long? = null,
+    val sources: List<String> = emptyList(),
+    val osmPlaceId: Long? = null,
+    /** What OpenStreetMap knows about the place; null when it doesn't. */
+    val osm: OsmInfo? = null,
 ) {
-    fun summary() = PlaceSummary(id, name, category, lat, lon, address, rating, reviewCount, priceRange, thumbnail)
+    fun summary() = PlaceSummary(id, name, category, lat, lon, address, rating, reviewCount, priceRange, thumbnail, prominence, sources, osmPlaceId)
+
+    val rank: Long get() = prominence ?: reviewCount.toLong()
 
     /** Star counts for 5 down to 1, for the histogram; null when the server has none. */
     fun ratingHistogram(): List<Pair<Int, Int>>? {
@@ -182,3 +216,122 @@ data class CreateRegionRequest(val name: String, val bbox: List<Double>, val det
 
 @Serializable
 data class PlacesChanged(val bbox: List<Double> = emptyList())
+
+// ---- Meshtastic (never stored on the phone)
+
+@Serializable
+data class MeshNode(
+    val id: String,
+    val name: String = "",
+    val shortName: String = "",
+    val lat: Double,
+    val lon: Double,
+    /** `router` or `client` */
+    val kind: String = "client",
+    /** `online`, `recent` or `stale` */
+    val status: String = "stale",
+    val lastHeard: String? = null,
+)
+
+@Serializable
+data class MeshNodesResponse(val nodes: List<MeshNode> = emptyList(), val truncated: Boolean = false)
+
+@Serializable
+data class MeshLink(val id: String, val name: String = "", val lat: Double, val lon: Double, val direction: String = "via", val lastHeard: String? = null)
+
+@Serializable
+data class MeshNodeDetail(
+    val id: String,
+    val name: String = "",
+    val shortName: String = "",
+    val lat: Double,
+    val lon: Double,
+    val kind: String = "client",
+    val status: String = "stale",
+    val lastHeard: String? = null,
+    val role: String? = null,
+    val hardware: String? = null,
+    val firmware: String? = null,
+    val region: String? = null,
+    val modemPreset: String? = null,
+    val channels: List<String> = emptyList(),
+    val altitude: Double? = null,
+    val precisionBits: Int? = null,
+    val precisionMeters: Double = 0.0,
+    val batteryLevel: Int? = null,
+    val externalPower: Boolean = false,
+    val voltage: Double? = null,
+    val uptimeSeconds: Long? = null,
+    val onlineLocalNodes: Int? = null,
+    val links: List<MeshLink> = emptyList(),
+)
+
+// ---- notes, photos and videos
+
+@Serializable
+data class Media(
+    val id: String,
+    val placeId: Long? = null,
+    val placeName: String? = null,
+    val author: String? = null,
+    val mine: Boolean = false,
+    val visibility: String = "everyone",
+    val noteId: Long? = null,
+    val type: String = "image/jpeg",
+    val width: Int? = null,
+    val height: Int? = null,
+    val hasThumb: Boolean = false,
+    val size: Long = 0,
+    val createdAt: String? = null,
+) {
+    val isVideo get() = type.startsWith("video/")
+}
+
+@Serializable
+data class Note(
+    val id: Long,
+    val placeId: Long? = null,
+    val placeName: String? = null,
+    val author: String? = null,
+    val mine: Boolean = false,
+    val visibility: String = "everyone",
+    val text: String = "",
+    val createdAt: String? = null,
+    val updatedAt: String? = null,
+    val media: List<Media> = emptyList(),
+)
+
+@Serializable
+data class Contributions(val notes: List<Note> = emptyList(), val media: List<Media> = emptyList(), val admin: Boolean = false) {
+    val isEmpty get() = notes.isEmpty() && media.isEmpty()
+}
+
+@Serializable
+data class ContributionPlace(val id: Long, val name: String = "", val lat: Double, val lon: Double, val notes: Int = 0, val media: Int = 0)
+
+@Serializable
+data class ContributionPlacesResponse(val places: List<ContributionPlace> = emptyList())
+
+@Serializable
+data class NoteRequest(val text: String, val visibility: String)
+
+@Serializable
+data class NotePatch(val text: String? = null, val visibility: String? = null)
+
+@Serializable
+data class UploadRequest(val size: Long, val visibility: String, val noteId: Long? = null)
+
+/** A resumable upload on the server. */
+@Serializable
+data class Upload(
+    val id: String,
+    val placeId: Long? = null,
+    val noteId: Long? = null,
+    val visibility: String = "everyone",
+    val size: Long,
+    val offset: Long = 0,
+    val chunkSize: Long = 1_048_576,
+)
+
+@Serializable
+data class ContributionsChanged(val placeId: Long)

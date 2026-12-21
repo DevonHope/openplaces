@@ -18,6 +18,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -39,10 +40,10 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
     class NotFound(message: String) : ApiException(message)
     class RateLimited(val retryAfterSeconds: Int?) : ApiException("The server is busy.")
     class BadRequest(message: String) : ApiException(message)
-    /** 409: e.g. too many unfinished regions. */
-    class Conflict(message: String) : ApiException(message)
+    /** 409: e.g. too many unfinished regions; for uploads [body] holds the right offset. */
+    class Conflict(message: String, val body: String? = null) : ApiException(message)
     /** 503: the server has no collector, or the source can't be reached. */
-    class Unavailable(message: String) : ApiException(message)
+    class Unavailable(message: String, val retryAfterSeconds: Int? = null) : ApiException(message)
     class Http(val code: Int, message: String) : ApiException(message)
     /** No network, DNS failure, refused connection or timeout. */
     class Offline(cause: IOException) : ApiException("Can't reach the server.", cause)
@@ -118,9 +119,7 @@ class ApiClient(
         return fetch(url("regions"), "POST", ApiJson.encodeToString(CreateRegionRequest.serializer(), req).toRequestBody(JSON))
     }
 
-    suspend fun deleteRegion(id: Long) {
-        withContext(Dispatchers.IO) { call(url("regions", id.toString()), "DELETE").close() }
-    }
+    suspend fun deleteRegion(id: Long) = noContent(url("regions", id.toString()), "DELETE")
 
     /**
      * Streams `/regions/{id}/places` (NDJSON, one full Place per line, possibly tens of
@@ -198,6 +197,74 @@ class ApiClient(
         }
     }
 
+    // ---- Meshtastic nodes (never stored on the phone)
+
+    suspend fun meshNodes(bbox: Bbox, limit: Int = 1000): MeshNodesResponse = get(
+        url("meshtastic", "nodes").newBuilder().addQueryParameter("bbox", bbox.toParam()).addQueryParameter("limit", limit.toString()).build(),
+    )
+
+    suspend fun meshNode(id: String): MeshNodeDetail = get(url("meshtastic", "nodes", id))
+
+    // ---- notes, photos and videos
+
+    suspend fun placeContributions(placeId: Long): Contributions = get(url("places", placeId.toString(), "contributions"))
+
+    suspend fun contributionsInBbox(bbox: Bbox): List<ContributionPlace> = get<ContributionPlacesResponse>(
+        url("contributions", "in-bbox").newBuilder().addQueryParameter("bbox", bbox.toParam()).build(),
+    ).places
+
+    suspend fun createNote(placeId: Long, text: String, visibility: String): Note =
+        fetch(url("places", placeId.toString(), "notes"), "POST", json(NoteRequest.serializer(), NoteRequest(text, visibility)))
+
+    suspend fun updateNote(id: Long, text: String? = null, visibility: String? = null): Note =
+        fetch(url("notes", id.toString()), "PATCH", json(NotePatch.serializer(), NotePatch(text, visibility)))
+
+    suspend fun deleteNote(id: Long) = noContent(url("notes", id.toString()), "DELETE")
+
+    suspend fun deleteMedia(id: String) = noContent(url("media", id), "DELETE")
+
+    /** The URL of a photo or video (or its preview); load it with [authorization] as the Authorization header. */
+    fun mediaUrl(id: String, thumb: Boolean = false): String =
+        (if (thumb) url("media", id, "thumb") else url("media", id)).toString()
+
+    /** The header value for media requests to this server. Never put the token in a URL. */
+    val authorization: String get() = "Bearer $token"
+
+    /** True for URLs on this server, the only ones that may get [authorization]. */
+    fun isOwnUrl(u: String): Boolean {
+        val x = u.toHttpUrlOrNull() ?: return false
+        return x.scheme == base.scheme && x.host == base.host && x.port == base.port
+    }
+
+    suspend fun putThumb(mediaId: String, jpeg: ByteArray): Media =
+        fetch(url("media", mediaId, "thumb"), "PUT", jpeg.toRequestBody("image/jpeg".toMediaType()), uploadClient)
+
+    suspend fun createUpload(placeId: Long, size: Long, visibility: String, noteId: Long?): Upload =
+        fetch(url("places", placeId.toString(), "uploads"), "POST", json(UploadRequest.serializer(), UploadRequest(size, visibility, noteId)))
+
+    /** One piece: the bytes from [offset] on. Answers the upload with its new offset. */
+    suspend fun putChunk(uploadId: String, offset: Long, bytes: ByteArray): Upload = fetch(
+        url("uploads", uploadId).newBuilder().addQueryParameter("offset", offset.toString()).build(),
+        "PUT", bytes.toRequestBody("application/octet-stream".toMediaType()), uploadClient,
+    )
+
+    suspend fun uploadStatus(uploadId: String): Upload = get(url("uploads", uploadId))
+
+    /** The server checks and cleans the file (allow a minute); safe to repeat. */
+    suspend fun finishUpload(uploadId: String): Media =
+        fetch(url("uploads", uploadId, "finish"), "POST", ByteArray(0).toRequestBody(null), uploadClient)
+
+    suspend fun cancelUpload(uploadId: String) = noContent(url("uploads", uploadId), "DELETE")
+
+    private suspend fun noContent(u: HttpUrl, method: String) {
+        val r = call(u, method)
+        withContext(Dispatchers.IO) { r.close() }
+    }
+
+    private fun <T> json(serializer: kotlinx.serialization.KSerializer<T>, value: T) =
+        ApiJson.encodeToString(serializer, value).toRequestBody(JSON)
+
+    private val uploadClient by lazy { http.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build() }
     private val liveClient by lazy { http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
     private val eventsClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
     private val streamClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
@@ -301,16 +368,16 @@ class ApiClient(
         }
         if (response.isSuccessful) return response
         // Error bodies are read off the main thread too (Android forbids network reads on it).
-        val message = withContext(Dispatchers.IO) {
-            response.use { r -> errorMessage(runCatching { r.body?.string() }.getOrNull()) }
-        } ?: "HTTP ${response.code}"
+        val raw = withContext(Dispatchers.IO) { response.use { r -> runCatching { r.body?.string() }.getOrNull() } }
+        val message = errorMessage(raw) ?: "HTTP ${response.code}"
+        val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
         throw when (response.code) {
             401 -> ApiException.Unauthorized()
             404 -> ApiException.NotFound(message)
-            429 -> ApiException.RateLimited(response.header("Retry-After")?.trim()?.toIntOrNull())
+            429 -> ApiException.RateLimited(retryAfter)
             400 -> ApiException.BadRequest(message)
-            409 -> ApiException.Conflict(message)
-            503 -> ApiException.Unavailable(message)
+            409 -> ApiException.Conflict(message, raw)
+            503 -> ApiException.Unavailable(message, retryAfter)
             else -> ApiException.Http(response.code, message)
         }
     }

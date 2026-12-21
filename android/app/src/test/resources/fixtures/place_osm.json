@@ -1,0 +1,138 @@
+{
+ "id": 17,
+ "name": "Example Café",
+ "category": "Cafe",
+ "lat": 51.5007321,
+ "lon": -0.1246254,
+ "address": "12 Example Street, Springfield",
+ "rating": 4.6,
+ "reviewCount": 1505,
+ "priceRange": null,
+ "thumbnail": "https://images.example.com/cafe.jpg",
+ "categories": [
+  "Cafe",
+  "Coffee shop"
+ ],
+ "phone": "+44 20 7946 0000",
+ "website": "https://example.com/",
+ "plusCode": "GV2X+CR Springfield",
+ "timezone": "Europe/London",
+ "status": "Simple coffee shop with a garden deck",
+ "description": "A small cafe with a garden deck.",
+ "hours": [
+  {
+   "day": "Monday",
+   "hours": [
+    "10:30 a.m.–5 p.m."
+   ]
+  },
+  {
+   "day": "Tuesday",
+   "hours": [
+    "10:30 a.m.–2 p.m.",
+    "4–9 p.m."
+   ]
+  },
+  {
+   "day": "Sunday",
+   "hours": []
+  }
+ ],
+ "completeAddress": {
+  "street": "12 Example Street",
+  "city": "Springfield",
+  "postalCode": "AB1 2CD",
+  "state": "Exampleshire",
+  "country": "GB",
+  "borough": "Old Town"
+ },
+ "about": [
+  {
+   "id": "accessibility",
+   "name": "Accessibility",
+   "options": [
+    {
+     "name": "Wheelchair accessible seating",
+     "enabled": false
+    }
+   ]
+  }
+ ],
+ "reviewsPerRating": {
+  "1": 22,
+  "2": 24,
+  "3": 67,
+  "4": 328,
+  "5": 1064
+ },
+ "reviews": [
+  {
+   "author": "A. Reviewer",
+   "authorPhoto": "https://images.example.com/a.jpg",
+   "authorUrl": "https://example.com/u/1",
+   "rating": 5,
+   "when": "5 months ago",
+   "publishedAt": "2026-07-09T01:28:47Z",
+   "text": "Lovely garden.",
+   "images": [
+    "https://images.example.com/r1.jpg"
+   ]
+  }
+ ],
+ "images": [
+  {
+   "title": "Front",
+   "url": "https://images.example.com/front.jpg"
+  }
+ ],
+ "links": {
+  "source": "https://example.org/listing/17",
+  "menu": "https://example.com/menu",
+  "reservations": [
+   {
+    "source": "example.com",
+    "url": "https://example.com/reserve"
+   }
+  ],
+  "orderOnline": [
+   {
+    "source": "example.com",
+    "url": "https://example.com/order"
+   }
+  ]
+ },
+ "owner": {
+  "name": "Example Café Ltd",
+  "url": "https://example.com/owner"
+ },
+ "updatedAt": "2026-12-21T17:30:00Z",
+ "prominence": 1505,
+ "sources": [
+  "google",
+  "osm"
+ ],
+ "osmPlaceId": 1000000000492,
+ "osm": {
+  "id": "way/123",
+  "url": "https://www.openstreetmap.org/way/123",
+  "name": "Example Café",
+  "otherNames": [
+   "Café Exemple"
+  ],
+  "updatedAt": "2025-03-02T10:00:00Z",
+  "checkedAt": "2025-03-01",
+  "distance": 12,
+  "openingHours": "Mo-Su 10:30-17:00",
+  "area": null,
+  "filled": [
+   "website",
+   "about.accessibility"
+  ],
+  "differs": [
+   {
+    "field": "phone",
+    "value": "+44 20 7946 0001"
+   }
+  ]
+ }
+}

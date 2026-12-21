@@ -57,6 +57,8 @@ private const val SOURCE = "op-places-src"
 private const val PLACES_ALL = "op-places-all"
 private const val PLACES = "op-places"
 private const val SELECTED = "op-places-selected"
+/** A finger's reach around a tap. */
+private const val TAP_REACH_DP = 24f
 
 /**
  * A MapLibre MapView that follows the screen's lifecycle (start, resume, pause, stop) and is
@@ -68,9 +70,6 @@ fun rememberLifecycleMapView(): MapView {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember {
         MapLibre.getInstance(context.applicationContext)
-        // MapLibre would otherwise read the network state, which needs a permission this app
-        // does not ask for. Saying "connected" just means it always tries; failed tiles retry.
-        MapLibre.setConnected(true)
         MapView(context).apply { onCreate(null) }
     }
     DisposableEffect(lifecycle) {
@@ -113,6 +112,7 @@ fun PlacesMap(
     initialCamera: CameraSpot?,
     places: List<PlaceSummary>,
     selectedId: Long?,
+    overlays: List<MapOverlay>,
     overlaysOn: Map<String, Boolean>,
     cameraCommands: Flow<CameraCommand>,
     handle: MapHandle,
@@ -124,6 +124,7 @@ fun PlacesMap(
     val density = LocalDensity.current
     val idleCallback by rememberUpdatedState(onCameraIdle)
     val tapCallback by rememberUpdatedState(onTap)
+    val currentOverlays by rememberUpdatedState(overlays)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
@@ -149,7 +150,14 @@ fun PlacesMap(
             }
             m.addOnMapClickListener { latLng ->
                 val result = placesAt(m, latLng, density.density)
-                if (result is TapSelection.Result.Nothing) false else { tapCallback(result); true }
+                if (result !is TapSelection.Result.Nothing) {
+                    tapCallback(result)
+                    true
+                } else {
+                    // Places lie on top; a tap on nothing of theirs may be meant for a layer.
+                    val at = m.projection.toScreenLocation(latLng)
+                    currentOverlays.any { it.onTap(m, at, TAP_REACH_DP * density.density) }
+                }
             }
             map = m
         }
@@ -172,8 +180,8 @@ fun PlacesMap(
         style = null
         m.setStyle(Style.Builder().fromUri(styleUrl)) { s ->
             val font = decorate(s, density.density)
-            val ctx = OverlayContext(context, font, PLACES_ALL)
-            for (overlay in MapOverlays.all) overlay.add(s, ctx)
+            val ctx = OverlayContext(context, m, font, PLACES_ALL, density.density)
+            for (overlay in currentOverlays) overlay.add(s, ctx)
             style = s
         }
     }
@@ -188,7 +196,7 @@ fun PlacesMap(
 
     LaunchedEffect(style, overlaysOn) {
         val s = style ?: return@LaunchedEffect
-        for (overlay in MapOverlays.all) overlay.show(s, overlaysOn[overlay.id] ?: overlay.defaultOn)
+        for (overlay in overlays) overlay.show(s, overlaysOn[overlay.id] ?: overlay.defaultOn)
     }
 
     LaunchedEffect(map) {
@@ -242,7 +250,7 @@ private fun enableLocation(context: Context, map: MapLibreMap, style: Style) {
 /** Finger-sized: places whose dot is within 24 dp of the touch count; within 8 dp of the nearest is "the same spot". */
 private fun placesAt(map: MapLibreMap, latLng: LatLng, density: Float): TapSelection.Result {
     val p = map.projection.toScreenLocation(latLng)
-    val reach = 24 * density
+    val reach = TAP_REACH_DP * density
     val features = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), SELECTED, PLACES, PLACES_ALL)
     val hits = features.mapNotNull { f ->
         val id = f.getNumberProperty("id")?.toLong() ?: return@mapNotNull null

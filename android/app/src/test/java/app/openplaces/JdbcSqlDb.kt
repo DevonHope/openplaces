@@ -15,11 +15,14 @@ import java.sql.Types
 class JdbcSqlDb : SqlDb, AutoCloseable {
     private val conn: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
 
+    /** Prepared statements are reused, as Android's SQLiteConnection does. */
+    private val cache = HashMap<String, PreparedStatement>()
+
     override fun execute(sql: String, vararg args: Any?) {
-        conn.prepareStatement(sql).use { st ->
-            args.forEachIndexed { i, a -> bindTyped(st, i + 1, a) }
-            st.execute()
-        }
+        val st = cache.getOrPut(sql) { conn.prepareStatement(sql) }
+        st.clearParameters()
+        args.forEachIndexed { i, a -> bindTyped(st, i + 1, a) }
+        st.execute()
     }
 
     override fun <T> query(sql: String, vararg args: Any?, row: (SqlRow) -> T): List<T> =
@@ -46,7 +49,10 @@ class JdbcSqlDb : SqlDb, AutoCloseable {
         }
     }
 
-    override fun close() = conn.close()
+    override fun close() {
+        cache.values.forEach { it.close() }
+        conn.close()
+    }
 
     private fun bindTyped(st: PreparedStatement, i: Int, a: Any?) {
         when (a) {

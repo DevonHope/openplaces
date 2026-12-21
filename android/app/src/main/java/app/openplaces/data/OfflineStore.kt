@@ -38,16 +38,19 @@ data class SavedRegion(
 )
 
 object OfflineSchema {
-    const val VERSION = 2
+    const val VERSION = 3
 
     private const val PLACE_COLUMNS = """
         id INTEGER NOT NULL, name TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL,
         address TEXT, rating REAL, review_count INTEGER NOT NULL DEFAULT 0, price_range TEXT,
-        thumbnail TEXT, search_text TEXT NOT NULL, json TEXT NOT NULL"""
+        thumbnail TEXT, search_text TEXT NOT NULL, json TEXT NOT NULL,
+        prominence INTEGER NOT NULL DEFAULT 0, osm_place_id INTEGER"""
 
     val statements = listOf(
         "CREATE TABLE IF NOT EXISTS places($PLACE_COLUMNS, PRIMARY KEY(id))",
         "CREATE INDEX IF NOT EXISTS places_lat_lon ON places(lat, lon)",
+        "CREATE INDEX IF NOT EXISTS places_prominence ON places(prominence)",
+        "CREATE INDEX IF NOT EXISTS places_osm_place_id ON places(osm_place_id)",
         "CREATE TABLE IF NOT EXISTS place_categories(place_id INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(place_id, name))",
         "CREATE INDEX IF NOT EXISTS place_categories_name ON place_categories(name)",
         "CREATE TABLE IF NOT EXISTS region_places(region_id INTEGER NOT NULL, place_id INTEGER NOT NULL, PRIMARY KEY(region_id, place_id))",
@@ -65,6 +68,14 @@ object OfflineSchema {
     /** Brings a database made by an older app version up to [VERSION]. */
     fun upgrade(from: Int): List<String> = buildList {
         if (from < 2) add("ALTER TABLE regions ADD COLUMN style_url TEXT")
+        if (from < 3) {
+            for (t in listOf("places", "staging_places")) {
+                add("ALTER TABLE $t ADD COLUMN prominence INTEGER NOT NULL DEFAULT 0")
+                add("ALTER TABLE $t ADD COLUMN osm_place_id INTEGER")
+            }
+            // Until the region is updated, rank as before.
+            add("UPDATE places SET prominence = review_count")
+        }
     }
 }
 
@@ -73,7 +84,7 @@ object OfflineSchema {
  * saved region that covers it and is deleted only when none does.
  */
 class OfflineStore(private val db: SqlDb) {
-    private val cols = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail, search_text, json"
+    private val cols = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail, search_text, json, prominence, osm_place_id"
 
     /** Drops what an interrupted save left behind. Call at start-up. */
     fun discardUnfinishedSaves() = db.transaction {
@@ -101,9 +112,10 @@ class OfflineStore(private val db: SqlDb) {
             db.transaction {
                 for (p in batch) {
                     db.execute(
-                        "INSERT OR REPLACE INTO staging_places(region_id, $cols) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT OR REPLACE INTO staging_places(region_id, $cols) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         regionId, p.id, p.name, p.category, p.lat, p.lon, p.address, p.rating, p.reviewCount.toLong(),
                         p.priceRange, p.thumbnail, searchText(p), ApiJson.encodeToString(Place.serializer(), p),
+                        p.rank, p.osmPlaceId,
                     )
                     db.execute("DELETE FROM staging_categories WHERE region_id = ? AND place_id = ?", regionId, p.id)
                     for (c in (listOfNotNull(p.category) + p.categories).filter { it.isNotBlank() }.distinctBy { it.lowercase(Locale.ROOT) }) {
@@ -142,7 +154,12 @@ class OfflineStore(private val db: SqlDb) {
         db.execute("INSERT OR REPLACE INTO places($cols) SELECT $cols FROM staging_places WHERE region_id = ?", id)
         db.execute("DELETE FROM place_categories WHERE place_id IN (SELECT id FROM staging_places WHERE region_id = ?)", id)
         db.execute("INSERT OR IGNORE INTO place_categories(place_id, name) SELECT place_id, name FROM staging_categories WHERE region_id = ?", id)
-        db.execute("INSERT INTO region_places(region_id, place_id) SELECT region_id, id FROM staging_places WHERE region_id = ?", id)
+        // A place known under its OpenStreetMap-only id is replaced by the listed one.
+        dropReplaced()
+        db.execute(
+            "INSERT INTO region_places(region_id, place_id) SELECT region_id, id FROM staging_places WHERE region_id = ? AND id IN (SELECT id FROM places)",
+            id,
+        )
         val count = db.query("SELECT COUNT(*) FROM region_places WHERE region_id = ?", id) { it.long(0) ?: 0 }.first()
         db.execute(
             """INSERT OR REPLACE INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at, style_url)
@@ -197,7 +214,7 @@ class OfflineStore(private val db: SqlDb) {
         val catFilter = if (category != null) " AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND c.name = ?)" else ""
         val args = listOfNotNull<Any>(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, category)
         val rows = db.query(
-            "SELECT $SUMMARY FROM places p WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?$catFilter ORDER BY review_count DESC, id LIMIT ${n + 1}",
+            "SELECT $SUMMARY FROM places p WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?$catFilter ORDER BY prominence DESC, id LIMIT ${n + 1}",
             *args.toTypedArray(), row = ::summary,
         )
         return PlacesResponse(rows.take(n), truncated = rows.size > n)
@@ -211,9 +228,9 @@ class OfflineStore(private val db: SqlDb) {
         val args = ArrayList<Any>(words.map { "%" + escapeLike(it) + "%" })
         val order = if (near != null) {
             args.addAll(listOf(near.lat, near.lat, near.lon, near.lon))
-            "(lat - ?) * (lat - ?) + (lon - ?) * (lon - ?), review_count DESC"
+            "(lat - ?) * (lat - ?) + (lon - ?) * (lon - ?), prominence DESC"
         } else {
-            "review_count DESC"
+            "prominence DESC"
         }
         return db.query(
             "SELECT $SUMMARY FROM places p WHERE $where ORDER BY $order LIMIT ${limit.coerceIn(1, 100)}",
@@ -221,8 +238,9 @@ class OfflineStore(private val db: SqlDb) {
         )
     }
 
+    /** The place, also when asked by the OpenStreetMap-only id a listed place replaced. */
     fun place(id: Long): Place? =
-        db.query("SELECT json FROM places WHERE id = ?", id) { it.string(0) }.firstOrNull()
+        db.query("SELECT json FROM places WHERE id = ? OR osm_place_id = ? ORDER BY id = ? DESC LIMIT 1", id, id, id) { it.string(0) }.firstOrNull()
             ?.let { runCatching { ApiJson.decodeFromString(Place.serializer(), it) }.getOrNull() }
 
     fun categories(limit: Int = 30): List<Category> = db.query(
@@ -232,6 +250,13 @@ class OfflineStore(private val db: SqlDb) {
     private fun mapRegionOf(regionId: Long): Long? =
         db.query("SELECT map_region_id FROM regions WHERE id = ?", regionId) { it.long(0) }.firstOrNull()
 
+    private fun dropReplaced() {
+        val replaced = "SELECT osm_place_id FROM places WHERE osm_place_id IS NOT NULL"
+        db.execute("DELETE FROM region_places WHERE place_id IN ($replaced)")
+        db.execute("DELETE FROM place_categories WHERE place_id IN ($replaced)")
+        db.execute("DELETE FROM places WHERE id IN ($replaced)")
+    }
+
     private fun deleteOrphans() {
         db.execute("DELETE FROM places WHERE id NOT IN (SELECT place_id FROM region_places)")
         db.execute("DELETE FROM place_categories WHERE place_id NOT IN (SELECT id FROM places)")
@@ -240,11 +265,11 @@ class OfflineStore(private val db: SqlDb) {
     private fun summary(r: SqlRow) = PlaceSummary(
         id = r.long(0)!!, name = r.string(1)!!, category = r.string(2), lat = r.double(3)!!, lon = r.double(4)!!,
         address = r.string(5), rating = r.double(6), reviewCount = (r.long(7) ?: 0).toInt(),
-        priceRange = r.string(8), thumbnail = r.string(9),
+        priceRange = r.string(8), thumbnail = r.string(9), prominence = r.long(10), osmPlaceId = r.long(11),
     )
 
     companion object {
-        private const val SUMMARY = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail"
+        private const val SUMMARY = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail, prominence, osm_place_id"
 
         /** Lower case without accents, so "cafe" finds "Café". */
         fun normalize(s: String): String =

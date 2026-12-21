@@ -6,6 +6,8 @@ import app.openplaces.data.Bbox
 import app.openplaces.data.LatLon
 import app.openplaces.data.OfflineSchema
 import app.openplaces.data.OfflineStore
+import app.openplaces.data.DayHours
+import app.openplaces.data.OsmInfo
 import app.openplaces.data.Place
 import app.openplaces.data.SavedRegion
 import org.junit.After
@@ -187,6 +189,11 @@ class OfflineStoreTest {
 
     @Test fun upgradesAVersion1Database() {
         val old = JdbcSqlDb()
+        val v1Place = """id INTEGER NOT NULL, name TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL,
+            address TEXT, rating REAL, review_count INTEGER NOT NULL DEFAULT 0, price_range TEXT,
+            thumbnail TEXT, search_text TEXT NOT NULL, json TEXT NOT NULL"""
+        old.execute("CREATE TABLE places($v1Place, PRIMARY KEY(id))")
+        old.execute("CREATE TABLE staging_places(region_id INTEGER NOT NULL, $v1Place, PRIMARY KEY(region_id, id))")
         old.execute(
             """CREATE TABLE regions(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
             min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
@@ -194,13 +201,102 @@ class OfflineStoreTest {
             server_finished_at TEXT)""",
         )
         old.execute("INSERT INTO regions VALUES (1, 'Old', 0, 0, 1, 1, 0, '2026-12-01T00:00:00Z', 5, 0, NULL)")
+        val json = ApiJson.encodeToString(Place.serializer(), place(1, "Old Place", 0.5, 0.5, reviews = 40))
+        old.execute("INSERT INTO places VALUES (1, 'Old Place', 'Cafe', 0.5, 0.5, NULL, NULL, 40, NULL, NULL, 'old place', ?)", json)
         OfflineSchema.upgrade(1).forEach { old.execute(it) }
         OfflineSchema.statements.forEach { old.execute(it) }
-        val r = OfflineStore(old).savedRegions().single()
+        val store = OfflineStore(old)
+        val r = store.savedRegions().single()
         assertEquals("Old", r.name)
         assertNull(r.styleUrl)
+        val p = store.inBbox(Bbox(0.0, 0.0, 1.0, 1.0), null).places.single()
+        assertEquals(40L, p.prominence) // ranked by review count until the region is updated
         assertTrue(OfflineSchema.upgrade(OfflineSchema.VERSION).isEmpty())
         old.close()
+    }
+
+    @Test fun ranksByProminenceNotReviews() {
+        save(
+            1, oldTown,
+            place(1, "Busy Café", 51.50, -0.12, reviews = 900),
+            place(2, "Big Park", 51.51, -0.11, listOf("Park"), reviews = 30).copy(prominence = 5000),
+            place(3, "Small Shop", 51.505, -0.13, listOf("Shop"), reviews = 10),
+        )
+        assertEquals(listOf(2L, 1L, 3L), store.inBbox(oldTown, null).places.map { it.id })
+        assertEquals(5000L, store.inBbox(oldTown, null).places.first().prominence)
+        assertEquals(listOf(2L, 1L, 3L), store.search("example street", near = null).map { it.id })
+    }
+
+    @Test fun aListedPlaceReplacesItsOpenStreetMapOnlyCopy() {
+        val osmOnly = place(1_000_000_000_492L, "Example Café", 51.50, -0.12).copy(sources = listOf("osm"))
+        save(1, oldTown, osmOnly)
+        assertNotNull(store.place(1_000_000_000_492L))
+
+        // Riverside's download has the listed place, which names the OSM-only id it replaces.
+        val listed = place(17, "Example Café", 51.50, -0.12, reviews = 1505)
+            .copy(sources = listOf("google", "osm"), osmPlaceId = 1_000_000_000_492L)
+        save(2, riverside, listed)
+        assertEquals(listOf(17L), store.inBbox(oldTown, null).places.map { it.id })
+        // Asking by the old id finds the listed place.
+        assertEquals(17L, store.place(1_000_000_000_492L)!!.id)
+        // Old Town no longer counts the replaced place; removing Riverside leaves nothing behind.
+        store.remove(2)
+        assertEquals(0, store.placeCount())
+
+        // Both in one download: the replaced one is dropped at once.
+        save(3, oldTown, osmOnly, listed)
+        assertEquals(listOf(17L), store.inBbox(oldTown, null).places.map { it.id })
+        assertEquals(1, store.savedRegions().single { it.id == 3L }.placeCount)
+    }
+
+    @Test fun osmDetailsSurviveOffline() {
+        val p = place(5, "Lake", 51.5, -0.12, listOf("Lake")).copy(
+            sources = listOf("osm"),
+            osm = OsmInfo(id = "way/123", url = "https://www.openstreetmap.org/way/123", area = 52_000.0, filled = emptyList()),
+        )
+        save(1, oldTown, p)
+        val back = store.place(5)!!
+        assertEquals("way/123", back.osm!!.id)
+        assertEquals(listOf("osm"), back.sources)
+    }
+
+    /** A city region: ~70,000 places streamed, staged in batches and swapped in. */
+    @Test fun aCityOf70000Places() {
+        val n = 70_000
+        val city = Bbox(-0.30, 51.40, 0.05, 51.62)
+        val lines = (1..n).asSequence().map { i ->
+            val lat = 51.40 + (i % 997) * 0.00022
+            val lon = -0.30 + (i % 1009) * 0.00034
+            ApiJson.encodeToString(
+                Place.serializer(),
+                Place(
+                    id = i.toLong(), name = "Place $i", category = if (i % 3 == 0) "Cafe" else "Shop", lat = lat, lon = lon,
+                    address = "$i Example Street, Springfield", reviewCount = i % 500, prominence = (i % 500).toLong(),
+                    categories = listOf(if (i % 3 == 0) "Cafe" else "Shop"), description = "Place number $i on the example street",
+                    hours = listOf(DayHours("Monday", listOf("9 a.m.–5 p.m."))),
+                ),
+            )
+        }
+        val started = System.nanoTime()
+        assertEquals(n, store.stage(9, lines))
+        store.commit(saved(9, city))
+        val saveMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(n, store.placeCount())
+        assertEquals(n, store.savedRegions().single().placeCount)
+
+        val t0 = System.nanoTime()
+        val view = store.inBbox(city, null)
+        val search = store.search("place 6999", near = LatLon(51.5, -0.12))
+        val cats = store.categories()
+        val queryMs = (System.nanoTime() - t0) / 1_000_000
+        assertEquals(1000, view.places.size)
+        assertTrue(view.truncated)
+        assertEquals(499L, view.places.first().prominence)
+        assertTrue(search.any { it.id == 6999L })
+        assertEquals(setOf("Cafe", "Shop"), cats.map { it.name }.toSet())
+        println("70,000 places: save $saveMs ms, view + search + categories $queryMs ms")
+        assertTrue("saving took $saveMs ms", saveMs < 120_000)
+        assertTrue("queries took $queryMs ms", queryMs < 5_000)
     }
 
     @Test fun normalize() {

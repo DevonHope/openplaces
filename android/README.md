@@ -25,12 +25,37 @@ they or a friend run.
   place is highlighted. A tap counts places within a finger's width (24 dp); if several sit
   on the same spot (a mall, a market hall) a list lets you pick. Same look and behaviour
   from saved regions offline, and the same as the web map.
+- **OpenStreetMap data.** Places carry `prominence` (how well known; a big park ranks with
+  busy cafés), and markers keep the server's order. The details say "Confirmed by
+  OpenStreetMap" or "From OpenStreetMap", what was filled in from there, what OpenStreetMap
+  says differently, other names, area, its opening-hours text, the last edit and on-site
+  check, a link, and the ODbL credit "© OpenStreetMap contributors" (offline too). A place
+  known under an OpenStreetMap-only id is replaced by the listed one (`osmPlaceId`), on the
+  map, in search and in saved regions; when `GET /places/{id}` answers with a new id, the app
+  keeps the new one.
+- **Notes, photos and videos** in the place details: read them, add notes (everyone or only
+  me), edit and delete your own, add photos and videos from the system photo picker or the
+  camera app (no camera or storage permission: the camera app writes into the app's cache
+  through FileProvider). Photos, HEIC included, are scaled to 2560 px and saved as new JPEGs
+  on the phone, so no EXIF (location, device) is sent; videos go as they are (the server
+  strips their metadata) and get a preview frame from the phone (`PUT /media/{id}/thumb`).
+  Uploads go in resumable pieces in a WorkManager job: they survive the app being closed and
+  wait for a network, and the list shows progress, failures and Cancel. Photos and videos load
+  with the token in a header; videos play in the app (Media3/ExoPlayer, range requests). A
+  `contributions` event refreshes the open place. Offline, the section says that notes need a
+  connection; only unfinished uploads are queued.
 - **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
   server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
   are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
   the server's style and no button. Overlay layers (transit, cycling, shared bikes,
-  Meshtastic, contributions) plug into `ui/MapOverlays.kt` and appear in the same sheet once
-  they exist; none are listed before then.
+  Meshtastic, contributions) plug into `ui/MapOverlays.kt` and appear in the same sheet.
+  Now there are two, both off by default:
+  - *Notes and photos*: a ring around places that have some (views up to 2° × 2°).
+  - *Meshtastic nodes*: hexagons for routers, diamonds for clients, coloured by how recently
+    heard; one marker per shared position ("SPRH +2") with a list; node details; the
+    precision circle and links for the selected node only; the source credited on the map
+    while it shows. Loaded only when the camera stops with the layer on, and never stored on
+    the phone.
 - Search (biased towards the map centre), with a results list that flies the map to the
   place you pick. Stored results from `/places/search` show at once; at the same time
   `/places/search/live` asks the source (up to 30 s, thin progress bar). When it answers,
@@ -93,9 +118,14 @@ they or a friend run.
 - Saved regions live in the app's private database (`offline.db`) and MapLibre's offline
   store, both excluded from backups like everything else.
 - Permissions: `INTERNET`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`,
-  `REQUEST_INSTALL_PACKAGES`, nothing else. MapLibre's own network-state and Wi-Fi-state
-  permissions are removed from the merged manifest, and the build fails if the APK asks for
-  anything else. AndroidX also declares an app-private permission
+  `REQUEST_INSTALL_PACKAGES` and `ACCESS_NETWORK_STATE`, nothing else; the build fails if the
+  APK asks for anything more. `ACCESS_NETWORK_STATE` is for WorkManager: uploads wait for a
+  network, and JobScheduler requires the permission for that (MapLibre then also retries
+  tiles when the connection returns). Removed from the merged manifest, because nothing here
+  needs them: MapLibre's `ACCESS_WIFI_STATE`, and WorkManager's `WAKE_LOCK` (only for
+  foreground work and Android 5 alarms), `RECEIVE_BOOT_COMPLETED` (its jobs aren't persisted
+  across reboots; pending uploads continue when the app next starts) and
+  `FOREGROUND_SERVICE` (no foreground work). AndroidX also declares an app-private permission
   (`app.openplaces.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`) that no other app can hold.
 
 ## Building
@@ -181,6 +211,13 @@ app/src/main/java/app/openplaces/
   ui/MapTiles.kt          MapLibre offline map downloads
   ui/MapOverlays.kt       the interface optional overlay layers implement (docs/LAYERS.md)
   data/PlaceMarkers.kt    marker kinds and colours, ranking, tap selection, base map choices
+  data/OsmText.kt         wording for OpenStreetMap details and its credit
+  data/Mesh.kt            Meshtastic grouping, thinning, labels, precision circle
+  data/Uploads.kt         the resumable upload (pieces, resume, back-off) and photo sizing
+  media/MediaPrep.kt      photos to 2560 px JPEG without EXIF, videos copied, preview frames
+  media/UploadQueue.kt    pending uploads (survive restarts) and the WorkManager job
+  ui/Contributions.kt     notes, photos and videos in the place details; viewer and player
+  ui/overlays/            the map layers: notes-and-photos rings, Meshtastic nodes
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

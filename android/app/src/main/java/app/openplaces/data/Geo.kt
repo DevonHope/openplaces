@@ -55,13 +55,13 @@ data class Bbox(val minLon: Double, val minLat: Double, val maxLon: Double, val 
 /** Places for a view made of several boxes (across the antimeridian), as one answer. */
 object AreaMerge {
     /**
-     * Each answer is ordered best known first (most reviews); the merged one is too, each place
+     * Each answer is ordered best known first (by prominence); the merged one is too, each place
      * once, cut to [limit]. Truncated if any part was, or the cut dropped some.
      */
     fun merge(parts: List<PlacesResponse>, limit: Int = 1000): PlacesResponse {
         if (parts.size == 1) return parts[0]
         val seen = HashSet<Long>()
-        val all = parts.flatMap { it.places }.filter { seen.add(it.id) }.sortedByDescending { it.reviewCount }
+        val all = parts.flatMap { it.places }.filter { seen.add(it.id) }.sortedByDescending { it.rank }
         return PlacesResponse(all.take(limit), truncated = parts.any { it.truncated } || all.size > limit)
     }
 }

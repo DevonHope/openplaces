@@ -42,17 +42,18 @@ version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
 code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
 TOOLS=/opt/android-sdk/build-tools/35.0.0
 
-# The APK may ask for exactly these. AndroidX also declares (and uses) an app-private
-# permission, <applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which no other app
-# can hold; it is allowed too.
+# The APK may ask for exactly these. ACCESS_NETWORK_STATE is for WorkManager: uploads wait for
+# a network, and JobScheduler requires it for that constraint. AndroidX also declares (and uses)
+# an app-private permission, <applicationId>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION, which no
+# other app can hold; it is allowed too.
 check_permissions() {
   local apk=$1 want got
   want=$(printf '%s\n' android.permission.ACCESS_COARSE_LOCATION android.permission.ACCESS_FINE_LOCATION \
-    android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES)
+    android.permission.ACCESS_NETWORK_STATE android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES)
   got=$(run $TOOLS/aapt2 dump permissions "$apk" | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" \
     | grep -v '^app\.openplaces\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$' | sort -u)
   if [[ "$got" != "$want" ]]; then
-    echo "APK permissions are not exactly the expected four:" >&2
+    echo "APK permissions are not exactly the expected five:" >&2
     diff <(echo "$want") <(echo "$got") >&2 || true
     exit 1
   fi

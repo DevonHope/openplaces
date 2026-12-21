@@ -51,6 +51,8 @@ sealed interface ServerEvent {
     data object Unauthorized : ServerEvent
     data class RegionUpdate(val region: Region) : ServerEvent
     data class Places(val bbox: Bbox) : ServerEvent
+    /** Notes, photos or videos on that place changed. */
+    data class ContributionsChangedOn(val placeId: Long) : ServerEvent
 
     companion object {
         /** Maps a parsed event to what the app understands; unknown or unreadable ones are dropped. */
@@ -59,6 +61,7 @@ sealed interface ServerEvent {
                 "region" -> RegionUpdate(ApiJson.decodeFromString(Region.serializer(), e.data))
                 "places" -> ApiJson.decodeFromString(PlacesChanged.serializer(), e.data).bbox
                     .takeIf { it.size == 4 }?.let { Places(Bbox(it[0], it[1], it[2], it[3])) }
+                "contributions" -> ContributionsChangedOn(ApiJson.decodeFromString(ContributionsChanged.serializer(), e.data).placeId)
                 else -> null
             }
         }.getOrNull()

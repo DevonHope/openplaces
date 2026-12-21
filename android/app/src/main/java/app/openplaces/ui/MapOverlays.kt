@@ -1,49 +1,68 @@
 package app.openplaces.ui
 
 import android.content.Context
+import android.graphics.PointF
+import androidx.compose.runtime.Composable
+import app.openplaces.data.ServerEvent
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 
+/** A credit line on the map while a layer shows: text parts, some linked. */
+data class OverlayCredit(val parts: List<Pair<String, String?>>)
+
 /**
- * An optional layer drawn over the base map (transit, cycling, shared bikes, Meshtastic nodes,
- * photos and notes...). The Android counterpart of server/internal/web/static/layers/index.js;
+ * An optional layer drawn over the base map (notes and photos, Meshtastic nodes; next: shared
+ * bikes, cycling, transit). The Android counterpart of server/internal/web/static/layers/index.js;
  * docs/LAYERS.md has the rules:
- * - sources and map layers are named "<id>-...", and map layers go under the places ([OverlayContext.below]);
+ * - sources and map layers are named "<id>-...", and map layers go under the places
+ *   ([OverlayContext.addBelow]);
  * - [add] runs again every time the base style is replaced, so it must add everything it needs;
  * - data loads for the visible area when the camera stops ([onCameraIdle]) and only while on;
  *   no timers; data comes from our server, map tiles excepted;
- * - each source is credited on the map while its layer shows.
+ * - [credit] shows on the map while the layer is on.
  */
 interface MapOverlay {
     val id: String
     val label: String
     val defaultOn: Boolean get() = false
+    val credit: OverlayCredit? get() = null
+    /** A short status line under the search bar (e.g. why nothing loaded), or null. */
+    val note: String? get() = null
 
     fun add(style: Style, ctx: OverlayContext)
 
-    fun show(style: Style, visible: Boolean) {
-        for (layer in style.layers) {
-            if (layer.id.startsWith("$id-")) layer.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
-        }
-    }
+    /** Switches the layer; on → load for the last viewport, off → drop what was loaded. */
+    fun show(style: Style, visible: Boolean)
 
-    /** The camera stopped over [viewport] while this layer is on. */
+    /** The camera stopped (called whether the layer is on or not; load only when on). */
     fun onCameraIdle(viewport: Viewport) {}
+
+    /** A tap no place claimed (places lie on top). True when this layer handled it. */
+    fun onTap(map: MapLibreMap, at: PointF, reachPx: Float): Boolean = false
+
+    /** Something the server pushed on `/events`. */
+    fun onEvent(event: ServerEvent) {}
+
+    /** Sheets and dialogs for what the user picked in this layer. */
+    @Composable
+    fun Content() {}
 }
 
 class OverlayContext(
     val context: Context,
+    val map: MapLibreMap,
     /** A font the base style serves, for labels. */
     val font: Array<String>,
-    /** Add map layers below this id so places stay on top. */
+    /** Map layers go below this one so places stay on top. */
     val below: String,
+    val density: Float,
 ) {
     fun addBelow(style: Style, layer: Layer) = style.addLayerBelow(layer, below)
-}
 
-/** The overlays the Layers sheet offers. Empty until the first one (transit) exists: no empty entries. */
-object MapOverlays {
-    val all: List<MapOverlay> = emptyList()
+    fun setVisible(style: Style, layerIds: List<String>, visible: Boolean) {
+        for (id in layerIds) style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
+    }
 }

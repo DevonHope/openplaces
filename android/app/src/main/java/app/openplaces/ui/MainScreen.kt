@@ -84,6 +84,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.PlaceSummary
+import app.openplaces.data.PlaceLinksText
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
@@ -128,6 +135,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             initialCamera = vm.initialCamera,
             places = vm.shownPlaces,
             selectedId = vm.sheet?.summary?.id,
+            overlays = vm.overlays,
             overlaysOn = vm.overlaysOn,
             cameraCommands = vm.cameraCommands,
             handle = mapHandle,
@@ -168,6 +176,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 CategoryChips(vm)
             }
             UpdateBanner(vm)
+            vm.overlays.filter { vm.overlaysOn[it.id] ?: it.defaultOn }.mapNotNull { it.note }.forEach { MapHint(it) }
             val offlineWithData = vm.hasOfflineData && (vm.offlineMode || vm.connection is Connection.Offline)
             if (offlineWithData) {
                 OfflineBanner(onRetry = vm::refreshConfig)
@@ -191,22 +200,22 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
-        (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { text ->
-            Text(
-                "Places: $text",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF333333),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 8.dp, bottom = 30.dp)
-                    .background(Color.White.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp),
-            )
+        // Credits: the places' source, and every layer while it shows.
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 8.dp, bottom = 30.dp, end = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            vm.overlays.filter { vm.overlaysOn[it.id] ?: it.defaultOn }.mapNotNull { it.credit }.forEach { CreditLine(it) }
+            (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { text ->
+                CreditLine(OverlayCredit(listOf("Places: $text" to null)))
+            }
         }
 
         // Only when there is a choice to make: no empty Layers sheet.
-        if (vm.baseMapOptions.size > 1 || MapOverlays.all.isNotEmpty()) {
+        if (vm.baseMapOptions.size > 1 || vm.overlays.isNotEmpty()) {
             SmallFloatingActionButton(
                 onClick = { showLayers = true },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -245,12 +254,39 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     }
 
     vm.sheet?.let { sheet ->
-        PlaceDetailsSheet(sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() })
+        PlaceDetailsSheet(sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() }) {
+            contributionItems(vm, sheet)
+        }
     }
+
+    vm.overlays.forEach { it.Content() }
 
     vm.chooser?.let { list -> PlaceChooser(list, onPick = { vm.openPlace(it, flyTo = false) }, onDismiss = vm::closeChooser) }
 
     if (showLayers) LayersSheet(vm, onDismiss = { showLayers = false })
+}
+
+/** One credit line on the map; linked parts open in the browser. */
+@Composable
+private fun CreditLine(credit: OverlayCredit) {
+    val link = MaterialTheme.colorScheme.primary
+    val text = buildAnnotatedString {
+        for ((part, url) in credit.parts) {
+            if (url != null && PlaceLinksText.isWebUrl(url)) {
+                withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline)))) { append(part) }
+            } else {
+                append(part)
+            }
+        }
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = Color(0xFF333333),
+        modifier = Modifier
+            .background(Color.White.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp),
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -301,9 +337,9 @@ private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                     )
                 }
             }
-            if (MapOverlays.all.isNotEmpty()) {
+            if (vm.overlays.isNotEmpty()) {
                 Text("On top", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-                MapOverlays.all.forEach { layer ->
+                vm.overlays.forEach { layer ->
                     val on = vm.overlaysOn[layer.id] ?: layer.defaultOn
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(layer.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)

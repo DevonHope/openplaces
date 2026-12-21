@@ -28,6 +28,14 @@ import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.SearchMerge
+import app.openplaces.data.Contributions
+import app.openplaces.data.Media
+import app.openplaces.data.Note
+import app.openplaces.data.PendingUpload
+import app.openplaces.media.MediaPrep
+import app.openplaces.media.UploadQueue
+import app.openplaces.ui.overlays.ContributionsOverlay
+import app.openplaces.ui.overlays.MeshtasticOverlay
 import app.openplaces.data.AreaMerge
 import app.openplaces.data.EventHub
 import app.openplaces.data.ServerEvent
@@ -85,6 +93,14 @@ sealed interface UpdateState {
     data class Failed(val release: AppRelease, val message: String) : UpdateState
 }
 
+sealed interface ContributionsState {
+    data object Loading : ContributionsState
+    data class Loaded(val contributions: Contributions) : ContributionsState
+    /** No connection: notes and photos aren't saved on the phone, so nothing is shown. */
+    data object Offline : ContributionsState
+    data class Failed(val message: String) : ContributionsState
+}
+
 sealed interface TestResult {
     data object Running : TestResult
     data class Ok(val me: Me) : TestResult
@@ -124,6 +140,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var server by mutableStateOf(store.server()); private set
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
+    /** Optional map layers, in the order the Layers sheet lists them. Bikes, transit... go here. */
+    val overlays: List<MapOverlay> = listOf(
+        ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
+        MeshtasticOverlay(viewModelScope, { api }),
+    )
+
+    /** Files on their way to the server (also after the app was closed and opened again). */
+    val uploads = UploadQueue.get(app)
+
+    var contributions by mutableStateOf<ContributionsState?>(null); private set
+
+    /** For loading photos and videos: their URLs and the header they need (this server only). */
+    val mediaApi: ApiClient? get() = api
+    private var contributionsJob: Job? = null
+
     /** The server's own map style (Detailed), from the last /config. */
     var serverStyleUrl by mutableStateOf(store.styleUrl ?: DEFAULT_STYLE_URL); private set
     var baseMap by mutableStateOf(store.baseMap?.let { n -> BaseMaps.Id.entries.firstOrNull { it.name == n } } ?: BaseMaps.Id.DETAILED); private set
@@ -315,6 +346,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         lastViewport = viewport
         if (connection is Connection.Connected) store.camera = CameraSpot(viewport.center.lat, viewport.center.lon, viewport.zoom)
         placesRequest.value = placesRequest.value.copy(viewport = viewport, delayMs = CAMERA_DEBOUNCE_MS)
+        overlays.forEach { it.onCameraIdle(viewport) }
     }
 
     fun selectCategory(name: String?) {
@@ -335,9 +367,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun followMapEvents() {
         reloadPlaces()
         events.events().collect { e ->
+            overlays.forEach { it.onEvent(e) }
             when (e) {
-                ServerEvent.Connected -> reloadPlaces(EVENT_DEBOUNCE_MS)
+                ServerEvent.Connected -> {
+                    reloadPlaces(EVENT_DEBOUNCE_MS)
+                    sheet?.let { loadContributions(it.summary.id) }
+                }
                 is ServerEvent.Places -> if (lastViewport?.boxes.orEmpty().any { it.intersects(e.bbox) }) reloadPlaces(EVENT_DEBOUNCE_MS)
+                is ServerEvent.ContributionsChangedOn -> if (sheet?.summary?.id == e.placeId) loadContributions(e.placeId)
                 ServerEvent.Unauthorized -> connection = Connection.Unauthorized
                 is ServerEvent.Disconnected, is ServerEvent.RegionUpdate -> Unit
             }
@@ -360,7 +397,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 { AreaMerge.merge(boxes.map { client.inBbox(it, req.category) }) },
                 { AreaMerge.merge(boxes.map { offline.inBbox(it, req.category) }) },
             )
-            places = result.places
+            places = PlaceMarkers.dropReplaced(result.places)
             truncated = result.truncated
             if (connection is Connection.Offline && !offlineMode) refreshConfig()
         } catch (e: ApiException) {
@@ -405,7 +442,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (live != null) {
                 val found = live.await()
                 liveSearching = false
-                if (found != null) searchResults = SearchMerge.merge(found, stored)
+                if (found != null) searchResults = PlaceMarkers.dropReplaced(SearchMerge.merge(found, stored))
                 else if (searchResults == null) searchResults = stored
             }
         }
@@ -459,6 +496,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchResults = null
         sheet = PlaceSheet(summary)
         loadDetails(summary)
+        loadContributions(summary.id)
     }
 
     /** A tap on a marker: the map only knows the id, the list has the rest. */
@@ -478,18 +516,124 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val place = remoteOrSaved({ client.place(summary.id) }, { offline.place(summary.id) })
                 if (sheet?.summary?.id != summary.id) return@launch
-                sheet = if (place != null) PlaceSheet(summary, place) else PlaceSheet(summary, error = "This place is not saved on this phone.")
+                if (place == null) {
+                    sheet = PlaceSheet(summary, error = "This place is not saved on this phone.")
+                } else if (place.id != summary.id) {
+                    // An OpenStreetMap-only place turned out to be a listed one: keep the new id.
+                    val renamed = place.summary()
+                    places = PlaceMarkers.dropReplaced(places.map { if (it.id == summary.id) renamed else it })
+                    sheet = PlaceSheet(renamed, place)
+                    loadContributions(renamed.id)
+                } else {
+                    sheet = PlaceSheet(summary, place)
+                }
             } catch (e: ApiException) {
                 if (e is ApiException.Unauthorized) connection = Connection.Unauthorized
-                if (sheet?.summary?.id == summary.id) sheet = PlaceSheet(summary, error = userMessage(e))
+                if (sheet?.summary?.id != summary.id) return@launch
+                if (e is ApiException.NotFound) {
+                    places = places.filter { it.id != summary.id }
+                    sheet = PlaceSheet(summary, error = "This place is gone (for example, deleted in OpenStreetMap).")
+                } else {
+                    sheet = PlaceSheet(summary, error = userMessage(e))
+                }
             }
         }
     }
 
     fun closeSheet() {
         detailJob?.cancel()
+        contributionsJob?.cancel()
         sheet = null
+        contributions = null
     }
+
+    // ---- notes, photos and videos (fetched per place, never stored offline)
+
+    fun loadContributions(placeId: Long) {
+        val client = api ?: run { contributions = null; return }
+        contributionsJob?.cancel()
+        if (contributions !is ContributionsState.Loaded) contributions = ContributionsState.Loading
+        contributionsJob = viewModelScope.launch {
+            contributions = try {
+                ContributionsState.Loaded(client.placeContributions(placeId))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                when (e) {
+                    is ApiException.Offline -> ContributionsState.Offline
+                    is ApiException.NotFound -> ContributionsState.Loaded(Contributions())
+                    else -> ContributionsState.Failed(userMessage(e))
+                }
+            }
+        }
+    }
+
+    /** Runs a change to notes or media, then reloads the open place's list. */
+    private fun change(action: suspend (ApiClient) -> Unit) {
+        val client = api ?: return
+        val placeId = sheet?.summary?.id ?: return
+        viewModelScope.launch {
+            try {
+                action(client)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                messages.send(
+                    when (e) {
+                        is ApiException.Conflict -> e.message ?: "Limit reached."
+                        is ApiException.Offline -> "Can't reach the server: nothing was changed."
+                        else -> userMessage(e)
+                    },
+                )
+            }
+            if (sheet?.summary?.id == placeId) loadContributions(placeId)
+        }
+    }
+
+    fun addNote(text: String, visibility: String) {
+        val placeId = sheet?.summary?.id ?: return
+        change { it.createNote(placeId, text.trim(), visibility) }
+    }
+
+    fun editNote(note: Note, text: String, visibility: String) = change {
+        it.updateNote(note.id, text.trim().takeIf { t -> t != note.text }, visibility.takeIf { v -> v != note.visibility })
+    }
+
+    fun deleteNote(note: Note) = change { it.deleteNote(note.id) }
+
+    fun deleteMedia(media: Media) = change { it.deleteMedia(media.id) }
+
+    /** Prepares picked or captured files (photos scaled, EXIF dropped) and queues them for upload. */
+    fun addMedia(uris: List<android.net.Uri>, visibility: String, noteId: Long?, deleteAfter: Boolean = false) {
+        val s = sheet ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            var failed = 0
+            for (uri in uris) {
+                try {
+                    val prepared = withContext(Dispatchers.IO) { MediaPrep.prepare(app, uri) }
+                    uploads.enqueue(s.summary.id, s.summary.name, prepared, visibility, noteId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed++
+                } finally {
+                    if (deleteAfter) uri.path?.let { java.io.File(app.cacheDir, "captures/" + java.io.File(it).name).delete() }
+                }
+            }
+            if (failed > 0) messages.send(if (failed == 1) "One file couldn't be read." else "$failed files couldn't be read.")
+        }
+    }
+
+    /** Cancels a queued upload: the job, the server's partial upload and the file. */
+    fun cancelUpload(item: PendingUpload) {
+        val client = api
+        uploads.forget(item.localId)
+        val id = item.uploadId ?: return
+        if (client != null) viewModelScope.launch { runCatching { client.cancelUpload(id) } }
+    }
+
+    fun dismissUpload(item: PendingUpload) = uploads.forget(item.localId)
 
     // ---- settings and the connect link
 
@@ -525,7 +669,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         testResult = null
         connect(s)
         // Saved regions belong to the server they came from (place ids are per server).
-        if (previous != null && previous.serverUrl != s.serverUrl) viewModelScope.launch { regions.clearAll() }
+        if (previous != null && previous.serverUrl != s.serverUrl) {
+            uploads.clear()
+            viewModelScope.launch { regions.clearAll() }
+        }
     }
 
     /** Settings → Test connection: calls /me with what is in the form, saved or not. */
@@ -559,6 +706,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.camera = null
         testResult = null
         connect(null)
+        uploads.clear()
         viewModelScope.launch { regions.clearAll() }
     }
 

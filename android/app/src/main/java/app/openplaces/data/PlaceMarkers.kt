@@ -27,7 +27,7 @@ object PlaceMarkers {
         Kind("food", "#c2410c", re("restaurant|cafe|café|coffee|bakery|bar\\b|pub\\b|food|pizza|dessert|ice cream|tea|deli|diner|bistro|grill|steak|sushi")),
         Kind("shop", "#1d4ed8", re("store|shop|market|mall|supplier|dealer|boutique|florist|butcher|wholesaler|grocer")),
         Kind("health", "#be123c", re("hospital|clinic|doctor|dent|pharmac|medical|physio|optom|veterinar|health|therap|chiro")),
-        Kind("nature", "#15803d", re("park\\b|garden|playground|trail|beach|nature|field|zoo|lake|river|pond")),
+        Kind("nature", "#15803d", re("park\\b|garden|playground|trail|beach|nature|field|zoo|lake|river|pond|creek|bay\\b|island|woods|wetland|reservoir|recreation ground")),
         Kind("culture", "#7e22ce", re("museum|gallery|theat|cinema|library|attraction|venue|church|mosque|temple|synagogue|monument|art\\b")),
         Kind("travel", "#0369a1", re("station|airport|parking|hotel|hostel|bus\\b|transit|charging|gas|rental")),
         Kind("public", "#475569", re("government|office|school|college|university|police|fire|city hall|court|embassy|bank|atm|post")),
@@ -41,7 +41,16 @@ object PlaceMarkers {
      * at the end if it isn't among them (a search hit outside the loaded set).
      */
     fun shown(places: List<PlaceSummary>, selected: PlaceSummary?): List<PlaceSummary> =
-        if (selected == null || places.any { it.id == selected.id }) places else places + selected
+        dropReplaced(if (selected == null || places.any { it.id == selected.id }) places else places + selected)
+
+    /**
+     * Without places another one replaces: a listed place whose `osmPlaceId` is the id of an
+     * OpenStreetMap-only one in the same list (docs/API.md, PlaceSummary).
+     */
+    fun dropReplaced(places: List<PlaceSummary>): List<PlaceSummary> {
+        val replaced = places.mapNotNullTo(HashSet()) { it.osmPlaceId }
+        return if (replaced.isEmpty()) places else places.filter { it.id !in replaced }
+    }
 
     /** GeoJSON for the places source; each point carries `id`, `name`, `kind` and `rank`. */
     fun geoJson(places: List<PlaceSummary>): String = buildJsonObject {

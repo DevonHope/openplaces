@@ -1,0 +1,7 @@
+{"id": "a1b2c3d4", "name": "Springfield Hill", "shortName": "SPRH", "lat": 51.511296, "lon": -0.131072,
+ "kind": "router", "status": "online", "lastHeard": "2026-12-21T17:30:00Z",
+ "role": "ROUTER", "hardware": "RAK4631", "firmware": "2.7.0", "region": "EU_868", "modemPreset": "LONG_FAST",
+ "channels": ["LongFast"], "altitude": 120, "precisionBits": 13, "precisionMeters": 2918,
+ "batteryLevel": 87, "externalPower": false, "voltage": 4.05, "uptimeSeconds": 86400, "onlineLocalNodes": 12,
+ "links": [{"id": "0a0b0c0d", "name": "Old Town", "lat": 51.505, "lon": -0.12, "direction": "via",
+            "lastHeard": "2026-12-21T17:20:00Z"}]}

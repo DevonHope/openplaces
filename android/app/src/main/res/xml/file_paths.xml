@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the downloaded update is ever shared, with the package installer. -->
+<!-- Shared only with the package installer (the downloaded update) and with the camera app
+     (where it writes a new photo or video). -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="captures" path="captures/" />
 </paths>

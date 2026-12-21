@@ -60,6 +60,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import app.openplaces.data.OsmInfo
+import app.openplaces.data.OsmText
 import app.openplaces.data.Place
 import app.openplaces.data.PlaceLinksText
 import app.openplaces.data.PlaceSummary
@@ -83,7 +85,7 @@ private fun shortDate(iso: String): String = runCatching {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlaceDetailsSheet(sheet: PlaceSheet, onDismiss: () -> Unit, onRetry: () -> Unit) {
+fun PlaceDetailsSheet(sheet: PlaceSheet, onDismiss: () -> Unit, onRetry: () -> Unit, extra: LazyListScope.() -> Unit = {}) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -102,6 +104,8 @@ fun PlaceDetailsSheet(sheet: PlaceSheet, onDismiss: () -> Unit, onRetry: () -> U
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
             }
+            extra()
+            place?.let { p -> item { Footer(p) } }
         }
     }
 }
@@ -238,7 +242,7 @@ private fun LazyListScope.details(p: Place) {
         items(p.reviews) { r -> ReviewItem(r) }
     }
 
-    item { Footer(p) }
+    p.osm?.let { osm -> item { OsmSection(p, osm) } }
 }
 
 @Composable
@@ -340,6 +344,62 @@ private fun ReviewItem(r: Review) {
                         modifier = Modifier.size(84.dp).clip(RoundedCornerShape(8.dp)),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** What OpenStreetMap says about the place, with the ODbL credit (shown offline too). */
+@Composable
+private fun OsmSection(p: Place, osm: OsmInfo) {
+    val context = LocalContext.current
+    Section(OsmText.title(p.sources)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (!OsmText.confirmed(p.sources)) {
+                Text("Found only in OpenStreetMap so far, so there are no ratings or reviews.", style = MaterialTheme.typography.bodySmall)
+            }
+            OsmText.filledLine(osm.filled)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            if (osm.differs.isNotEmpty()) {
+                Text("OpenStreetMap says something else:", style = MaterialTheme.typography.bodyMedium)
+                osm.differs.forEach { d ->
+                    Row {
+                        Text(OsmText.label(d.field), Modifier.width(110.dp), style = MaterialTheme.typography.bodySmall)
+                        val isLink = d.field == "website" && PlaceLinksText.isWebUrl(d.value)
+                        Text(
+                            d.value,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (isLink) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = if (isLink) Modifier.clickable { Intents.openWeb(context, d.value) } else Modifier,
+                        )
+                    }
+                }
+            }
+            if (osm.otherNames.isNotEmpty()) Text("Also called " + osm.otherNames.joinToString(", "), style = MaterialTheme.typography.bodyMedium)
+            if (OsmText.showsArea(osm.area)) Text("Area " + OsmText.area(osm.area!!), style = MaterialTheme.typography.bodyMedium)
+            if (osm.openingHours != null && p.hours.isEmpty()) {
+                Text("Opening hours as noted there: " + osm.openingHours, style = MaterialTheme.typography.bodyMedium)
+            }
+            val dates = listOfNotNull(osm.updatedAt?.let { "last edited " + shortDate(it) }, osm.checkedAt?.let { "checked on site $it" })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (PlaceLinksText.isWebUrl(osm.url)) {
+                    Text(
+                        "View on OpenStreetMap",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { Intents.openWeb(context, osm.url) },
+                    )
+                    if (dates.isNotEmpty()) Text(" · ", style = MaterialTheme.typography.bodySmall)
+                }
+                if (dates.isNotEmpty()) Text(dates.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            }
+            Row {
+                Text(
+                    OsmText.CREDIT,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { Intents.openWeb(context, OsmText.COPYRIGHT_URL) },
+                )
+                Text(", available under the Open Database License", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

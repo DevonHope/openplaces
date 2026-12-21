@@ -25,8 +25,8 @@ android {
         targetSdk = 35
         // Raise both for every release: Android only installs an update with a higher versionCode,
         // and the app offers an update when the server's APK has a higher one.
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
         // MapLibre's native code is most of the APK; 32-bit x86 phones do not exist in practice.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -91,6 +91,14 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Uploads that survive the app being closed.
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // In-app video playback with range requests, over OkHttp so the token goes in a header.
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    // Photo orientation on Android 8 (ImageDecoder applies it by itself from Android 9).
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
