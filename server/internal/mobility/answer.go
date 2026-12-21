@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"openplaces/internal/live"
 	"openplaces/internal/store"
 )
 
@@ -104,7 +105,7 @@ type pile struct {
 	vehicle *Vehicle
 }
 
-func (s *Service) answer(v *view, zoom float64) Answer {
+func (s *Service) answer(v *live.View, zoom float64) Answer {
 	a := Answer{Systems: []SystemBrief{}, Stations: []Station{}, Vehicles: []Vehicle{}, Groups: []Group{}}
 	piles := map[[2]int]*pile{}
 	cells := 512 * math.Exp2(math.Floor(zoom)) / cellSize // across the world
@@ -121,7 +122,7 @@ func (s *Service) answer(v *view, zoom float64) Answer {
 		return p
 	}
 	inside := func(lat, lon float64) bool {
-		return lat >= v.box.MinLat && lat <= v.box.MaxLat && lon >= v.box.MinLon && lon <= v.box.MaxLon
+		return lat >= v.Box.MinLat && lat <= v.Box.MaxLat && lon >= v.Box.MinLon && lon <= v.Box.MaxLon
 	}
 
 	s.mu.Lock()
@@ -131,7 +132,7 @@ func (s *Service) answer(v *view, zoom float64) Answer {
 		if m.running && !m.loaded {
 			a.Loading = true
 		}
-		if !v.sees(m) {
+		if !sees(v, m) {
 			continue
 		}
 		shown := false

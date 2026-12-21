@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"openplaces/internal/fetch"
 )
 
 // GBFS (gbfs.org) exists in versions 1.x, 2.x and 3.x, and publishers are loose about
@@ -147,7 +149,7 @@ func parseFeeds(b []byte) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	for _, f := range direct.Feeds {
-		if u, ok := httpsURL(f.URL); ok {
+		if u, ok := fetch.URL(f.URL); ok {
 			out[f.Name] = u
 		}
 	}

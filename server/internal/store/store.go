@@ -18,9 +18,9 @@ import (
 	"time"
 	"unicode"
 
-	"openplaces/internal/osm"
-
 	_ "modernc.org/sqlite"
+
+	"openplaces/internal/osm"
 )
 
 var ErrNotFound = errors.New("not found")
@@ -88,7 +88,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 	s := &Store{db: db}
-	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateMobility, s.migrateUsage} {
+	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateMobility, s.migrateUsage, s.migrateTransit} {
 		if err := migrate(); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("create schema: %w", err)

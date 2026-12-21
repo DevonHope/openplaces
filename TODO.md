@@ -46,7 +46,9 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] "Open now" from hours + time zone; filter by it
 - [ ] Favourites and lists per user (server-side), shown in app and web map
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
-- [ ] Layers: base map choice, terrain, transit lines and stops ([plan](docs/LAYERS.md))
+- [ ] Web layers: base map choice, terrain ([plan](docs/LAYERS.md))
+- [x] Web layer: public transit with departures and live vehicles ([docs](docs/TRANSIT.md))
+- [ ] App: public transit ([API](docs/API.md))
 - [x] Web layers: bike lanes, shared bikes and scooters
 - [ ] App: bike lanes, shared bikes and scooters ([API](docs/API.md))
 - [ ] App: dark map style, recent searches, accessibility pass, translations

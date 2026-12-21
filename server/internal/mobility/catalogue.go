@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"openplaces/internal/fetch"
 	"openplaces/internal/store"
 )
 
@@ -61,7 +62,7 @@ func parseCatalogue(b []byte) ([]store.MobilitySystem, error) {
 		if a := get("Authentication Type"); a != "" && a != "0" {
 			continue // needs a key
 		}
-		feed, ok := httpsURL(get("Auto-Discovery URL"))
+		feed, ok := fetch.URL(get("Auto-Discovery URL"))
 		if !ok || get("System ID") == "" {
 			continue
 		}
@@ -177,7 +178,7 @@ func (s *Service) updateCatalogue(ctx context.Context) error {
 		return err
 	}
 	if age > catalogueAge {
-		b, err := s.fetch.get(ctx, s.catalogueURL, 8<<20)
+		b, err := s.fetch.Get(ctx, s.catalogueURL, 8<<20)
 		if err != nil {
 			return err
 		}
@@ -194,7 +195,7 @@ func (s *Service) updateCatalogue(ctx context.Context) error {
 	if err != nil || len(todo) == 0 {
 		return err
 	}
-	b, err := s.fetch.get(ctx, s.townsURL, 64<<20)
+	b, err := s.fetch.Get(ctx, s.townsURL, 64<<20)
 	if err != nil {
 		return err
 	}

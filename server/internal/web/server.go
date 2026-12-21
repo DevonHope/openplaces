@@ -28,6 +28,7 @@ import (
 	"openplaces/internal/mobility"
 	"openplaces/internal/routing"
 	"openplaces/internal/store"
+	"openplaces/internal/transit"
 )
 
 //go:embed templates static
@@ -117,6 +118,7 @@ type Server struct {
 	col     *collect.Collector
 	mesh    *meshtastic.Source
 	mob     *mobility.Service
+	transit *transit.Service
 	proxies *proxyAllowList
 	limiter *limiter
 	pages   *pages
@@ -134,7 +136,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	}
 	router := routing.New(filepath.Join(cfg.DataDir, "routing"), routerHost)
 	return &Server{router: router, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
-		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: transit.New(st, filepath.Join(cfg.DataDir, "transit")), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -171,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 		s.contribRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.cyclingRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.directionRoutes(mux, mount.prefix, mount.wrap, mount.post)
+		s.transitRoutes(mux, mount.prefix, mount.wrap, mount.post)
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })

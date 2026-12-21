@@ -20,9 +20,8 @@ device.
 | Plain, Detailed, Dark | OpenFreeMap styles `positron`, `liberty`, `dark` | OSM attribution; no key |
 | Terrain | hillshade and contours from open elevation tiles: Mapterhorn, or the AWS Terrarium set as the alternative | attribution |
 | Satellite | to decide: free global imagery is coarse (Sentinel-2) or non-commercial; sharp imagery needs a key the server owner supplies | per provider |
-| Transit lines and stops | GTFS feeds agencies publish, found through the Mobility Database catalogue | per agency, shown in the attribution |
-| Transit, where there is no GTFS | rail and stops already in the base map; route relations from OSM | ODbL |
-| Live vehicles, delays | GTFS-Realtime feeds | per agency; often needs a key |
+| Transit lines and stops | GTFS feeds agencies publish, found through the Mobility Database catalogue (CC0) | per agency, linked under the layer's switch and in the details |
+| Live vehicles, delays, notices | GTFS-Realtime feeds that need no key | per agency |
 | Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |
 | Bike lanes | OSM cycleway tags and signed routes, read from the same extract as the places | ODbL |
 | Shared bikes and scooters | operators' GBFS feeds, found through MobilityData's `systems.csv` | per operator, linked in its details |
@@ -30,21 +29,22 @@ device.
 | Traffic | HERE's traffic pictures, with the owner's key ([ROUTING.md](ROUTING.md#traffic-colours)) | credit; one request per viewer, no copies on the server |
 | Where a shared system roughly is | GeoNames `cities1000` | CC BY 4.0 |
 
-## Transit, step by step
+## Transit
 
-1. **Import.** `openplaces transit add <feed URL>` downloads a GTFS zip, checks it, and stores
-   routes, shapes, stops, and which routes serve which stop. The catalogue suggests feeds whose
-   area overlaps the server's places. Feeds are refreshed by the server once a day at most.
-2. **Lines.** Shapes are simplified and served as vector tiles (`/tiles/transit/{z}/{x}/{y}`):
-   rail and subway from zoom 8, trams from 11, buses from 13, in the agency's route colours.
-   Lines that share a street are offset side by side.
-3. **Stops.** Markers from zoom 14, stations from 11. Tapping one lists its routes and the next
-   departures from the timetable, in the stop's own time zone, including after-midnight trips.
-4. **Live.** The server fetches GTFS-Realtime while someone has the layer on, and pushes
-   positions and delays to them over `/events`. Agencies offer these feeds only for polling, so
-   the server polls once for everyone, at the feed's own interval, and stops when nobody looks.
-5. **Trip planning** will use MOTIS beside the router for car, bike and walking ([DIRECTIONS.md](DIRECTIONS.md)), as
-   the mode `transit` of `/directions`.
+Set up by the server's owner: [TRANSIT.md](TRANSIT.md). In short:
+
+- **Timetables** are GTFS zips. Each becomes a small database of its own in the data folder; a new one
+  is swapped in by changing its version, so nobody sees half of it.
+- **Lines** of all feeds are laid onto one graph. Where several run along one street, there is one line
+  for each colour, next to each other, with the route numbers on it. Rail, subway and ferries show from zoom 8, trams
+  from 11, buses from 13. White and missing colours get the kind's own.
+- **Stops.** Stations stand for their platforms, also where a feed only says so by name ("Example
+  Station - Bus Bay 2"). Stations show from zoom 11, other stops from 14.
+- **Live.** Agencies offer GTFS-Realtime for polling only. One loop per feed asks for everybody, while
+  somebody looks at its area, at the pace its messages change (15 s to 2 min), and backs off after errors.
+  Pages hear about it over `/events`. Nothing live is stored.
+- **Trip planning** will use MOTIS beside the router for car, bike and walking ([DIRECTIONS.md](DIRECTIONS.md)),
+  as the mode `transit` of `/directions`.
 
 ## Meshtastic nodes
 
@@ -75,6 +75,7 @@ minute to an hour while the last list stays up.
 
 Links show which gateway passed on a node's packets. Neighbour reports are not in the source,
 because the public server filters them out.
+
 ## Shared bikes and scooters
 
 - **Finding systems.** The catalogue names a country and a town, not coordinates. When the layer is
@@ -107,8 +108,7 @@ set of classes and one licence. City datasets differ in format, classes and term
 ## Order
 
 1. Layer switch on web and app, base map choice, terrain. *(small)*
-2. Transit import, lines and stops. *(large)*
-3. Departures. 4. Live vehicles. 5. Satellite.
+2. Satellite.
 
 ## Rules for layer code
 
@@ -118,6 +118,7 @@ set of classes and one licence. City datasets differ in format, classes and term
   on go on top without `icon-ignore-placement`, so place names make room for them. Map layer ids start with the layer's id. A click where
   `ctx.placesAt` finds a place belongs to the place.
 - Live data comes over the page's one event stream (`ctx.on`), never by a timer or a second stream.
+  On the server, package `live` knows which maps are open and where they look.
 - `contributions.js` (Notes and photos) is a small complete example.
 - Load by visible area when the camera stops, and only while the layer is on. No timers.
 - Browsers and phones talk to our server, not to the data's source, so a source sees one server

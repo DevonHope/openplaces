@@ -7,47 +7,43 @@ import (
 	"context"
 	"errors"
 	"log"
+	"maps"
 	"math/rand/v2"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 
+	"openplaces/internal/fetch"
+	"openplaces/internal/live"
 	"openplaces/internal/store"
 )
 
 const (
-	minPoll     = 30 * time.Second // even when a feed says it changes faster
-	maxPoll     = time.Hour
-	maxBackoff  = 30 * time.Minute
-	infoAge     = 6 * time.Hour       // station lists, prices and vehicle types
-	areaAge     = 30 * 24 * time.Hour // where a system operates, when nobody loaded it since
-	keepIdle    = 20 * time.Minute    // numbers stay in memory this long after the last viewer left
-	graceNoPage = 45 * time.Second    // a view outlives its event stream this long, so a reconnect goes unnoticed
-	pushEvery   = 10 * time.Second
-	hostGap     = 600 * time.Millisecond // between two requests to one host; more once it complains
-	maxHostGap  = 5 * time.Second
-	feedLimit   = 48 << 20
-	maxViews    = 500
-	maxPerUser  = 20
-	maxTiles    = 4000
-	maxPoints   = 200000 // stations or vehicles of one system
+	minPoll    = 30 * time.Second // even when a feed says it changes faster
+	maxPoll    = time.Hour
+	maxBackoff = 30 * time.Minute
+	infoAge    = 6 * time.Hour          // station lists, prices and vehicle types
+	areaAge    = 30 * 24 * time.Hour    // where a system operates, when nobody loaded it since
+	keepIdle   = 20 * time.Minute       // numbers stay in memory this long after the last viewer left
+	hostGap    = 600 * time.Millisecond // between two requests to one host; more once it complains
+	maxHostGap = 5 * time.Second
+	feedLimit  = 48 << 20
+	maxTiles   = 4000
+	maxPoints  = 200000 // stations or vehicles of one system
 )
 
 type Service struct {
 	st                     *store.Store
-	fetch                  *fetcher
+	fetch                  *fetch.Fetcher
 	catalogueURL, townsURL string
 	slots                  chan struct{} // limits downloads at the same time
 	probes                 chan struct{} // limits first visits, so that systems known to be here come first
 
-	ctx context.Context
+	views *live.Views[Event]
+	ctx   context.Context
 
 	mu       sync.Mutex
-	views    map[string]*view // by user and client id
-	subs     map[*sub]bool
 	systems  map[int64]*system
 	hosts    map[string]*host
 	catalog  catalogState
@@ -68,13 +64,6 @@ const (
 	catalogReady
 )
 
-type view struct {
-	key    string
-	lo, hi store.XY
-	box    store.BBox
-	until  time.Time // when it lapses, unless a page is connected
-}
-
 // Event tells a page about its view: Changed means the numbers in it differ, otherwise
 // they were only confirmed.
 type Event struct {
@@ -82,12 +71,11 @@ type Event struct {
 	Systems map[string]time.Time `json:"systems"` // when each system's numbers are from
 }
 
-type sub struct {
-	key     string
-	ch      chan Event
-	pending Event
-	timer   bool
-	last    time.Time
+func merge(old, new Event) Event {
+	out := Event{Changed: old.Changed || new.Changed, Systems: map[string]time.Time{}}
+	maps.Copy(out.Systems, old.Systems)
+	maps.Copy(out.Systems, new.Systems)
+	return out
 }
 
 // system is one operator's service. Its fields are replaced, never changed in place, under Service.mu.
@@ -115,59 +103,26 @@ type system struct {
 }
 
 func New(st *store.Store) *Service {
-	return &Service{st: st, fetch: newFetcher(func(a netip.Addr) bool { return publicAddr(a) }), catalogueURL: catalogueURL, townsURL: townsURL,
+	return &Service{st: st, fetch: fetch.New(), catalogueURL: catalogueURL, townsURL: townsURL,
 		slots: make(chan struct{}, 6), probes: make(chan struct{}, 3), ctx: context.Background(),
-		views: map[string]*view{}, subs: map[*sub]bool{}, systems: map[int64]*system{}, hosts: map[string]*host{}}
+		views: live.New(merge), systems: map[int64]*system{}, hosts: map[string]*host{}}
 }
 
 // Start ties the work to ctx. Nothing is fetched until somebody opens the layer.
 func (s *Service) Start(ctx context.Context) { s.ctx = ctx }
 
-func key(user, client string) string { return user + "\x00" + client }
-
-// Subscribe delivers news about the view that the same user's client set.
-func (s *Service) Subscribe(user, client string) (<-chan Event, func()) {
-	n := &sub{key: key(user, client), ch: make(chan Event, 1)}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.subs[n] = true
-	return n.ch, func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.subs, n)
-		if v := s.views[n.key]; v != nil {
-			v.until = time.Now().Add(graceNoPage)
-		}
-	}
-}
-
-// Unwatch ends a client's interest.
-func (s *Service) Unwatch(user, client string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.views, key(user, client))
-}
-
-var ErrBusy = errors.New("too many open maps")
+// Views are the maps that show this layer now.
+func (s *Service) Views() *live.Views[Event] { return s.views }
 
 // Watch sets what a client looks at and returns what is known there now. Whatever has to
 // be fetched first is announced by an Event.
 func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox, zoom float64) (Answer, error) {
-	v := &view{key: key(user, client), box: box, lo: tileOf(box.MaxLat, box.MinLon, store.MobilityZoom),
-		hi: tileOf(box.MinLat, box.MaxLon, store.MobilityZoom), until: time.Now().Add(graceNoPage)}
+	v, err := s.views.Set(user, client, box, nil)
+	if err != nil {
+		return Answer{}, err
+	}
 	s.mu.Lock()
-	s.dropLapsed()
-	mine := 0
-	for k := range s.views {
-		if strings.HasPrefix(k, key(user, "")) {
-			mine++
-		}
-	}
-	if s.views[v.key] == nil && (len(s.views) >= maxViews || mine >= maxPerUser) {
-		s.mu.Unlock()
-		return Answer{}, ErrBusy
-	}
-	s.views[v.key] = v
+	s.dropIdle()
 	s.mu.Unlock()
 	s.prepareCatalogue()
 	if err := s.follow(ctx, v); err != nil {
@@ -176,18 +131,9 @@ func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox
 	return s.answer(v, zoom), nil
 }
 
-// dropLapsed forgets views without a page and systems without a view. Needs s.mu.
-func (s *Service) dropLapsed() {
+// dropIdle forgets systems nobody looked at for a while. Needs s.mu.
+func (s *Service) dropIdle() {
 	now := time.Now()
-	open := map[string]bool{}
-	for n := range s.subs {
-		open[n.key] = true
-	}
-	for k, v := range s.views {
-		if !open[k] && now.After(v.until) {
-			delete(s.views, k)
-		}
-	}
 	for id, m := range s.systems {
 		if !m.running && now.Sub(m.idle) > keepIdle {
 			delete(s.systems, id)
@@ -219,27 +165,22 @@ func (s *Service) prepareCatalogue() {
 		} else {
 			s.catFails, s.catWait = 0, time.Now().Add(time.Hour) // the look itself is cheap: a week's age decides
 		}
-		var views []*view
-		for _, v := range s.views {
-			views = append(views, v)
-		}
 		s.mu.Unlock()
+		views := s.views.Open()
 		for _, v := range views {
 			if err := s.follow(s.ctx, v); err != nil {
 				log.Printf("shared mobility: %v", err)
 			}
 		}
-		s.mu.Lock()
 		for _, v := range views { // let pages that wait for the catalogue ask again
-			s.notify(v.key, Event{Changed: true})
+			s.views.Notify(v, Event{Changed: true}, true)
 		}
-		s.mu.Unlock()
 	}()
 }
 
 // follow starts the systems a view needs.
-func (s *Service) follow(ctx context.Context, v *view) error {
-	known, ask, err := s.st.MobilityNear(ctx, v.lo, v.hi)
+func (s *Service) follow(ctx context.Context, v *live.View) error {
+	known, ask, err := s.st.MobilityNear(ctx, corner(v, true), corner(v, false))
 	if err != nil {
 		return err
 	}
@@ -265,9 +206,18 @@ func (s *Service) follow(ctx context.Context, v *view) error {
 	return nil
 }
 
-func (v *view) sees(m *system) bool {
-	for x := v.lo.X; x <= v.hi.X; x++ {
-		for y := v.lo.Y; y <= v.hi.Y; y++ {
+// corner is the north-west or south-east tile of a view.
+func corner(v *live.View, first bool) store.XY {
+	if first {
+		return tileOf(v.Box.MaxLat, v.Box.MinLon, store.MobilityZoom)
+	}
+	return tileOf(v.Box.MinLat, v.Box.MaxLon, store.MobilityZoom)
+}
+
+func sees(v *live.View, m *system) bool {
+	lo, hi := corner(v, true), corner(v, false)
+	for x := lo.X; x <= hi.X; x++ {
+		for y := lo.Y; y <= hi.Y; y++ {
 			if m.tiles[store.XY{X: x, Y: y}] {
 				return true
 			}
@@ -278,8 +228,8 @@ func (v *view) sees(m *system) bool {
 
 // watched tells whether somebody looks at where m operates. Needs s.mu.
 func (s *Service) watched(m *system) bool {
-	for _, v := range s.views {
-		if v.sees(m) {
+	for _, v := range s.views.Open() {
+		if sees(v, m) {
 			return true
 		}
 	}
@@ -302,7 +252,7 @@ func (s *Service) run(m *system) {
 			}
 		}
 		s.mu.Lock()
-		s.dropLapsed()
+		s.dropIdle()
 		if m.loaded && !s.watched(m) { // the first load also finds out where it operates
 			m.running, m.idle = false, time.Now()
 			if len(m.tiles) == 0 { // never loaded: nothing worth keeping
@@ -328,9 +278,9 @@ func (s *Service) run(m *system) {
 		if err != nil {
 			m.failures++
 			back := min(maxBackoff, minPoll<<min(m.failures, 7))
-			var se *statusError
-			if errors.As(err, &se) && se.wait > back {
-				back = se.wait
+			var se *fetch.StatusError
+			if errors.As(err, &se) && se.Wait > back {
+				back = se.Wait
 			}
 			m.retryAt = time.Now().Add(back + rand.N(back/4))
 			if first || m.failures == 5 {
@@ -348,8 +298,8 @@ func (s *Service) run(m *system) {
 		m.loaded = true
 		describe := err == nil && s.watched(m) && time.Since(m.describedAt) > infoAge
 		if first {
-			for _, v := range s.views { // "loading" may be over
-				s.notify(v.key, Event{Changed: true})
+			for _, v := range s.views.Open() { // "loading" may be over
+				s.views.Notify(v, Event{Changed: true}, true)
 			}
 		}
 		s.mu.Unlock()
@@ -390,15 +340,15 @@ func (s *Service) download(address string) ([]byte, error) {
 		case <-s.ctx.Done():
 			return nil, s.ctx.Err()
 		}
-		b, err := s.fetch.get(s.ctx, address, feedLimit)
+		b, err := s.fetch.Get(s.ctx, address, feedLimit)
 		<-s.slots
-		var se *statusError
-		if !errors.As(err, &se) || se.status != http.StatusTooManyRequests || se.wait > time.Minute || try == 5 {
+		var se *fetch.StatusError
+		if !errors.As(err, &se) || se.Status != http.StatusTooManyRequests || se.Wait > time.Minute || try == 5 {
 			return b, err
 		}
 		s.mu.Lock()
 		h.gap = min(h.gap*3/2, maxHostGap)
-		if t := time.Now().Add(max(se.wait, 5*time.Second)); h.next.Before(t) {
+		if t := time.Now().Add(max(se.Wait, 5*time.Second)); h.next.Before(t) {
 			h.next = t
 		}
 		s.mu.Unlock()
@@ -498,8 +448,8 @@ func (s *Service) load(m *system) error {
 	first := m.polled.IsZero()
 	next.running, next.idle, next.loaded = m.running, m.idle, m.loaded
 	*m = next
-	for _, v := range s.views {
-		if !v.sees(m) {
+	for _, v := range s.views.Open() {
+		if !sees(v, m) {
 			continue
 		}
 		e := Event{Changed: first, Systems: map[string]time.Time{m.SystemID: m.at}}
@@ -507,9 +457,9 @@ func (s *Service) load(m *system) error {
 			if e.Changed {
 				break
 			}
-			e.Changed = p[0] >= v.box.MinLat && p[0] <= v.box.MaxLat && p[1] >= v.box.MinLon && p[1] <= v.box.MaxLon
+			e.Changed = p[0] >= v.Box.MinLat && p[0] <= v.Box.MaxLat && p[1] >= v.Box.MinLon && p[1] <= v.Box.MaxLon
 		}
-		s.notify(v.key, e)
+		s.views.Notify(v, e, first)
 	}
 	return nil
 }
@@ -618,40 +568,4 @@ func changes(old, now *system) (out [][2]float64) {
 		}
 	}
 	return out
-}
-
-// notify sends an event to a client's pages, bundling what comes within a few seconds. Needs s.mu.
-func (s *Service) notify(key string, e Event) {
-	for n := range s.subs {
-		if n.key != key {
-			continue
-		}
-		n.pending.Changed = n.pending.Changed || e.Changed
-		if n.pending.Systems == nil {
-			n.pending.Systems = map[string]time.Time{}
-		}
-		for k, t := range e.Systems {
-			n.pending.Systems[k] = t
-		}
-		if n.timer {
-			continue
-		}
-		n.timer = true
-		wait := max(time.Second, time.Until(n.last.Add(pushEvery)))
-		for _, m := range s.systems { // people are waiting for the first numbers
-			if m.running && !m.loaded {
-				wait = time.Second
-			}
-		}
-		time.AfterFunc(wait, func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			select {
-			case n.ch <- n.pending:
-				n.pending = Event{}
-			default: // the page is behind; what is pending goes with the next one
-			}
-			n.timer, n.last = false, time.Now()
-		})
-	}
 }

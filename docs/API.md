@@ -146,6 +146,7 @@ Server-Sent Events. Keep it open only while a screen needs it; reconnect with a 
   reload them if the place is open. Changes to private ones are only sent to their owner.
 - `event: shared-mobility`: news for a client that follows shared bikes, see below. Only sent
   when the stream was opened with `?client=<id>`.
+- `event: transit`: news for a client that follows public transit, see below. Also only with `?client=<id>`.
 - Comment lines (`:`) are keepalives, every 25 s.
 
 ### Shared bikes and scooters
@@ -251,6 +252,97 @@ because the address changes with every import). One layer, `lanes`, of lines wit
 
 Draw them in the order `path`, `shared`, `painted`, `trail`, `protected`, the last on top. More classes may
 be added: leave out what you don't know.
+
+### Public transit
+
+#### `GET /api/v1/transit`
+
+```json
+{"feeds": [{"id": "mdb-123", "name": "Springfield Transit", "url": "https://example.org", "licence": "https://example.org/terms",
+            "bbox": [-0.5, 51.3, 0.3, 51.7], "until": "2027-02-28", "over": false, "kinds": ["subway", "tram", "bus"], "realtime": true}],
+ "tiles": "/api/v1/transit/tiles/{z}/{x}/{y}?v=1797885000123456789", "minZoom": 8, "maxZoom": 15}
+```
+
+`feeds` is empty when the server's owner added none. `until` is the last day of the timetable; `over` means it has
+passed and there are no departures. `url` and `licence` may be absent. Kinds, from the most to the
+least prominent: `rail`, `subway`, `ferry`, `tram`, `lift` (cable cars and funiculars), `bus`.
+
+#### `GET /api/v1/transit/tiles/{z}/{x}/{y}`
+
+Mapbox Vector Tiles, like those of the bike lanes: they need the token, 204 when empty, may be cached for a week. Two layers:
+
+- `lines`, from zoom 8 (rail, subway, ferry), 11 (tram, lift) and 13 (bus). `kind`; `color` and `text`, a line colour and
+  a text colour that is readable on it, as `#rrggbb`; `label`, the route numbers for a sign on the line ("7 · 12 · 40 +3"),
+  absent where there is no room; `slot`, how far to the right the line lies, in halves of a line's width,
+  in the direction it is drawn. In MapLibre: `line-offset` = `slot` × width ÷ 2.
+- `stops`, from zoom 11 (rail, subway, ferry) and 14 (all). `feed` and `stop` for the requests below, `name`, `kind` (the most
+  prominent that stops there) and `routes`, in the form of `label`.
+
+Draw kinds in the order above, `rail` on top.
+
+#### `POST /api/v1/transit/view`
+
+What moves in the visible area, and the wish to hear about it. It works like the view of shared bikes:
+send it when the camera stops, when the stream (re)opens and when a `transit` event says `"changed": true`, never
+on a timer; `"bbox": null` stops. Body: `{"client": "<id>", "bbox": […], "zoom": 14.2, "feeds": ["mdb-123"]}`. The box may have any size.
+`feeds` (optional, at most 10) are followed even when they are elsewhere: name the feed whose
+stop, route or trip is open on the screen.
+
+```json
+{"loading": false, "feeds": [{"id": "mdb-123", "updatedAt": "2026-12-21T17:30:00Z"}],
+ "vehicles": [{"feed": "mdb-123", "id": "4507", "label": "4507", "route": "12", "line": "12", "kind": "tram", "color": "#b91c1c", "textColor": "#ffffff",
+               "headsign": "Harbour", "trip": "t81", "date": "20261221", "start": "17:05:00", "lat": 51.5, "lon": -0.12,
+               "bearing": 90, "delay": 120, "occupancy": 2, "at": "2026-12-21T17:29:50Z"}]}
+```
+
+`loading`: the first live data is on its way; an event follows. `feeds` has those with live data here. Vehicles come from the zoom at which their kind's
+lines show. `bearing` (degrees from north), `delay` (seconds, negative is early) and `occupancy` (GTFS-Realtime's `OccupancyStatus`, 0 empty to 6
+not taking anybody) can be `null`; `label`, `headsign`, `trip`, `date` and `start` can be absent.
+
+#### Event `transit`
+
+`{"changed": true, "feeds": {"mdb-123": "2026-12-21T17:30:20Z"}}`, at most every 10 s. Send the view again, and reload the open stop or trip if its feed is named.
+
+#### `GET /api/v1/transit/stop?feed=<id>&stop=<id>`
+
+A stop or station with its next departures (`limit` 1-100, default 20, up to 24 hours ahead). A platform's id leads to its station.
+
+```json
+{
+  "stop": {"feed": "mdb-123", "id": "S1", "code": "1234", "name": "Central", "lat": 51.5, "lon": -0.12, "wheelchair": true, "platforms": 4},
+  "timezone": "Europe/London",
+  "routes": [{"feed": "mdb-123", "id": "12", "short": "12", "long": "Harbour line", "kind": "tram", "color": "#b91c1c", "textColor": "#ffffff"}],
+  "departures": [{"route": {"…": "as above"}, "headsign": "Harbour", "trip": "t81", "date": "20261221", "start": "17:05:00", "platform": "2",
+                  "planned": "2026-12-21T17:31:00Z", "expected": "2026-12-21T17:33:00Z", "delay": 120, "status": "live"}],
+  "alerts": [{"title": "Works at the harbour", "text": "…", "url": "https://…", "until": "2026-12-24T12:00:00Z"}],
+  "source": {"…": "one of the feeds of GET /transit"},
+  "liveAt": "2026-12-21T17:30:00Z"
+}
+```
+
+- `planned` and `expected` carry the stop's own offset, so their digits are the local time to show. `expected` and `delay` are `null` without live data.
+- `status`: `scheduled`, `live`, `cancelled`, `skipped` (doesn't stop here today) or `added` (not in the timetable; `planned` is then empty).
+- `loose: true`: runs every so many minutes; the time is a guess. `number`: a train's number.
+- Departures are sorted by `expected`, or else `planned`. `code`, `platform`, `number`, `short`, `long`, `text` and `url` can be absent;
+  `wheelchair`, `until` and `liveAt` can be `null`.
+
+#### `GET /api/v1/transit/route?feed=<id>&route=<id>`
+
+`route` as above, `agency`, `agencyUrl`, `url`, `vehicles` (how many are on the road, as far as is known), `alerts`, `source`, and
+
+- `directions`: `[{"headsign": "Harbour", "variants": 2, "stops": [Stop, …]}]`, the most frequent first, each with its usual stops in
+  order. `variants` counts other courses with the same headsign.
+- `lines`: its courses to draw, each a list of `[lon, lat]`.
+
+#### `GET /api/v1/transit/trip?feed=<id>&trip=<id>&date=<YYYYMMDD>&start=<H:MM:SS>`
+
+One run with its stops. Pass `date` and `start` as a departure or vehicle gave them; both are optional.
+`route`, `headsign`, `number`, `timezone`, `status` (`scheduled`, `live` or `cancelled`), `alerts`, `liveAt`, `source`, and `calls`:
+`[{"stop": Stop, "platform": "2", "planned": "…", "expected": "…", "delay": 120, "skipped": false, "passed": true}]`.
+
+All three answer 404 when the timetable doesn't have it (any more). Ids can change with a new timetable: keep them only while the screen is open.
+
+Credit while the layer shows: "Transit: the agencies' timetables and live data, found through the Mobility Database", and each feed's `name` with its `licence`.
 
 ### `GET /api/v1/places/in-bbox`
 

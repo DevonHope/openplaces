@@ -196,16 +196,18 @@ func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user st
 	}
 }
 
-// events streams what the collector finds and news about shared bikes and closed roads (Server-Sent Events).
+// events streams what the collector finds and news of live layers and closed roads (Server-Sent Events).
 func (s *Server) events(web bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, user string) {
 		rc := longResponse(w, 0)
 		ch, cancel := s.col.Subscribe(user, web)
 		defer cancel()
-		mob, cancelMob := s.mobilityEvents(r, user)
+		mob, cancelMob := layerEvents(s.mob.Views(), r, user)
 		defer cancelMob()
 		roads, cancelRoads := s.closed.Subscribe()
 		defer cancelRoads()
+		moving, cancelMoving := layerEvents(s.transit.Views(), r, user)
+		defer cancelMoving()
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Accel-Buffering", "no") // nginx: pass events on at once
@@ -230,6 +232,8 @@ func (s *Server) events(web bool) handler {
 				send("shared-mobility", e)
 			case e := <-roads:
 				send("closures", e)
+			case e := <-moving:
+				send("transit", e)
 			case <-keepalive.C:
 				_, err = io.WriteString(w, ": keepalive\n\n")
 			case <-r.Context().Done():

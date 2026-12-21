@@ -80,7 +80,14 @@ docker compose up -d --build
    screen in a public catalogue. See [docs/LAYERS.md](docs/LAYERS.md).
 6. **Directions, road closures, traffic** (optional): your own router for car, bike and walking, closures from
    your road authority, traffic colours with a HERE key. See [docs/ROUTING.md](docs/ROUTING.md).
-7. **The app.** Build and publish the APK to your portal with
+7. **Public transit** (optional). Lines, stops, departures and live vehicles from the timetables you
+   choose. See [docs/TRANSIT.md](docs/TRANSIT.md):
+
+   ```bash
+   docker compose exec openplaces openplaces transit list
+   docker compose exec openplaces openplaces transit add <id> <id>
+   ```
+8. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
@@ -125,6 +132,7 @@ Keep instances private (that is why sign-in is required) and don't publish scrap
 
 [GNU AGPL-3.0](LICENSE). If you run a modified server for other people, offer them its source
 (set `SOURCE_URL`). The scraper is a separate MIT-licensed project, run as its own container.
+Transit timetables come from the agencies, found through the [Mobility Database](https://mobilitydatabase.org/).
 Map data and places from OpenStreetMap © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
 available under the Open Database License; default tiles by [OpenFreeMap](https://openfreemap.org).
 Mesh node data from [MeshMap.net](https://meshmap.net/), via [Meshtastic](https://meshtastic.org/)'s public MQTT server.

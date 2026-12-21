@@ -20,6 +20,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"openplaces/internal/wire"
 )
 
 const (
@@ -29,81 +31,7 @@ const (
 
 var errFormat = errors.New("not a valid .osm.pbf file")
 
-// ---------------------------------------------------------------- protobuf
-
-// message walks the fields of one protobuf message. Lengths are checked, so a
-// damaged file gives an error, never a panic.
-type message struct {
-	b   []byte
-	num int
-	val uint64 // for numbers
-	sub []byte // for bytes, strings, messages and packed lists
-	err error
-}
-
-func (m *message) varint() uint64 {
-	v, n := binary.Uvarint(m.b)
-	if n <= 0 {
-		m.err, m.b = errFormat, nil
-		return 0
-	}
-	m.b = m.b[n:]
-	return v
-}
-
-func (m *message) next() bool {
-	if len(m.b) == 0 || m.err != nil {
-		return false
-	}
-	key := m.varint()
-	m.num, m.val, m.sub = int(key>>3), 0, nil
-	skip := 0
-	switch key & 7 {
-	case 0:
-		m.val = m.varint()
-	case 1:
-		skip = 8
-	case 2:
-		n := m.varint()
-		if n > uint64(len(m.b)) {
-			m.err = errFormat
-			return false
-		}
-		m.sub, m.b = m.b[:n], m.b[n:]
-	case 5:
-		skip = 4
-	default:
-		m.err = errFormat
-	}
-	if skip > len(m.b) {
-		m.err = errFormat
-	}
-	if m.err != nil {
-		return false
-	}
-	m.b = m.b[skip:]
-	return true
-}
-
-func zigzag(v uint64) int64 { return int64(v>>1) ^ -int64(v&1) }
-
-// packed reads a list of numbers.
-type packed struct{ b []byte }
-
-func (p *packed) more() bool { return len(p.b) > 0 }
-
-func (p *packed) uint() uint64 {
-	v, n := binary.Uvarint(p.b)
-	if n <= 0 {
-		p.b = nil
-		return 0
-	}
-	p.b = p.b[n:]
-	return v
-}
-
-func (p *packed) sint() int64 { return zigzag(p.uint()) }
-
+// ---------------------------------------------------------------- lists
 func sints(b []byte) []int64 { // delta coded
 	n := 0
 	for _, c := range b {
@@ -112,9 +40,9 @@ func sints(b []byte) []int64 { // delta coded
 		}
 	}
 	out := make([]int64, 0, n)
-	p := packed{b}
-	for last := int64(0); p.more(); {
-		last += p.sint()
+	p := wire.Packed{B: b}
+	for last := int64(0); p.More(); {
+		last += p.Sint()
 		out = append(out, last)
 	}
 	return out
@@ -122,8 +50,8 @@ func sints(b []byte) []int64 { // delta coded
 
 func uints(b []byte) []uint64 {
 	var out []uint64
-	for p := (packed{b}); p.more(); {
-		out = append(out, p.uint())
+	for p := (wire.Packed{B: b}); p.More(); {
+		out = append(out, p.Uint())
 	}
 	return out
 }
@@ -282,16 +210,16 @@ func readBlob(in io.Reader) (kind string, blob []byte, err error) {
 		return "", nil, io.ErrUnexpectedEOF
 	}
 	length := uint64(0)
-	m := message{b: b}
-	for m.next() {
-		switch m.num {
+	m := wire.Message{B: b}
+	for m.Next() {
+		switch m.Num {
 		case 1:
-			kind = string(m.sub)
+			kind = string(m.Sub)
 		case 3:
-			length = m.val
+			length = m.Val
 		}
 	}
-	if m.err != nil || length > maxBlob {
+	if m.Err != nil || length > maxBlob {
 		return "", nil, errors.New("bad block header")
 	}
 	blob = make([]byte, length)
@@ -302,20 +230,20 @@ func readBlob(in io.Reader) (kind string, blob []byte, err error) {
 }
 
 func inflate(blob []byte) ([]byte, error) {
-	m := message{b: blob}
+	m := wire.Message{B: blob}
 	size := uint64(0)
 	var packed []byte
-	for m.next() {
-		switch m.num {
+	for m.Next() {
+		switch m.Num {
 		case 1:
-			return m.sub, nil
+			return m.Sub, nil
 		case 2:
-			size = m.val
+			size = m.Val
 		case 3:
-			packed = m.sub
+			packed = m.Sub
 		}
 	}
-	if m.err != nil || packed == nil || size > maxBlob {
+	if m.Err != nil || packed == nil || size > maxBlob {
 		return nil, fmt.Errorf("%w (unknown compression)", errFormat)
 	}
 	z, err := zlib.NewReader(bytes.NewReader(packed))
@@ -335,27 +263,27 @@ func inflate(blob []byte) ([]byte, error) {
 
 func decodeHeader(b []byte) (Header, error) {
 	var h Header
-	m := message{b: b}
-	for m.next() {
-		switch m.num {
+	m := wire.Message{B: b}
+	for m.Next() {
+		switch m.Num {
 		case 1:
 			var v [5]float64
-			x := message{b: m.sub}
-			for x.next() {
-				if x.num >= 1 && x.num <= 4 {
-					v[x.num] = float64(zigzag(x.val)) / 1e9
+			x := wire.Message{B: m.Sub}
+			for x.Next() {
+				if x.Num >= 1 && x.Num <= 4 {
+					v[x.Num] = float64(wire.Zigzag(x.Val)) / 1e9
 				}
 			}
 			h.Box = &Box{MinLon: v[1], MaxLon: v[2], MaxLat: v[3], MinLat: v[4]}
 		case 4:
-			if f := string(m.sub); f != "OsmSchema-V0.6" && f != "DenseNodes" {
+			if f := string(m.Sub); f != "OsmSchema-V0.6" && f != "DenseNodes" {
 				return h, fmt.Errorf("the extract needs %q, which this reader does not support", f)
 			}
 		case 32:
-			h.Time = time.Unix(int64(m.val), 0).UTC()
+			h.Time = time.Unix(int64(m.Val), 0).UTC()
 		}
 	}
-	return h, m.err
+	return h, m.Err
 }
 
 type decoder struct {
@@ -371,53 +299,53 @@ type decoder struct {
 func decode(b []byte, what int, keys map[string]bool) (*block, error) {
 	d := decoder{gran: 100, dateGran: 1000}
 	var groups [][]byte
-	m := message{b: b}
-	for m.next() {
-		switch m.num {
+	m := wire.Message{B: b}
+	for m.Next() {
+		switch m.Num {
 		case 1:
-			s := message{b: m.sub}
-			for s.next() {
-				d.strings = append(d.strings, s.sub)
-				d.wanted = append(d.wanted, keys[string(s.sub)])
+			s := wire.Message{B: m.Sub}
+			for s.Next() {
+				d.strings = append(d.strings, s.Sub)
+				d.wanted = append(d.wanted, keys[string(s.Sub)])
 			}
-			if s.err != nil {
-				return nil, s.err
+			if s.Err != nil {
+				return nil, s.Err
 			}
 		case 2:
-			groups = append(groups, m.sub)
+			groups = append(groups, m.Sub)
 		case 17:
-			d.gran = int64(m.val)
+			d.gran = int64(m.Val)
 		case 18:
-			d.dateGran = int64(m.val)
+			d.dateGran = int64(m.Val)
 		case 19:
-			d.lat0 = int64(m.val)
+			d.lat0 = int64(m.Val)
 		case 20:
-			d.lon0 = int64(m.val)
+			d.lon0 = int64(m.Val)
 		}
 	}
-	if m.err != nil {
-		return nil, m.err
+	if m.Err != nil {
+		return nil, m.Err
 	}
 	for _, g := range groups {
-		m := message{b: g}
-		for m.next() {
+		m := wire.Message{B: g}
+		for m.Next() {
 			var err error
 			switch {
-			case m.num == 1 && what&readNodes != 0:
-				err = d.node(m.sub)
-			case m.num == 2 && what&readNodes != 0:
-				err = d.dense(m.sub)
-			case m.num == 3 && what&readWays != 0:
-				err = d.way(m.sub)
-			case m.num == 4 && what&readRelations != 0:
-				err = d.relation(m.sub)
+			case m.Num == 1 && what&readNodes != 0:
+				err = d.node(m.Sub)
+			case m.Num == 2 && what&readNodes != 0:
+				err = d.dense(m.Sub)
+			case m.Num == 3 && what&readWays != 0:
+				err = d.way(m.Sub)
+			case m.Num == 4 && what&readRelations != 0:
+				err = d.relation(m.Sub)
 			}
 			if err != nil {
 				return nil, err
 			}
 		}
-		if m.err != nil {
-			return nil, m.err
+		if m.Err != nil {
+			return nil, m.Err
 		}
 	}
 	return &d.out, nil
@@ -449,78 +377,78 @@ func (d *decoder) tags(keys, vals []uint64) map[string]string {
 func (d *decoder) coord(offset, v int64) float64 { return float64(offset+d.gran*v) / 1e9 }
 
 func (d *decoder) info(b []byte) int64 {
-	m := message{b: b}
-	for m.next() {
-		if m.num == 2 {
-			return int64(m.val) * d.dateGran / 1000
+	m := wire.Message{B: b}
+	for m.Next() {
+		if m.Num == 2 {
+			return int64(m.Val) * d.dateGran / 1000
 		}
 	}
 	return 0
 }
 
 // common reads the fields all objects share.
-func (d *decoder) common(b []byte, other func(*message)) (object, error) {
+func (d *decoder) common(b []byte, other func(*wire.Message)) (object, error) {
 	var o object
 	var keys, vals []uint64
-	m := message{b: b}
-	for m.next() {
-		switch m.num {
+	m := wire.Message{B: b}
+	for m.Next() {
+		switch m.Num {
 		case 1:
-			o.id = int64(m.val)
+			o.id = int64(m.Val)
 		case 2:
-			keys = uints(m.sub)
+			keys = uints(m.Sub)
 		case 3:
-			vals = uints(m.sub)
+			vals = uints(m.Sub)
 		case 4:
-			o.edited = d.info(m.sub)
+			o.edited = d.info(m.Sub)
 		default:
 			other(&m)
 		}
 	}
 	o.tags = d.tags(keys, vals)
-	return o, m.err
+	return o, m.Err
 }
 
 func (d *decoder) node(b []byte) error {
 	var n node
 	var err error
-	n.object, err = d.common(b, func(m *message) {
-		switch m.num {
+	n.object, err = d.common(b, func(m *wire.Message) {
+		switch m.Num {
 		case 8:
-			n.lat = d.coord(d.lat0, zigzag(m.val))
+			n.lat = d.coord(d.lat0, wire.Zigzag(m.Val))
 		case 9:
-			n.lon = d.coord(d.lon0, zigzag(m.val))
+			n.lon = d.coord(d.lon0, wire.Zigzag(m.Val))
 		}
 	})
-	n.id = zigzag(uint64(n.id)) // nodes alone store their id zigzag coded
+	n.id = wire.Zigzag(uint64(n.id)) // nodes alone store their id zigzag coded
 	d.out.nodes = append(d.out.nodes, n)
 	return err
 }
 
 func (d *decoder) dense(b []byte) error {
 	var ids, lats, lons, times []int64
-	var kv packed
-	m := message{b: b}
-	for m.next() {
-		switch m.num {
+	var kv wire.Packed
+	m := wire.Message{B: b}
+	for m.Next() {
+		switch m.Num {
 		case 1:
-			ids = sints(m.sub)
+			ids = sints(m.Sub)
 		case 5:
-			i := message{b: m.sub}
-			for i.next() {
-				if i.num == 2 {
-					times = sints(i.sub)
+			i := wire.Message{B: m.Sub}
+			for i.Next() {
+				if i.Num == 2 {
+					times = sints(i.Sub)
 				}
 			}
 		case 8:
-			lats = sints(m.sub)
+			lats = sints(m.Sub)
 		case 9:
-			lons = sints(m.sub)
+			lons = sints(m.Sub)
 		case 10:
-			kv = packed{m.sub}
+			kv = wire.Packed{B: m.Sub}
 		}
 	}
-	if m.err != nil || len(lats) != len(ids) || len(lons) != len(ids) {
+	if m.Err != nil || len(lats) != len(ids) || len(lons) != len(ids) {
 		return errFormat
 	}
 	d.out.nodes = slices.Grow(d.out.nodes, len(ids))
@@ -531,12 +459,12 @@ func (d *decoder) dense(b []byte) error {
 			n.edited = times[i] * d.dateGran / 1000
 		}
 		keys, vals = keys[:0], vals[:0]
-		for kv.more() {
-			k := kv.uint()
+		for kv.More() {
+			k := kv.Uint()
 			if k == 0 {
 				break
 			}
-			keys, vals = append(keys, k), append(vals, kv.uint())
+			keys, vals = append(keys, k), append(vals, kv.Uint())
 		}
 		if len(keys) > 0 {
 			n.tags = d.tags(keys, vals)
@@ -549,9 +477,9 @@ func (d *decoder) dense(b []byte) error {
 func (d *decoder) way(b []byte) error {
 	var w way
 	var err error
-	w.object, err = d.common(b, func(m *message) {
-		if m.num == 8 {
-			w.refs = sints(m.sub)
+	w.object, err = d.common(b, func(m *wire.Message) {
+		if m.Num == 8 {
+			w.refs = sints(m.Sub)
 		}
 	})
 	d.out.ways = append(d.out.ways, w)
@@ -563,14 +491,14 @@ func (d *decoder) relation(b []byte) error {
 	var roles, kinds []uint64
 	var ids []int64
 	var err error
-	r.object, err = d.common(b, func(m *message) {
-		switch m.num {
+	r.object, err = d.common(b, func(m *wire.Message) {
+		switch m.Num {
 		case 8:
-			roles = uints(m.sub)
+			roles = uints(m.Sub)
 		case 9:
-			ids = sints(m.sub)
+			ids = sints(m.Sub)
 		case 10:
-			kinds = uints(m.sub)
+			kinds = uints(m.Sub)
 		}
 	})
 	if err != nil || len(roles) != len(ids) || len(kinds) != len(ids) {

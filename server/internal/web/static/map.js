@@ -186,6 +186,7 @@ import { osmSection } from "/static/osm.js";
     selectedId = null; draw();
     results.hidden = true; detail.hidden = false;
     detail.replaceChildren(back, ...nodes);
+    detail.scrollIntoView({ block: "start" });
   }
 
   // Runs when the camera stops moving (event-driven, never on a timer).

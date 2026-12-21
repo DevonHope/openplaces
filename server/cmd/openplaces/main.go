@@ -9,6 +9,8 @@
 //	openplaces osm-import -name N -extract URL|FILE [-bbox W,S,E,N | -area FILE.geojson]
 //	                                 add places from an OpenStreetMap extract
 //	openplaces osm-refresh           bring those areas up to date
+//	openplaces transit list|add|refresh|remove
+//	                                 timetables, lines and stops of public transit
 //	openplaces healthcheck           exit 0 if the local server answers /healthz
 package main
 
@@ -63,10 +65,12 @@ func main() {
 		err = osmImport(os.Args[2:])
 	case "osm-refresh":
 		err = osmRefresh()
+	case "transit":
+		err = transitCommand(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, osm-import, osm-refresh, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, osm-import, osm-refresh, transit, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)

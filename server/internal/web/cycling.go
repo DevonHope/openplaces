@@ -1,19 +1,14 @@
 package web
 
 import (
-	"compress/gzip"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"regexp"
-	"strconv"
-	"strings"
 	"time"
 
 	"openplaces/internal/bikelanes"
-	"openplaces/internal/mobility"
+	"openplaces/internal/live"
 	"openplaces/internal/store"
 )
 
@@ -28,48 +23,67 @@ func (s *Server) cyclingRoutes(mux *http.ServeMux, prefix string, wrap func(hand
 	mux.Handle("GET "+prefix+"/bike-lanes/tiles/{z}/{x}/{y}", wrap(s.apiBikeLaneTile))
 }
 
-// mobilityEvents is nil, and so never delivers, for a page that names no client.
-func (s *Server) mobilityEvents(r *http.Request, user string) (<-chan mobility.Event, func()) {
+// layerEvents hears news about one layer for the client a page names. Without one the
+// channel is nil and never delivers.
+func layerEvents[E any](views *live.Views[E], r *http.Request, user string) (<-chan E, func()) {
 	c := r.URL.Query().Get("client")
 	if !clientID.MatchString(c) {
 		return nil, func() {}
 	}
-	return s.mob.Subscribe(user, c)
+	return views.Subscribe(user, c)
 }
 
-func (s *Server) apiMobilityView(w http.ResponseWriter, r *http.Request, user string) {
-	var in struct {
-		Client string
-		BBox   []float64
-		Zoom   float64
-	}
+// view is what a client says it looks at.
+type view struct {
+	Client string
+	BBox   []float64
+	Zoom   float64
+	Feeds  []string // transit only
+
+	box *store.BBox // nil: it stopped looking
+}
+
+func readView(w http.ResponseWriter, r *http.Request) (view, bool) {
+	var in view
 	if !readJSON(w, r, &in) {
-		return
+		return in, false
 	}
 	if !clientID.MatchString(in.Client) {
 		jsonError(w, http.StatusBadRequest, "client must be 8-64 letters, digits, - or _")
-		return
+		return in, false
 	}
 	if in.BBox == nil {
-		s.mob.Unwatch(user, in.Client)
-		w.WriteHeader(http.StatusNoContent)
-		return
+		return in, true
 	}
 	b, err := boxOf(in.BBox)
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if b.MaxLon-b.MinLon > 2 || b.MaxLat-b.MinLat > 2 {
-		jsonError(w, http.StatusBadRequest, "bbox may be at most 2 x 2 degrees; zoom in")
-		return
+		return in, false
 	}
 	if !(in.Zoom >= 0 && in.Zoom <= 24) {
 		jsonError(w, http.StatusBadRequest, "zoom must be 0-24")
+		return in, false
+	}
+	in.box = b
+	return in, true
+}
+
+func (s *Server) apiMobilityView(w http.ResponseWriter, r *http.Request, user string) {
+	in, ok := readView(w, r)
+	if !ok {
 		return
 	}
-	a, err := s.mob.Watch(r.Context(), user, in.Client, *b, in.Zoom)
-	if errors.Is(err, mobility.ErrBusy) {
+	if in.box == nil {
+		s.mob.Views().Drop(user, in.Client)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if in.box.MaxLon-in.box.MinLon > 2 || in.box.MaxLat-in.box.MinLat > 2 {
+		jsonError(w, http.StatusBadRequest, "bbox may be at most 2 x 2 degrees; zoom in")
+		return
+	}
+	a, err := s.mob.Watch(r.Context(), user, in.Client, *in.box, in.Zoom)
+	if errors.Is(err, live.ErrBusy) {
 		jsonError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
@@ -77,16 +91,7 @@ func (s *Server) apiMobilityView(w http.ResponseWriter, r *http.Request, user st
 		serverError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	var out io.Writer = w
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		out = gz
-	}
-	json.NewEncoder(out).Encode(a)
+	sendLarge(w, r, a)
 }
 
 func (s *Server) apiMobilityDetails(w http.ResponseWriter, r *http.Request, _ string) {
@@ -139,25 +144,8 @@ func (s *Server) apiBikeLanes(w http.ResponseWriter, r *http.Request, prefix str
 }
 
 func (s *Server) apiBikeLaneTile(w http.ResponseWriter, r *http.Request, _ string) {
-	z, err1 := strconv.Atoi(r.PathValue("z"))
-	x, err2 := strconv.Atoi(r.PathValue("x"))
-	y, err3 := strconv.Atoi(r.PathValue("y"))
-	if err1 != nil || err2 != nil || err3 != nil || z < 0 || z > bikelanes.MaxZoom || x < 0 || y < 0 || x >= 1<<z || y >= 1<<z {
-		jsonError(w, http.StatusBadRequest, "no such tile")
-		return
+	if id, ok := tileID(w, r, bikelanes.MaxZoom); ok {
+		b, err := bikelanes.Tile(r.Context(), s.st, id)
+		sendTile(w, r, b, err)
 	}
-	b, err := bikelanes.Tile(r.Context(), s.st, z, x, y)
-	if err != nil {
-		if r.Context().Err() == nil {
-			serverError(w, err)
-		}
-		return
-	}
-	w.Header().Set("Cache-Control", "private, max-age=604800")
-	if len(b) == 0 {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	w.Header().Set("Content-Type", "application/vnd.mapbox-vector-tile")
-	w.Write(b)
 }

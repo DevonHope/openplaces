@@ -102,7 +102,7 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .legend .key { display: flex; align-items: center; gap: 0.4rem; }
 .legend .keys { display: flex; flex-wrap: wrap; gap: 0 0.8rem; }
 .legend .key i { width: 11px; height: 11px; border-radius: 3px; }
-.over-shared .maplibregl-canvas { cursor: pointer !important; }
+.over-shared .maplibregl-canvas, .over-transit .maplibregl-canvas { cursor: pointer !important; }
 .detail .numbers { display: flex; gap: 1.6rem; margin: 0.6rem 0; }
 .detail .numbers strong { display: block; font-size: 1.7rem; line-height: 1.1; }
 .detail .warn { color: var(--danger); margin: 0.3rem 0; }
@@ -155,3 +155,23 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .profile polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .profile .cursor { stroke: var(--fg); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .google { margin: 0.8rem 0; }
+/* ---- transit */
+.detail .back + .back { margin-left: 1rem; }
+.legend input { padding: 0; margin: 0; }
+.sign { display: inline-block; min-width: 1.6em; padding: 0.05em 0.4em; border-radius: 6px; font-weight: 700; text-align: center; font-size: 0.92em; line-height: 1.5; }
+.signs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0.5rem 0; }
+.detail .alerts { background: var(--chip); border-radius: 10px; padding: 0.4rem 0.7rem; margin: 0.5rem 0; font-size: 0.92rem; }
+.departures, .course { list-style: none; margin: 0.4rem 0; padding: 0; }
+.departures li { display: flex; align-items: center; gap: 0.6rem; padding: 0.4rem 0.2rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+.departures li:hover, .departures li:focus { background: var(--chip); outline: none; }
+.departures .to { flex: 1; min-width: 0; line-height: 1.25; }
+.departures small, .course small { display: block; color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+.departures .when { text-align: right; white-space: nowrap; line-height: 1.2; }
+.when.live strong, .course .when.live { color: #15803d; }
+.when.gone strong, .course .gone .when, .course .gone .textbtn { text-decoration: line-through; color: var(--danger); }
+.course li { padding: 0.18rem 0; }
+.course.times li { display: flex; gap: 0.7rem; align-items: baseline; }
+.course .when { font-variant-numeric: tabular-nums; }
+.course .textbtn { color: var(--fg); text-align: left; }
+.course .passed { opacity: 0.55; }
+@media (prefers-color-scheme: dark) { .when.live strong, .course .when.live { color: #4ade80; } }

@@ -14,40 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"openplaces/internal/fetch"
 	"openplaces/internal/store"
 )
 
-func TestOnlyPublicAddresses(t *testing.T) {
-	for a, want := range map[string]bool{
-		"8.8.8.8": true, "2606:4700::1111": true, "127.0.0.1": false, "169.254.169.254": false, "0.0.0.0": false,
-		"::1": false, "fe80::1": false, "fd00::1": false, "64:ff9b::7f00:1": false, "224.0.0.1": false, "255.255.255.255": false,
-	} {
-		if got := publicAddr(netip.MustParseAddr(a)); got != want {
-			t.Errorf("%s: public = %v", a, got)
-		}
-	}
-	for _, p := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"} {
-		if a := netip.MustParsePrefix(p).Addr().Next(); publicAddr(a) {
-			t.Errorf("%s is not public", a)
-		}
-	}
-	srv := httptest.NewTLSServer(http.NotFoundHandler())
-	defer srv.Close()
-	f := newFetcher(publicAddr)
-	if _, err := f.get(context.Background(), srv.URL, 100); err == nil || !strings.Contains(err.Error(), "non-public") {
-		t.Errorf("connected to this machine: %v", err)
-	}
-}
-
-func TestURLs(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://example.org/gbfs.json": "https://example.org/gbfs.json", "http://example.org/a?b=c": "https://example.org/a?b=c",
-		"http://example.org:81/": "", "ftp://example.org/": "", "file:///etc/passwd": "", "https://u:p@example.org/": "", "": "",
-	} {
-		if got, ok := httpsURL(in); got != want || ok != (want != "") {
-			t.Errorf("httpsURL(%q) = %q", in, got)
-		}
-	}
+func TestWebURL(t *testing.T) {
 	if webURL("javascript:alert(1)") != "" || webURL("app://open") != "" {
 		t.Error("only web links may reach a page")
 	}
@@ -177,8 +148,8 @@ func TestFollowsWhatIsInView(t *testing.T) {
 	}
 	defer st.Close()
 	s := New(st)
-	s.fetch = newFetcher(func(netip.Addr) bool { return true })
-	s.fetch.client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	s.fetch = fetch.NewFor(func(netip.Addr) bool { return true })
+	s.fetch.Client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	s.catalogueURL, s.townsURL = srv.URL+"/systems.csv", srv.URL+"/towns.zip"
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -193,9 +164,9 @@ func TestFollowsWhatIsInView(t *testing.T) {
 		}
 		return a
 	}
-	events, stop := s.Subscribe("alice", "client-1")
+	events, stop := s.Views().Subscribe("alice", "client-1")
 	defer stop()
-	other, stopOther := s.Subscribe("alice", "client-2") // same user, another page without the layer
+	other, stopOther := s.Views().Subscribe("alice", "client-2") // same user, another page without the layer
 	defer stopOther()
 	a := ask("alice", 17)
 	if !a.Loading {
@@ -274,8 +245,8 @@ func TestSlowsDownWhenAskedTo(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := New(nil)
-	s.fetch = newFetcher(func(netip.Addr) bool { return true })
-	s.fetch.client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	s.fetch = fetch.NewFor(func(netip.Addr) bool { return true })
+	s.fetch.Client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
 	b, err := s.download(srv.URL + "/feed")
 	if err != nil || string(b) != "ok" || n != 2 {
 		t.Errorf("%q %v after %d requests", b, err, n)

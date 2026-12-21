@@ -653,11 +653,12 @@ func (s *Server) apiPoster(w http.ResponseWriter, r *http.Request, user string) 
 
 // ---------------------------------------------------------------- removing files
 
-// Start ties background work to ctx: following shared bikes while somebody looks, and
+// Start ties background work to ctx: following live data while somebody looks, and
 // removing files left by a crash and by uploads nobody finished, now and every hour.
 func (s *Server) Start(ctx context.Context) {
 	s.mob.Start(ctx)
 	s.closed.Start(ctx)
+	s.transit.Start(ctx)
 	go func() {
 		tick := time.NewTicker(time.Hour)
 		defer tick.Stop()
