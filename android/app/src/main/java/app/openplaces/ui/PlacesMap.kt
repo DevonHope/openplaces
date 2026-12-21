@@ -55,6 +55,43 @@ private const val CLUSTER_COUNT = "op-cluster-count"
 private const val POINTS = "op-points"
 private const val LABELS = "op-labels"
 
+/**
+ * A MapLibre MapView that follows the screen's lifecycle (start, resume, pause, stop) and is
+ * destroyed when it leaves the composition.
+ */
+@Composable
+fun rememberLifecycleMapView(): MapView {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val mapView = remember {
+        MapLibre.getInstance(context.applicationContext)
+        // MapLibre would otherwise read the network state, which needs a permission this app
+        // does not ask for. Saying "connected" just means it always tries; failed tiles retry.
+        MapLibre.setConnected(true)
+        MapView(context).apply { onCreate(null) }
+    }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            // Leaving the composition while started: run the remaining lifecycle calls in order.
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+    return mapView
+}
+
 /** Lets the screen ask the map for things the map owns (here: showing the user's location). */
 class MapHandle {
     internal var showLocation: (() -> Boolean)? = null
@@ -81,58 +118,33 @@ fun PlacesMap(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val idleCallback by rememberUpdatedState(onCameraIdle)
     val clickCallback by rememberUpdatedState(onPlaceClick)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
-    val mapView = remember {
-        MapLibre.getInstance(context.applicationContext)
-        // MapLibre would otherwise read the network state, which needs a permission this app
-        // does not ask for. Saying "connected" just means it always tries; failed tiles retry.
-        MapLibre.setConnected(true)
-        MapView(context).apply {
-            onCreate(null)
-            getMapAsync { m ->
-                m.uiSettings.isAttributionEnabled = true
-                m.uiSettings.isLogoEnabled = true
-                m.uiSettings.isRotateGesturesEnabled = true
-                m.cameraPosition = initialCamera?.let {
-                    CameraPosition.Builder().target(LatLng(it.lat, it.lon)).zoom(it.zoom).build()
-                } ?: CameraPosition.Builder().target(LatLng(20.0, 0.0)).zoom(1.0).build()
-                m.addOnCameraIdleListener {
-                    val r = m.projection.visibleRegion.latLngBounds
-                    val target = m.cameraPosition.target ?: return@addOnCameraIdleListener
-                    idleCallback(
-                        Viewport(
-                            bbox = Bbox.fromBounds(r.longitudeWest, r.latitudeSouth, r.longitudeEast, r.latitudeNorth),
-                            center = LatLon(target.latitude, target.longitude),
-                            zoom = m.cameraPosition.zoom,
-                        )
+    val mapView = rememberLifecycleMapView()
+    LaunchedEffect(mapView) {
+        mapView.getMapAsync { m ->
+            m.uiSettings.isAttributionEnabled = true
+            m.uiSettings.isLogoEnabled = true
+            m.uiSettings.isRotateGesturesEnabled = true
+            m.cameraPosition = initialCamera?.let {
+                CameraPosition.Builder().target(LatLng(it.lat, it.lon)).zoom(it.zoom).build()
+            } ?: CameraPosition.Builder().target(LatLng(20.0, 0.0)).zoom(1.0).build()
+            m.addOnCameraIdleListener {
+                val r = m.projection.visibleRegion.latLngBounds
+                val target = m.cameraPosition.target ?: return@addOnCameraIdleListener
+                idleCallback(
+                    Viewport(
+                        bbox = Bbox.fromBounds(r.longitudeWest, r.latitudeSouth, r.longitudeEast, r.latitudeNorth),
+                        center = LatLon(target.latitude, target.longitude),
+                        zoom = m.cameraPosition.zoom,
                     )
-                }
-                m.addOnMapClickListener { latLng -> handleClick(m, latLng, density.density) { clickCallback(it) } }
-                map = m
+                )
             }
-        }
-    }
-
-    // MapView needs every lifecycle call; onCreate already ran above.
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            mapView.onDestroy()
+            m.addOnMapClickListener { latLng -> handleClick(m, latLng, density.density) { clickCallback(it) } }
+            map = m
         }
     }
 

@@ -48,7 +48,7 @@ import app.openplaces.BuildConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> Unit) {
     var url by rememberSaveable { mutableStateOf(vm.server?.serverUrl.orEmpty()) }
     var token by rememberSaveable { mutableStateOf(vm.server?.token.orEmpty()) }
     var showToken by rememberSaveable { mutableStateOf(false) }
@@ -147,11 +147,25 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
                 is TestResult.Error -> Text(r.message, color = MaterialTheme.colorScheme.error)
             }
 
+            if (vm.server != null || vm.hasOfflineData) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Text("Download regions", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Have your server collect everything in an area you pick, then save it on this phone to use without a connection.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = {
+                    vm.clearTestResult()
+                    onOpenRegions()
+                }) { Text("Download regions") }
+            }
+
             if (vm.server != null) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("Sign out", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Forgets the server and its token on this phone. To cut the phone off for good, also revoke the token on the web portal.",
+                    "Forgets the server and its token, and deletes every region saved on this phone. " +
+                        "To cut the phone off for good, also revoke the token on the web portal.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedButton(onClick = { confirmSignOut = true }) { Text("Sign out") }
@@ -171,7 +185,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out?") },
-            text = { Text("This phone forgets the server address and token.") },
+            text = { Text("This phone forgets the server address and token and deletes all saved regions.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false

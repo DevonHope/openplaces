@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -124,7 +125,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         ) {
             SearchField(
                 query = vm.query,
-                onQueryChange = { vm.query = it },
+                onQueryChange = vm::onQueryChange,
                 onSearch = {
                     focus.clearFocus()
                     vm.search()
@@ -136,6 +137,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 SearchResults(
                     results = vm.searchResults,
                     searching = vm.searching,
+                    liveSearching = vm.liveSearching,
+                    liveNote = vm.liveNote,
                     onPick = {
                         focus.clearFocus()
                         vm.openPlace(it, flyTo = true)
@@ -145,7 +148,12 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 CategoryChips(vm)
             }
             UpdateBanner(vm)
-            ConnectionCard(vm.connection, vm.server?.host, onOpenSettings = onOpenSettings, onRetry = vm::refreshConfig)
+            val offlineWithData = vm.hasOfflineData && (vm.offlineMode || vm.connection is Connection.Offline)
+            if (offlineWithData) {
+                OfflineBanner(onRetry = vm::refreshConfig)
+            } else {
+                ConnectionCard(vm.connection, vm.server?.host, onOpenSettings = onOpenSettings, onRetry = vm::refreshConfig)
+            }
         }
 
         Column(
@@ -292,19 +300,50 @@ private fun CategoryChips(vm: MainViewModel) {
 }
 
 @Composable
-private fun SearchResults(results: List<PlaceSummary>?, searching: Boolean, onPick: (PlaceSummary) -> Unit) {
+private fun SearchResults(
+    results: List<PlaceSummary>?,
+    searching: Boolean,
+    liveSearching: Boolean,
+    liveNote: String?,
+    onPick: (PlaceSummary) -> Unit,
+) {
     Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-        when {
-            searching && results == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(28.dp))
-            }
-            results.isNullOrEmpty() -> Text("No places match.", Modifier.padding(20.dp))
-            else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                items(results, key = { it.id }) { p ->
-                    ResultRow(p, onClick = { onPick(p) })
-                    HorizontalDivider()
+        Column {
+            // Live search still asking the source: a thin bar over the stored results.
+            if (liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            when {
+                searching && results == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(28.dp))
+                }
+                results.isNullOrEmpty() -> Text(
+                    if (liveSearching) "Searching more widely…" else "No places match.",
+                    Modifier.padding(20.dp),
+                )
+                else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    items(results, key = { it.id }) { p ->
+                        ResultRow(p, onClick = { onPick(p) })
+                        HorizontalDivider()
+                    }
                 }
             }
+            liveNote?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineBanner(onRetry: () -> Unit) {
+    Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 2.dp, color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Offline: saved regions only", style = MaterialTheme.typography.labelLarge)
+            TextButton(onClick = onRetry) { Text("Retry") }
         }
     }
 }

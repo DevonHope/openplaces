@@ -8,7 +8,12 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.round
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** `minLon,minLat,maxLon,maxLat`, rounded to 6 decimals (about 10 cm). */
 data class Bbox(val minLon: Double, val minLat: Double, val maxLon: Double, val maxLat: Double) {
@@ -80,5 +85,57 @@ object PlaceLinksText {
         if (url.isNullOrBlank()) return false
         val scheme = url.trim().substringBefore(':', "").lowercase(Locale.ROOT)
         return (scheme == "https" || scheme == "http") && url.trim().length > scheme.length + 3
+    }
+}
+
+/** Sizes of a region frame, and the server's 50 km limit. */
+object RegionMath {
+    const val EARTH_RADIUS_KM = 6371.0088
+    const val MAX_SIDE_KM = 50.0
+    /** The app stops a little short of the limit so rounding on the server never refuses a frame. */
+    const val SAFE_SIDE_KM = 49.75
+
+    data class SizeKm(val widthKm: Double, val heightKm: Double) {
+        val fitsLimit get() = widthKm > 0 && heightKm > 0 && widthKm <= SAFE_SIDE_KM && heightKm <= SAFE_SIDE_KM
+    }
+
+    /** Great-circle distance between two points, in km. */
+    fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val p1 = Math.toRadians(lat1)
+        val p2 = Math.toRadians(lat2)
+        val dp = p2 - p1
+        val dl = Math.toRadians(lon2 - lon1)
+        val a = sin(dp / 2).pow(2) + cos(p1) * cos(p2) * sin(dl / 2).pow(2)
+        return 2 * EARTH_RADIUS_KM * asin(sqrt(a.coerceIn(0.0, 1.0)))
+    }
+
+    /**
+     * Width along the rectangle's edge nearest the equator (its widest), height along a
+     * meridian. Using the widest edge means the server, however it measures, never sees a side
+     * larger than what the app showed.
+     */
+    fun size(b: Bbox): SizeKm {
+        val widestLat = when {
+            b.minLat <= 0 && b.maxLat >= 0 -> 0.0
+            b.minLat > 0 -> b.minLat
+            else -> b.maxLat
+        }
+        val width = distanceKm(widestLat, b.minLon, widestLat, b.maxLon)
+        val midLon = (b.minLon + b.maxLon) / 2
+        val height = distanceKm(b.minLat, midLon, b.maxLat, midLon)
+        return SizeKm(width, height)
+    }
+
+    fun format(km: Double): String = if (km < 10) String.format(Locale.getDefault(), "%.1f km", km) else String.format(Locale.getDefault(), "%.0f km", km)
+}
+
+object SearchMerge {
+    /**
+     * Live results first, in the source's order, then the stored ones live search did not
+     * return; each id once.
+     */
+    fun merge(live: List<PlaceSummary>, stored: List<PlaceSummary>): List<PlaceSummary> {
+        val seen = HashSet<Long>()
+        return (live + stored).filter { seen.add(it.id) }
     }
 }

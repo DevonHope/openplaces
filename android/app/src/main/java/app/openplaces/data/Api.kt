@@ -1,6 +1,14 @@
 package app.openplaces.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
@@ -10,6 +18,9 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -28,6 +39,10 @@ sealed class ApiException(message: String, cause: Throwable? = null) : Exception
     class NotFound(message: String) : ApiException(message)
     class RateLimited(val retryAfterSeconds: Int?) : ApiException("The server is busy.")
     class BadRequest(message: String) : ApiException(message)
+    /** 409: e.g. too many unfinished regions. */
+    class Conflict(message: String) : ApiException(message)
+    /** 503: the server has no collector, or the source can't be reached. */
+    class Unavailable(message: String) : ApiException(message)
     class Http(val code: Int, message: String) : ApiException(message)
     /** No network, DNS failure, refused connection or timeout. */
     class Offline(cause: IOException) : ApiException("Can't reach the server.", cause)
@@ -86,6 +101,108 @@ class ApiClient(
         get<CategoriesResponse>(url("categories").newBuilder().addQueryParameter("limit", limit.toString()).build()).categories
 
     /**
+     * Asks the server to search the source right now (1-10 s). Uses its own 30 s read timeout;
+     * 503 means "no collector / source unreachable": callers keep the stored results.
+     */
+    suspend fun searchLive(query: String, near: LatLon): List<PlaceSummary> {
+        val body = ApiJson.encodeToString(LiveSearchRequest.serializer(), LiveSearchRequest(query.trim().take(200), near.lat, near.lon))
+        return fetch<PlacesResponse>(url("places", "search", "live"), "POST", body.toRequestBody(JSON), liveClient).places
+    }
+
+    suspend fun regions(): List<Region> = get<RegionsResponse>(url("regions")).regions
+
+    suspend fun region(id: Long): Region = get(url("regions", id.toString()))
+
+    suspend fun createRegion(name: String, bbox: Bbox, details: Boolean): Region {
+        val req = CreateRegionRequest(name.trim(), listOf(bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat), details)
+        return fetch(url("regions"), "POST", ApiJson.encodeToString(CreateRegionRequest.serializer(), req).toRequestBody(JSON))
+    }
+
+    suspend fun deleteRegion(id: Long) {
+        withContext(Dispatchers.IO) { call(url("regions", id.toString()), "DELETE").close() }
+    }
+
+    /**
+     * Streams `/regions/{id}/places` (NDJSON, one full Place per line, possibly tens of
+     * thousands) to [consume] line by line on an IO thread. OkHttp unzips gzip transparently.
+     * Cancelling the coroutine aborts the download.
+     */
+    suspend fun <T> regionPlaces(id: Long, consume: (Sequence<String>) -> T): T = coroutineScope {
+        val response = call(url("regions", id.toString(), "places"), client = streamClient)
+        val closer = launch { try { awaitCancellation() } finally { response.close() } }
+        try {
+            withContext(Dispatchers.IO) {
+                response.use { r ->
+                    val source = r.body?.source() ?: throw ApiException.BadResponse(IOException("empty body"))
+                    val lines = generateSequence { source.readUtf8Line() }.map { ensureActive(); it }
+                    try {
+                        consume(lines)
+                    } catch (e: IOException) {
+                        ensureActive()
+                        throw ApiException.Offline(e)
+                    }
+                }
+            }
+        } finally {
+            closer.cancel()
+        }
+    }
+
+    /**
+     * `GET /events` (Server-Sent Events) for as long as the flow is collected. Reconnects after
+     * a drop with an exponential backoff (1 s doubling to 60 s, reset once connected); stops
+     * for good on 401. Cancelling the collector closes the connection.
+     */
+    fun events(): Flow<ServerEvent> = channelFlow {
+        var backoff = MIN_BACKOFF_MS
+        while (isActive) {
+            val request = Request.Builder().url(url("events"))
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", userAgent)
+                .header("Accept", "text/event-stream")
+                .build()
+            val call = eventsClient.newCall(request)
+            val closer = launch { try { awaitCancellation() } finally { call.cancel() } }
+            var unauthorized = false
+            try {
+                withContext(Dispatchers.IO) {
+                    call.execute().use { r ->
+                        if (r.code == 401) {
+                            unauthorized = true
+                            return@withContext
+                        }
+                        if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                        send(ServerEvent.Connected)
+                        backoff = MIN_BACKOFF_MS
+                        val source = r.body?.source() ?: throw IOException("empty body")
+                        val parser = SseParser()
+                        while (true) {
+                            val line = source.readUtf8Line() ?: break
+                            parser.feed(line)?.let { ev -> ServerEvent.from(ev)?.let { send(it) } }
+                        }
+                    }
+                }
+            } catch (e: IOException) {
+                // dropped, timed out (no keepalive within 60 s) or refused: try again below
+            } finally {
+                closer.cancel()
+            }
+            ensureActive()
+            if (unauthorized) {
+                send(ServerEvent.Unauthorized)
+                break
+            }
+            send(ServerEvent.Disconnected(backoff))
+            delay(backoff)
+            backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+        }
+    }
+
+    private val liveClient by lazy { http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
+    private val eventsClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
+    private val streamClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
+
+    /**
      * Downloads the APK named in `config.app` to [dest] and checks it against [release]'s sha256.
      * The path must stay on this server, so the token never goes anywhere else.
      */
@@ -139,8 +256,15 @@ class ApiClient(
     private fun url(vararg segments: String): HttpUrl =
         base.newBuilder().addPathSegments("api/v1").apply { segments.forEach { addPathSegment(it) } }.build()
 
-    private suspend inline fun <reified T> get(url: HttpUrl): T {
-        val response = call(url)
+    private suspend inline fun <reified T> get(url: HttpUrl): T = fetch(url)
+
+    private suspend inline fun <reified T> fetch(
+        url: HttpUrl,
+        method: String = "GET",
+        body: RequestBody? = null,
+        client: OkHttpClient = http,
+    ): T {
+        val response = call(url, method, body, client)
         return withContext(Dispatchers.IO) {
             val body = try {
                 response.use { it.body?.string().orEmpty() }
@@ -158,14 +282,20 @@ class ApiClient(
     }
 
     /** Runs the request; returns the response only when it is a 2xx, else throws [ApiException]. */
-    private suspend fun call(url: HttpUrl): Response {
+    private suspend fun call(
+        url: HttpUrl,
+        method: String = "GET",
+        body: RequestBody? = null,
+        client: OkHttpClient = http,
+    ): Response {
         val request = Request.Builder()
             .url(url)
+            .method(method, body)
             .header("Authorization", "Bearer $token")
             .header("User-Agent", userAgent)
             .build()
         val response = try {
-            http.newCall(request).await()
+            client.newCall(request).await()
         } catch (e: IOException) {
             throw ApiException.Offline(e)
         }
@@ -179,6 +309,8 @@ class ApiClient(
             404 -> ApiException.NotFound(message)
             429 -> ApiException.RateLimited(response.header("Retry-After")?.trim()?.toIntOrNull())
             400 -> ApiException.BadRequest(message)
+            409 -> ApiException.Conflict(message)
+            503 -> ApiException.Unavailable(message)
             else -> ApiException.Http(response.code, message)
         }
     }
@@ -188,6 +320,10 @@ class ApiClient(
     }
 
     companion object {
+        private val JSON = "application/json; charset=utf-8".toMediaType()
+        const val MIN_BACKOFF_MS = 1_000L
+        const val MAX_BACKOFF_MS = 60_000L
+
         fun coord(v: Double): String = String.format(Locale.ROOT, "%.6f", v)
     }
 }

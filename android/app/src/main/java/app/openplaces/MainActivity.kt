@@ -10,11 +10,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import app.openplaces.ui.AddRegionScreen
 import app.openplaces.ui.ConnectDialog
+import app.openplaces.ui.RegionsScreen
 import app.openplaces.ui.MainScreen
 import app.openplaces.ui.MainViewModel
 import app.openplaces.ui.OpenPlacesTheme
 import app.openplaces.ui.SettingsScreen
+
+private enum class Screen { Map, Settings, Regions, AddRegion }
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -25,11 +29,12 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleLink(intent)
         setContent {
             OpenPlacesTheme {
-                var settings by rememberSaveable { mutableStateOf(false) }
-                if (settings) {
-                    SettingsScreen(vm, onBack = { settings = false })
-                } else {
-                    MainScreen(vm, onOpenSettings = { settings = true })
+                var screen by rememberSaveable { mutableStateOf(Screen.Map) }
+                when (screen) {
+                    Screen.Map -> MainScreen(vm, onOpenSettings = { screen = Screen.Settings })
+                    Screen.Settings -> SettingsScreen(vm, onBack = { screen = Screen.Map }, onOpenRegions = { screen = Screen.Regions })
+                    Screen.Regions -> RegionsScreen(vm, onBack = { screen = Screen.Settings }, onAdd = { screen = Screen.AddRegion })
+                    Screen.AddRegion -> AddRegionScreen(vm, onDone = { screen = Screen.Regions })
                 }
                 ConnectDialog(vm)
             }

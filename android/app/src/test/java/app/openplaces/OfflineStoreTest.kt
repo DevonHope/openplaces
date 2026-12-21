@@ -1,0 +1,177 @@
+package app.openplaces
+
+import app.openplaces.data.ApiException
+import app.openplaces.data.ApiJson
+import app.openplaces.data.Bbox
+import app.openplaces.data.LatLon
+import app.openplaces.data.OfflineSchema
+import app.openplaces.data.OfflineStore
+import app.openplaces.data.Place
+import app.openplaces.data.SavedRegion
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+
+class OfflineStoreTest {
+    private lateinit var db: JdbcSqlDb
+    private lateinit var store: OfflineStore
+
+    @Before fun setUp() {
+        db = JdbcSqlDb()
+        OfflineSchema.statements.forEach { db.execute(it) }
+        store = OfflineStore(db)
+    }
+
+    @After fun tearDown() = db.close()
+
+    private fun place(id: Long, name: String, lat: Double, lon: Double, cats: List<String> = listOf("Cafe"), reviews: Int = 0, description: String? = null) =
+        Place(id = id, name = name, category = cats.firstOrNull(), lat = lat, lon = lon, reviewCount = reviews,
+            categories = cats, description = description, address = "$id Example Street, Springfield")
+
+    private fun ndjson(vararg places: Place) = places.map { ApiJson.encodeToString(Place.serializer(), it) }.asSequence()
+
+    private fun saved(id: Long, box: Bbox, map: Long? = null) =
+        SavedRegion(id, "Region $id", box, 0, "2026-12-21T17:30:00Z", map, 1000, null)
+
+    private val oldTown = Bbox(-0.14, 51.49, -0.10, 51.52)
+    private val riverside = Bbox(-0.12, 51.50, -0.08, 51.53)
+
+    private fun save(regionId: Long, box: Bbox, vararg places: Place, map: Long? = null): Long? {
+        store.stage(regionId, ndjson(*places))
+        return store.commit(saved(regionId, box, map))
+    }
+
+    @Test fun importsNdjsonAndAnswersQueries() {
+        var progress = 0
+        val n = store.stage(
+            1,
+            ndjson(
+                place(1, "Example Café", 51.50, -0.12, listOf("Cafe", "Coffee shop"), reviews = 1505),
+                place(2, "Second Bakery", 51.51, -0.11, listOf("Bakery"), reviews = 20),
+                place(3, "Far Away Diner", 52.5, 1.0, listOf("Restaurant")),
+            ) + sequenceOf("", "   "),
+            batchSize = 2,
+        ) { progress = it }
+        assertEquals(3, n)
+        assertEquals(3, progress)
+        assertEquals(0, store.placeCount()) // staged only, not yet visible
+        store.commit(saved(1, oldTown))
+        assertEquals(3, store.placeCount())
+        assertTrue(store.hasData())
+
+        val inView = store.inBbox(oldTown, null)
+        assertEquals(listOf(1L, 2L), inView.places.map { it.id }) // by review count
+        assertFalse(inView.truncated)
+        assertEquals(listOf(1L), store.inBbox(oldTown, null, limit = 1).places.map { it.id })
+        assertTrue(store.inBbox(oldTown, null, limit = 1).truncated)
+        assertEquals(listOf(1L), store.inBbox(oldTown, "coffee SHOP").places.map { it.id })
+        assertEquals(listOf(2L), store.inBbox(oldTown, "bakery").places.map { it.id })
+
+        val full = store.place(1)!!
+        assertEquals("Example Café", full.name)
+        assertEquals(listOf("Cafe", "Coffee shop"), full.categories)
+        assertNull(store.place(99))
+
+        val cats = store.categories()
+        assertEquals(setOf("Cafe", "Coffee shop", "Bakery", "Restaurant"), cats.map { it.name }.toSet())
+        assertTrue(cats.all { it.count == 1 })
+    }
+
+    @Test fun repeatedIdsKeepTheLastLine() {
+        val n = store.stage(1, ndjson(place(7, "Old Name", 51.5, -0.12), place(7, "New Name", 51.5, -0.12)))
+        assertEquals(1, n)
+        store.commit(saved(1, oldTown))
+        assertEquals("New Name", store.place(7)!!.name)
+        assertEquals(1, store.savedRegions().single().placeCount)
+    }
+
+    @Test fun searchIgnoresCaseAndAccentsAndSortsByDistance() {
+        save(
+            1, oldTown,
+            place(1, "Example Café", 51.50, -0.12),
+            place(2, "Cafe Nero-ish", 51.519, -0.101),
+            place(3, "Book Shop", 51.505, -0.13, listOf("Bookstore"), description = "Second-hand books and coffee"),
+            place(4, "100% Juice_Bar", 51.50, -0.12, listOf("Juice bar")),
+        )
+        assertEquals(listOf(1L, 2L), store.search("CAFE", near = LatLon(51.50, -0.12)).map { it.id })
+        assertEquals(listOf(2L, 1L), store.search("café", near = LatLon(51.519, -0.101)).map { it.id })
+        assertEquals(listOf(3L), store.search("books coffee", near = null).map { it.id })
+        assertEquals(listOf(4L), store.search("100%", near = null).map { it.id })
+        assertTrue(store.search("_", near = null).map { it.id } == listOf(4L))
+        assertTrue(store.search("   ", near = null).isEmpty())
+    }
+
+    @Test fun brokenDownloadLeavesTheOldCopyInPlace() {
+        save(1, oldTown, place(1, "Example Café", 51.50, -0.12), map = 10)
+        val broken = ndjson(place(2, "New Place", 51.51, -0.11)) + sequenceOf("{\"id\": 3, \"name\": tru")
+        try {
+            store.stage(1, broken)
+            fail("expected BadResponse")
+        } catch (e: ApiException.BadResponse) {
+            store.discardStaging(1)
+        }
+        assertNotNull(store.place(1))
+        assertNull(store.place(2))
+        assertEquals(10L, store.savedRegions().single().mapRegionId)
+    }
+
+    @Test fun updateSwapsAtomicallyAndReturnsTheOldMap() {
+        save(1, oldTown, place(1, "Example Café", 51.50, -0.12), place(2, "Gone Soon", 51.51, -0.11), map = 10)
+        val old = save(1, oldTown, place(1, "Example Café (new)", 51.50, -0.12), place(3, "Brand New", 51.505, -0.115), map = 11)
+        assertEquals(10L, old)
+        assertEquals("Example Café (new)", store.place(1)!!.name)
+        assertNull(store.place(2)) // no longer in the region, in no other region
+        assertNotNull(store.place(3))
+        assertEquals(setOf(11L), store.mapRegionIds())
+        assertEquals(2, store.savedRegions().single().placeCount)
+    }
+
+    @Test fun removingARegionKeepsPlacesAnotherRegionCovers() {
+        val shared = place(5, "Shared Corner", 51.505, -0.11)
+        save(1, oldTown, place(1, "Only Old Town", 51.495, -0.135), shared, map = 10)
+        save(2, riverside, shared, place(6, "Only Riverside", 51.525, -0.09), map = 20)
+        assertEquals(3, store.placeCount())
+
+        assertEquals(10L, store.remove(1))
+        assertNull(store.place(1))
+        assertNotNull(store.place(5))
+        assertNotNull(store.place(6))
+        assertEquals(listOf(2L), store.savedRegions().map { it.id })
+        assertEquals(listOf("Cafe"), store.categories().map { it.name })
+
+        assertEquals(20L, store.remove(2))
+        assertEquals(0, store.placeCount())
+        assertFalse(store.hasData())
+        assertTrue(store.categories().isEmpty())
+    }
+
+    @Test fun clearDeletesEverythingAndReportsMaps() {
+        save(1, oldTown, place(1, "A", 51.50, -0.12), map = 10)
+        save(2, riverside, place(2, "B", 51.51, -0.10), map = 20)
+        store.stage(3, ndjson(place(3, "Staged", 51.5, -0.1)))
+        assertEquals(setOf(10L, 20L), store.clear().toSet())
+        assertEquals(0, store.placeCount())
+        assertTrue(store.savedRegions().isEmpty())
+        // nothing staged survives either
+        store.commit(saved(3, oldTown))
+        assertEquals(0, store.placeCount())
+    }
+
+    @Test fun interruptedSavesAreDiscardedAtStartUp() {
+        store.stage(4, ndjson(place(9, "Half saved", 51.5, -0.12)))
+        store.discardUnfinishedSaves()
+        store.commit(saved(4, oldTown))
+        assertNull(store.place(9))
+    }
+
+    @Test fun normalize() {
+        assertEquals("cafe creme", OfflineStore.normalize("Café Crème"))
+        assertEquals("strasse", OfflineStore.normalize("STRASSE"))
+    }
+}

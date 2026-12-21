@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Phone
@@ -250,6 +251,7 @@ private fun Contacts(p: Place) {
         addr?.let { add(Triple(Icons.Filled.Place, it, null)) }
         p.phone?.takeIf { it.isNotBlank() }?.let { add(Triple(Icons.Filled.Phone, it) { Intents.dial(context, it) }) }
         p.website?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { add(Triple(Icons.Filled.Language, it) { Intents.openWeb(context, it) }) }
+        p.emails.filter { it.contains('@') && !it.contains(' ') }.forEach { mail -> add(Triple(Icons.Filled.Email, mail) { Intents.email(context, mail) }) }
         p.plusCode?.takeIf { it.isNotBlank() }?.let { add(Triple(Icons.Filled.Tag, it, null)) }
         links?.menu?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { add(Triple(Icons.AutoMirrored.Filled.MenuBook, "Menu") { Intents.openWeb(context, it) }) }
         links?.reservations?.filter { PlaceLinksText.isWebUrl(it.url) }?.forEach { l ->

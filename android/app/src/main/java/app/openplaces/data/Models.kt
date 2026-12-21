@@ -123,6 +123,7 @@ data class Place(
     val thumbnail: String? = null,
     val categories: List<String> = emptyList(),
     val phone: String? = null,
+    val emails: List<String> = emptyList(),
     val website: String? = null,
     val plusCode: String? = null,
     val timezone: String? = null,
@@ -147,3 +148,37 @@ data class Place(
         return rows.takeIf { r -> r.any { it.second > 0 } }
     }
 }
+
+@Serializable
+data class LiveSearchRequest(val q: String, val lat: Double, val lon: Double)
+
+/** A rectangle the user asked the server to collect in full (docs/API.md, Regions). */
+@Serializable
+data class Region(
+    val id: Long,
+    val name: String,
+    /** `[minLon, minLat, maxLon, maxLat]` */
+    val bbox: List<Double>,
+    val details: Boolean = false,
+    /** `queued`, `collecting`, `details` or `done` */
+    val status: String = "queued",
+    val searchesDone: Int = 0,
+    val searchesTotal: Int = 0,
+    val detailsDone: Int = 0,
+    val detailsTotal: Int = 0,
+    val placeCount: Int = 0,
+    val createdAt: String? = null,
+    val finishedAt: String? = null,
+) {
+    val isDone get() = status == "done"
+    fun box(): Bbox? = bbox.takeIf { it.size == 4 }?.let { Bbox(it[0], it[1], it[2], it[3]) }
+}
+
+@Serializable
+data class RegionsResponse(val regions: List<Region> = emptyList())
+
+@Serializable
+data class CreateRegionRequest(val name: String, val bbox: List<Double>, val details: Boolean)
+
+@Serializable
+data class PlacesChanged(val bbox: List<Double> = emptyList())

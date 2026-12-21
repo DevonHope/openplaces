@@ -118,6 +118,7 @@ offline use.
  "createdAt": "2026-12-21T17:30:00Z", "finishedAt": null}
 ```
 
+A side is measured through the middle of the rectangle, as great-circle distance.
 `details: true` also opens every place for its reviews, which is much slower. `status` is
 `queued`, `collecting`, `details` or `done`. Totals can grow while collecting, because busy
 areas are searched more closely.

@@ -29,6 +29,10 @@ object Intents {
         start(context, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(phone))), "No phone app installed.")
     }
 
+    fun email(context: Context, address: String) {
+        start(context, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + Uri.encode(address, "@"))), "No e-mail app installed.")
+    }
+
     /** Built-in routing comes later: for now the user's own navigation app gets a geo: link. */
     fun directions(context: Context, lat: Double, lon: Double, name: String) {
         start(context, Intent(Intent.ACTION_VIEW, Uri.parse(PlaceLinksText.geoUri(lat, lon, name))), "No maps or navigation app installed.")

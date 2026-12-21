@@ -23,7 +23,15 @@ import app.openplaces.data.ServerConfig
 import app.openplaces.data.ServerSettings
 import app.openplaces.data.ServerUrl
 import app.openplaces.data.SettingsStore
+import app.openplaces.data.AndroidSqlDb
+import app.openplaces.data.OfflineDbHelper
+import app.openplaces.data.OfflineStore
+import app.openplaces.data.PlacesResponse
+import app.openplaces.data.SearchMerge
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -84,6 +92,25 @@ private data class PlacesRequest(val viewport: Viewport?, val category: String?,
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
     private var api: ApiClient? = null
+    private val dbHelper = OfflineDbHelper(app)
+    private val offline by lazy { OfflineStore(AndroidSqlDb(dbHelper.writableDatabase)) }
+
+    /** Saved regions exist on this phone, so the app can work without the server. */
+    var hasOfflineData by mutableStateOf(false); private set
+    /** The last call fell back to the phone's saved regions because the server was unreachable. */
+    var offlineMode by mutableStateOf(false); private set
+
+    val regions = RegionsModel(
+        scope = viewModelScope,
+        api = { api },
+        store = offline,
+        tiles = MapTiles(app),
+        styleUrl = { styleUrl },
+        databaseBytes = { dbHelper.sizeBytes(app) },
+        onMessage = { messages.trySend(it) },
+        onUnauthorized = { connection = Connection.Unauthorized },
+        onSavedChanged = { viewModelScope.launch { refreshOfflineFlag() } },
+    )
 
     var server by mutableStateOf(store.server()); private set
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
@@ -98,9 +125,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var zoomInHint by mutableStateOf(false); private set
     var loadingPlaces by mutableStateOf(false); private set
 
-    var query by mutableStateOf("")
+    var query by mutableStateOf(""); private set
     var searchResults by mutableStateOf<List<PlaceSummary>?>(null); private set
     var searching by mutableStateOf(false); private set
+    /** `/places/search/live` is still working; the stored results are already shown. */
+    var liveSearching by mutableStateOf(false); private set
+    /** A quiet line under the results when live search could not run. */
+    var liveNote by mutableStateOf<String?>(null); private set
 
     var sheet by mutableStateOf<PlaceSheet?>(null); private set
     var pendingConnect by mutableStateOf<ServerSettings?>(null); private set
@@ -114,7 +145,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val cameraCommands = cameraChannel.receiveAsFlow()
 
     private val placesRequest = MutableStateFlow(PlacesRequest(null, null, 0, false))
-    private var lastViewport: Viewport? = null
+    var lastViewport: Viewport? = null; private set
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var updateJob: Job? = null
@@ -127,6 +158,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             placesRequest.debounce { if (it.immediate) 0L else 400L }.collectLatest { loadPlaces(it) }
         }
         connect(store.server())
+        viewModelScope.launch {
+            regions.cleanUpInterrupted()
+            refreshOfflineFlag()
+        }
+    }
+
+    private suspend fun refreshOfflineFlag() {
+        hasOfflineData = withContext(Dispatchers.IO) { offline.hasData() }
+        if (!hasOfflineData) offlineMode = false
+    }
+
+    /** Runs [remote]; when the server can't be reached (not an HTTP error) and regions are saved, [local] answers instead. */
+    private suspend fun <T> remoteOrSaved(remote: suspend () -> T, local: () -> T): T {
+        return try {
+            remote().also { offlineMode = false }
+        } catch (e: ApiException.Offline) {
+            if (!hasOfflineData) throw e
+            withContext(Dispatchers.IO) { local() }.also { offlineMode = true }
+        }
     }
 
     // ---- server connection
@@ -165,14 +215,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (client === api) connection = connectionFor(e)
+                if (client !== api) return@launch
+                connection = connectionFor(e)
+                if (e is ApiException.Offline && hasOfflineData) {
+                    offlineMode = true
+                    categories = withContext(Dispatchers.IO) { offline.categories() }
+                    reloadPlaces()
+                }
             }
         }
     }
 
     private suspend fun loadCategories(client: ApiClient) {
         try {
-            categories = client.categories()
+            categories = remoteOrSaved({ client.categories() }, { offline.categories() })
         } catch (e: ApiException) {
             noteError(e)
         }
@@ -227,10 +283,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         zoomInHint = false
         loadingPlaces = true
         try {
-            val result = client.inBbox(bbox, req.category)
+            val result: PlacesResponse = remoteOrSaved({ client.inBbox(bbox, req.category) }, { offline.inBbox(bbox, req.category) })
             places = result.places
             truncated = result.truncated
-            if (connection is Connection.Offline) refreshConfig()
+            if (connection is Connection.Offline && !offlineMode) refreshConfig()
         } catch (e: ApiException) {
             noteError(e)
         } finally {
@@ -240,6 +296,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- search
 
+    /**
+     * Stored results from `/places/search` at once; meanwhile `/places/search/live` asks the
+     * source and, when it answers, its places go first (its order), then the rest.
+     */
     fun search() {
         val q = query.trim()
         val client = api
@@ -248,24 +308,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { messages.send("Connect a server first (Settings).") }
             return
         }
-        searchJob?.cancel()
+        cancelSearch()
         searching = true
+        liveNote = null
+        val near = lastViewport?.center
         searchJob = viewModelScope.launch {
+            val live = near?.let { center ->
+                liveSearching = true
+                async { liveSearch(client, q, center) }
+            }
+            var stored: List<PlaceSummary> = emptyList()
             try {
-                searchResults = client.search(q, near = lastViewport?.center)
+                stored = remoteOrSaved({ client.search(q, near = near) }, { offline.search(q, near) })
+                searchResults = stored
             } catch (e: ApiException) {
-                searchResults = null
                 noteError(e)
             } finally {
                 searching = false
             }
+            if (live != null) {
+                val found = live.await()
+                liveSearching = false
+                if (found != null) searchResults = SearchMerge.merge(found, stored)
+                else if (searchResults == null) searchResults = stored
+            }
         }
     }
 
-    fun clearSearch() {
+    /** Null when live search could not run; the stored results then stand. */
+    private suspend fun liveSearch(client: ApiClient, q: String, near: LatLon): List<PlaceSummary>? = try {
+        client.searchLive(q, near)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiException) {
+        when (e) {
+            is ApiException.Unauthorized -> connection = Connection.Unauthorized
+            is ApiException.Offline -> if (!offlineMode) liveNote = "Live search didn't answer in time: showing stored results."
+            is ApiException.Unavailable -> liveNote = "Live search is not available: showing stored results."
+            else -> liveNote = "Live search failed: showing stored results."
+        }
+        null
+    }
+
+    /** Typing a new query cancels the search still running for the old one. */
+    fun onQueryChange(text: String) {
+        query = text
+        if (searching || liveSearching) cancelSearch()
+    }
+
+    private fun cancelSearch() {
         searchJob?.cancel()
         searching = false
+        liveSearching = false
+    }
+
+    fun clearSearch() {
+        cancelSearch()
         searchResults = null
+        liveNote = null
         query = ""
     }
 
@@ -299,8 +399,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailJob = viewModelScope.launch {
             sheet = PlaceSheet(summary)
             try {
-                val place = client.place(summary.id)
-                if (sheet?.summary?.id == summary.id) sheet = PlaceSheet(summary, place)
+                val place = remoteOrSaved({ client.place(summary.id) }, { offline.place(summary.id) })
+                if (sheet?.summary?.id != summary.id) return@launch
+                sheet = if (place != null) PlaceSheet(summary, place) else PlaceSheet(summary, error = "This place is not saved on this phone.")
             } catch (e: ApiException) {
                 if (e is ApiException.Unauthorized) connection = Connection.Unauthorized
                 if (sheet?.summary?.id == summary.id) sheet = PlaceSheet(summary, error = userMessage(e))
@@ -342,9 +443,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun saveServer(s: ServerSettings) {
+        val previous = server
         store.saveServer(s)
         testResult = null
         connect(s)
+        // Saved regions belong to the server they came from (place ids are per server).
+        if (previous != null && previous.serverUrl != s.serverUrl) viewModelScope.launch { regions.clearAll() }
     }
 
     /** Settings → Test connection: calls /me with what is in the form, saved or not. */
@@ -372,11 +476,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         testResult = null
     }
 
+    /** Forgets the server and token and deletes every region saved on the phone. */
     fun signOut() {
         store.clearServer()
         store.camera = null
         testResult = null
         connect(null)
+        viewModelScope.launch { regions.clearAll() }
     }
 
     // ---- app update
@@ -416,6 +522,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             is ApiException.RateLimited -> e.retryAfterSeconds?.let { "The server is busy. Try again in $it s." } ?: "The server is busy. Try again shortly."
             is ApiException.NotFound -> "Not found on the server."
             is ApiException.BadRequest -> "The server refused the request: ${e.message}"
+            is ApiException.Conflict -> e.message ?: "Conflict."
+            is ApiException.Unavailable -> "The server can't do that right now."
             is ApiException.Http -> "Server error (${e.code})."
             is ApiException.BadResponse -> "The server sent something this app can't read. Is the app up to date?"
             is ApiException.Integrity -> e.message ?: "The update failed its checks."

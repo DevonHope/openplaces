@@ -25,8 +25,8 @@ android {
         targetSdk = 35
         // Raise both for every release: Android only installs an update with a higher versionCode,
         // and the app offers an update when the server's APK has a higher one.
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // MapLibre's native code is most of the APK; 32-bit x86 phones do not exist in practice.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -95,4 +95,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    // Real SQLite on the JVM, so the offline store's SQL is tested without a device.
+    testImplementation("org.xerial:sqlite-jdbc:3.47.1.0")
 }
