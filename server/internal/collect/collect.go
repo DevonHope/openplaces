@@ -216,10 +216,13 @@ func (c *Collector) Live(ctx context.Context, text string, lat, lon float64) ([]
 	if text == "" {
 		return []store.Summary{}, nil
 	}
-	t := tileAt(lat, lon, minZoom)
-	key := fmt.Sprintf("%d/%d/%s", t.X, t.Y, strings.ToLower(text))
+	key := searchKey(text, lat, lon)
 	ids, ok := c.st.CachedSearch(ctx, key, time.Now().Add(-freshLive))
 	if !ok {
+		// Whoever searches here will want the rest of this area too.
+		if err := c.remember(ctx, tileAt(lat, lon, minZoom)); err != nil {
+			return nil, err
+		}
 		select {
 		case c.livers <- struct{}{}:
 			defer func() { <-c.livers }()
@@ -244,6 +247,33 @@ func (c *Collector) Live(ctx context.Context, text string, lat, lon float64) ([]
 		}
 	}
 	return c.st.Summaries(ctx, ids)
+}
+
+func searchKey(text string, lat, lon float64) string {
+	t := tileAt(lat, lon, minZoom)
+	return fmt.Sprintf("%d/%d/%s", t.X, t.Y, strings.ToLower(text))
+}
+
+// Remembered returns what the source last answered to this search around here, however
+// long ago: its answers often don't contain the words that were searched for.
+func (c *Collector) Remembered(ctx context.Context, text string, lat, lon float64) ([]store.Summary, error) {
+	ids, _ := c.st.CachedSearch(ctx, searchKey(scrape.CleanQuery(text), lat, lon), time.Time{})
+	return c.st.Summaries(ctx, ids)
+}
+
+// remember puts everything not yet known about a tile on the backlog.
+func (c *Collector) remember(ctx context.Context, t store.Tile) error {
+	v := &view{box: tileBBox(t)}
+	for _, q := range Queries {
+		if err := c.addView(ctx, v, store.Task{Tile: t, Query: q}, time.Now().Add(-fresh)); err != nil {
+			return err
+		}
+	}
+	if err := c.st.AddBacklog(ctx, v.tasks); err != nil {
+		return err
+	}
+	wake(c.wakeR)
+	return nil
 }
 
 // ---------------------------------------------------------------- the area on screen
@@ -271,6 +301,10 @@ func (c *Collector) SetView(ctx context.Context, user string, box store.BBox) (V
 			}
 		}
 		v.total = len(v.tasks)
+		// Kept for later too, in case the user moves on before it is finished.
+		if err := c.st.AddBacklog(ctx, v.tasks); err != nil {
+			return View{}, err
+		}
 		status = v.status()
 	}
 	c.mu.Lock()

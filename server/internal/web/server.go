@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -536,6 +537,19 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request, _ string) {
 		serverError(w, err)
 		return
 	}
+	if sp.Near != nil && sp.BBox == nil {
+		before, err := s.col.Remembered(r.Context(), text, sp.Near[0], sp.Near[1])
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		seen := map[int64]bool{}
+		for _, p := range before {
+			seen[p.ID] = true
+		}
+		places = append(before, slices.DeleteFunc(places, func(p store.Summary) bool { return seen[p.ID] })...)
+		places = places[:min(len(places), limit)]
+	}
 	writeJSON(w, map[string]any{"places": places})
 }
 
@@ -543,10 +557,6 @@ func (s *Server) apiInBBox(w http.ResponseWriter, r *http.Request, _ string) {
 	b, err := parseBBox(r.URL.Query().Get("bbox"))
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if b.MaxLon-b.MinLon > 2 || b.MaxLat-b.MinLat > 2 {
-		jsonError(w, http.StatusBadRequest, "bbox may be at most 2 x 2 degrees; zoom in")
 		return
 	}
 	limit, err := intParam(r, "limit", 500, 1, 1000)

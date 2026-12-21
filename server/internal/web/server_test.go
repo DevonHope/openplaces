@@ -142,8 +142,8 @@ func TestAPIWithToken(t *testing.T) {
 	if w := get("/api/v1/places/999999"); w.Code != 404 {
 		t.Fatalf("missing place: %d", w.Code)
 	}
-	if w := get("/api/v1/places/in-bbox?bbox=-2,51,1,52"); w.Code != 400 {
-		t.Fatalf("3-degree bbox allowed: %d", w.Code)
+	if w := get("/api/v1/places/in-bbox?bbox=-180,-90,180,90"); w.Code != 200 || !strings.Contains(w.Body.String(), "Pizzeria Uno Due") {
+		t.Fatalf("whole world: %d %s", w.Code, w.Body)
 	}
 	var bb struct {
 		Places    []store.Summary

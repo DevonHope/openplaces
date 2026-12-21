@@ -98,9 +98,6 @@ func (s *Store) CachedSearch(ctx context.Context, key string, since time.Time) (
 
 func (s *Store) CacheSearch(ctx context.Context, key string, ids []int64) error {
 	b, _ := json.Marshal(ids)
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM live_searches WHERE at < ?`, time.Now().Add(-7*24*time.Hour).Unix()); err != nil {
-		return err
-	}
 	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO live_searches(key,ids,at) VALUES (?,?,?)`, key, string(b), time.Now().Unix())
 	return err
 }
@@ -212,9 +209,47 @@ func (s *Store) Region(ctx context.Context, user string, id int64) (Region, erro
 	return rs[0], s.withProgress(ctx, &rs[0])
 }
 
-// NextRegion is the unfinished region to work on: users' own before background ones, oldest first.
+// backlogUser owns the one region that holds the backlog: every area somebody looked at
+// or searched in, to be collected in full when there is nothing more urgent.
+const backlogUser = ""
+
+// AddBacklog remembers searches to finish later. Ones already waiting stay where they are.
+func (s *Store) AddBacklog(ctx context.Context, tasks []Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id int64
+	err = tx.QueryRow(`UPDATE regions SET status='collecting', finished_at=NULL WHERE user=? RETURNING id`, backlogUser).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRow(`INSERT INTO regions(user,name,min_lon,min_lat,max_lon,max_lat,details,background,status,created_at)
+			VALUES (?,'Backlog',-180,-90,180,90,0,1,'collecting',?) RETURNING id`, backlogUser, now()).Scan(&id)
+	}
+	if err != nil {
+		return err
+	}
+	st, err := tx.Prepare(`INSERT INTO region_tasks(region_id,z,x,y,query,seq) VALUES (?,?,?,?,?,?)
+		ON CONFLICT DO UPDATE SET done=0 WHERE done=1`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for i, t := range tasks {
+		if _, err := st.Exec(id, t.Z, t.X, t.Y, t.Query, i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// NextRegion is the unfinished region to work on: users' own first, then the backlog,
+// then background regions; oldest first.
 func (s *Store) NextRegion(ctx context.Context) (*Region, error) {
-	rs, err := s.regions(ctx, `WHERE status<>'done' ORDER BY background, id LIMIT 1`)
+	rs, err := s.regions(ctx, `WHERE status<>'done' ORDER BY background, user<>?, id LIMIT 1`, backlogUser)
 	if err != nil || len(rs) == 0 {
 		return nil, err
 	}

@@ -253,3 +253,36 @@ func TestFailuresBackOffAndKeepTheTask(t *testing.T) {
 		t.Fatal("failed searches were ticked off")
 	}
 }
+
+func TestAreasLeftEarlyAndSearchedAreFinishedLater(t *testing.T) {
+	ctx := context.Background()
+	c, f, _ := setup(t, few)
+	_, leave := c.Subscribe("alice", true)
+	c.SetView(ctx, "alice", small)
+	if _, err := c.viewStep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	leave()
+	if _, err := c.Live(ctx, "ramen", 51.6, 0.1); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		if wait, err := c.regionStep(ctx); err != nil || i > 500 {
+			t.Fatal(i, err)
+		} else if wait < 0 {
+			break
+		}
+	}
+	n := f.n()
+	for _, b := range []store.BBox{small, {MinLon: 0.0999, MinLat: 51.5999, MaxLon: 0.1001, MaxLat: 51.6001}} {
+		if v, err := c.SetView(ctx, "bob", b); err != nil || v.Status != "done" {
+			t.Fatalf("%v is not finished: %+v %v", b, v, err)
+		}
+	}
+	if got, err := c.Remembered(ctx, "Ramen", 51.6, 0.1); err != nil || len(got) != 2 {
+		t.Fatalf("remembered %v %v", got, err)
+	}
+	if f.n() != n {
+		t.Fatal("searched again")
+	}
+}

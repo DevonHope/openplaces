@@ -163,14 +163,9 @@ import { contributions } from "/static/contributions.js";
 
   // Runs when the camera stops moving (event-driven, never on a timer).
   async function loadVisible() {
-    const b = map.getBounds();
-    if (b.getEast() - b.getWest() > 2 || b.getNorth() - b.getSouth() > 2) {
-      hint.textContent = "Zoom in to see places.";
-      visible = []; draw(); return;
-    }
     inflight?.abort();
     inflight = new AbortController();
-    const bbox = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map((x) => x.toFixed(5)).join(",");
+    const bbox = box().map((x) => x.toFixed(5)).join(",");
     try {
       const r = await get(`/places/in-bbox?bbox=${bbox}&limit=1000${category ? "&category=" + encodeURIComponent(category) : ""}`, inflight.signal);
       visible = r.places;
@@ -179,7 +174,10 @@ import { contributions } from "/static/contributions.js";
     } catch (e) { if (e.name !== "AbortError") hint.textContent = "Couldn't load places: " + e.message; }
   }
 
-  const box = () => { const b = map.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; };
+  const box = () => {
+    const b = map.getBounds(), within = (x, most) => Math.max(-most, Math.min(most, x));
+    return [within(b.getWest(), 180), within(b.getSouth(), 90), within(b.getEast(), 180), within(b.getNorth(), 90)];
+  };
 
   // ---------------------------------------------------------------- collecting what is on screen
   let collectTimer = 0, reloadTimer = 0;

@@ -76,7 +76,8 @@ The latest APK (`application/vnd.android.package-archive`, with `Content-Length`
 
 ### `GET /api/v1/places/search`
 
-Full-text search over name, categories, address and description.
+Full-text search over name, categories, address and description. With `lat` and `lon`, what the
+source answered to the same search around there before comes first.
 
 | Param | Required | Notes |
 |---|---|---|
@@ -143,7 +144,7 @@ moving (debounced), not on a timer.
 
 | Param | Required | Notes |
 |---|---|---|
-| `bbox` | yes | `minLon,minLat,maxLon,maxLat`, at most 2° × 2° |
+| `bbox` | yes | `minLon,minLat,maxLon,maxLat`, any size within ±180/±90 |
 | `category` | no | category name (case-insensitive; matches any of a place's categories) |
 | `limit` | no | 1–1000, default 500 |
 

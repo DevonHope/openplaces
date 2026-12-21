@@ -55,10 +55,12 @@ The server decides what to fetch; the collector container only runs the scraper 
 back its output. It gets no database and no Docker access, just a socket on a shared volume.
 
 1. **Live search:** one quick request around the map centre, answered in seconds.
-2. **The area on screen** (web map): collected while someone looks at it, dropped when they
-   move on or close the page.
+2. **The area on screen** (web map): collected while someone looks at it; what is left when they
+   move on stays on the backlog.
 3. **Regions** users picked, optionally opening every place for its reviews.
-4. **Background regions,** such as a whole city, with long pauses.
+4. **The backlog:** every area somebody looked at or searched in is remembered and finished
+   when nothing above is waiting.
+5. **Background regions,** such as a whole city, with long pauses.
 
 Areas are map tiles (zoom 13, about 3.5 km). Each of ~115 searches runs per tile, and one that
 comes back full is repeated on the tile's quarters, down to zoom 16. What was searched where is
