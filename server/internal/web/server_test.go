@@ -191,6 +191,15 @@ func TestTokenFormNeedsSameOrigin(t *testing.T) {
 	if w := post(""); w.Code != http.StatusForbidden {
 		t.Fatalf("post without origin: %d", w.Code)
 	}
+	if w := post("null"); w.Code != http.StatusForbidden {
+		t.Fatalf("post with Origin: null: %d", w.Code)
+	}
+	// Browsers only send the real Origin on our own form posts if the referrer
+	// policy allows it for same-origin requests (no-referrer makes it "null").
+	page := do(h, asUser(httptest.NewRequest("GET", "/", nil), "carol"))
+	if rp := page.Header().Get("Referrer-Policy"); rp != "same-origin" {
+		t.Fatalf("Referrer-Policy = %q, want same-origin", rp)
+	}
 	w := post("https://maps.example.org")
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("same-origin post: %d", w.Code)
