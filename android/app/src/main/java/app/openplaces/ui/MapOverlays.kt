@@ -17,8 +17,9 @@ data class OverlayCredit(val parts: List<Pair<String, String?>>)
  * An optional layer drawn over the base map (notes and photos, Meshtastic nodes; next: shared
  * bikes, cycling, transit). The Android counterpart of server/internal/web/static/layers/index.js;
  * docs/LAYERS.md has the rules:
- * - sources and map layers are named "<id>-...", and map layers go under the places
- *   ([OverlayContext.addBelow]);
+ * - sources and map layers are named "<id>-..."; lines, areas and rings go under the places
+ *   ([OverlayContext.addBelow]), markers of a layer that is on go on top ([OverlayContext.addOnTop])
+ *   without ignoring placement, so place names make room for them;
  * - [add] runs again every time the base style is replaced, so it must add everything it needs;
  * - data loads for the visible area when the camera stops ([onCameraIdle]) and only while on;
  *   no timers; data comes from our server, map tiles excepted;
@@ -46,6 +47,16 @@ interface MapOverlay {
     /** Something the server pushed on `/events`. */
     fun onEvent(event: ServerEvent) {}
 
+    /** The map screen is visible and the app in front again. */
+    fun onForeground() {}
+
+    /** The map screen was left or the app went to the background. */
+    fun onBackground() {}
+
+    /** A key and status under the layer's switch in the Layers sheet, shown while it is on. */
+    @Composable
+    fun Legend() {}
+
     /** Sheets and dialogs for what the user picked in this layer. */
     @Composable
     fun Content() {}
@@ -61,6 +72,8 @@ class OverlayContext(
     val density: Float,
 ) {
     fun addBelow(style: Style, layer: Layer) = style.addLayerBelow(layer, below)
+
+    fun addOnTop(style: Style, layer: Layer) = style.addLayer(layer)
 
     fun setVisible(style: Style, layerIds: List<String>, visible: Boolean) {
         for (id in layerIds) style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))

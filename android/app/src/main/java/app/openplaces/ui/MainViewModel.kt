@@ -34,7 +34,10 @@ import app.openplaces.data.Note
 import app.openplaces.data.PendingUpload
 import app.openplaces.media.MediaPrep
 import app.openplaces.media.UploadQueue
+import app.openplaces.ui.overlays.BikeLanesOverlay
 import app.openplaces.ui.overlays.ContributionsOverlay
+import app.openplaces.ui.overlays.SharedMobilityOverlay
+import app.openplaces.data.TileAuth
 import app.openplaces.ui.overlays.MeshtasticOverlay
 import app.openplaces.data.AreaMerge
 import app.openplaces.data.EventHub
@@ -122,8 +125,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The last call fell back to the phone's saved regions because the server was unreachable. */
     var offlineMode by mutableStateOf(false); private set
 
+    /** Who this app is to the server for shared bikes: new for every start (docs/API.md). */
+    private val mobilityClient = java.util.UUID.randomUUID().toString().replace("-", "")
+
     /** The app's one `/events` connection, shared by the map and the regions screen. */
-    val events = EventHub(viewModelScope, { api })
+    val events = EventHub(viewModelScope, { api }, open = { it.events(client = mobilityClient) })
 
     val regions = RegionsModel(
         scope = viewModelScope,
@@ -142,8 +148,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
     /** Optional map layers, in the order the Layers sheet lists them. Bikes, transit... go here. */
     val overlays: List<MapOverlay> = listOf(
+        BikeLanesOverlay(viewModelScope, { api }, { server?.serverUrl }),
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
         MeshtasticOverlay(viewModelScope, { api }),
+        SharedMobilityOverlay(viewModelScope, { api }, mobilityClient),
     )
 
     /** Files on their way to the server (also after the app was closed and opened again). */
@@ -275,6 +283,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun connect(settings: ServerSettings?) {
         server = settings
         api = settings?.let { ApiClient(it.serverUrl, it.token, userAgent = "OpenPlaces-Android/${BuildConfig.VERSION_NAME}") }
+        // Map tiles from our own server (bike lanes) carry the token; no other host gets it.
+        TileAuth.use(settings?.serverUrl, settings?.token)
         places = emptyList(); categories = emptyList(); selectedCategory = null
         searchResults = null; sheet = null; update = UpdateState.None
         refreshConfig()
@@ -366,6 +376,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun followMapEvents() {
         reloadPlaces()
+        overlays.forEach { it.onForeground() }
+        try {
+            followEvents()
+        } finally {
+            overlays.forEach { it.onBackground() }
+        }
+    }
+
+    private suspend fun followEvents() {
         events.events().collect { e ->
             overlays.forEach { it.onEvent(e) }
             when (e) {
@@ -376,7 +395,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is ServerEvent.Places -> if (lastViewport?.boxes.orEmpty().any { it.intersects(e.bbox) }) reloadPlaces(EVENT_DEBOUNCE_MS)
                 is ServerEvent.ContributionsChangedOn -> if (sheet?.summary?.id == e.placeId) loadContributions(e.placeId)
                 ServerEvent.Unauthorized -> connection = Connection.Unauthorized
-                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate -> Unit
+                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility -> Unit
             }
         }
     }

@@ -36,6 +36,9 @@ import app.openplaces.data.TapSelection
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
+import app.openplaces.data.Http
+import app.openplaces.data.TileAuth
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -57,6 +60,8 @@ private const val SOURCE = "op-places-src"
 private const val PLACES_ALL = "op-places-all"
 private const val PLACES = "op-places"
 private const val SELECTED = "op-places-selected"
+private val mapHttp by lazy { Http.client.newBuilder().addInterceptor(TileAuth.interceptor).build() }
+
 /** A finger's reach around a tap. */
 private const val TAP_REACH_DP = 24f
 
@@ -70,6 +75,8 @@ fun rememberLifecycleMapView(): MapView {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember {
         MapLibre.getInstance(context.applicationContext)
+        // MapLibre's own requests through our client: TileAuth adds the token for our server only.
+        HttpRequestUtil.setOkHttpClient(mapHttp)
         MapView(context).apply { onCreate(null) }
     }
     DisposableEffect(lifecycle) {

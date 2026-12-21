@@ -345,6 +345,7 @@ private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                         Text(layer.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
                         Switch(checked = on, onCheckedChange = { vm.setOverlay(layer.id, it) })
                     }
+                    if (on) Box(Modifier.padding(start = 8.dp, bottom = 6.dp)) { layer.Legend() }
                 }
             }
         }

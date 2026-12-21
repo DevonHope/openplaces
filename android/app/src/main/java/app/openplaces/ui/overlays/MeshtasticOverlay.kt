@@ -112,10 +112,10 @@ class MeshtasticOverlay(
             PropertyFactory.circleRadius(14f), PropertyFactory.circleColor(PURPLE), PropertyFactory.circleOpacity(0.25f),
             PropertyFactory.circleStrokeWidth(2f), PropertyFactory.circleStrokeColor(PURPLE),
         ))
-        ctx.addBelow(style, SymbolLayer(NODES, NODES).withProperties(
+        // On top, without ignoring placement: place names make room for the nodes.
+        ctx.addOnTop(style, SymbolLayer(NODES, NODES).withProperties(
             PropertyFactory.iconImage(Expression.concat(Expression.literal("$ID-"), Expression.get("kind"), Expression.literal("-"), Expression.get("status"))),
             PropertyFactory.iconAllowOverlap(true),
-            PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.textField(
                 Expression.step(Expression.zoom(), Expression.literal(""), Expression.stop(10, Expression.get("short")), Expression.stop(14, Expression.get("long"))),
             ),

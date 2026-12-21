@@ -49,13 +49,30 @@ they or a friend run.
   are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
   the server's style and no button. Overlay layers (transit, cycling, shared bikes,
   Meshtastic, contributions) plug into `ui/MapOverlays.kt` and appear in the same sheet.
-  Now there are two, both off by default:
+  Lines, areas and rings go under the places; markers of a layer that is on (bike counts,
+  mesh nodes) go on top, without ignoring placement, so place names make room for them. A
+  place under the finger still wins a tap. Four layers, all off by default:
+  - *Bike lanes*: OpenStreetMap lanes as vector tiles from our server, at the address the
+    API gives; the token goes along on tile requests to our own server only (an OkHttp
+    interceptor MapLibre uses), never to other hosts. Path, shared, painted, trail and
+    protected are drawn in that order with the web's styles, under the base map's names; the
+    Layers sheet shows the key, or "None imported yet".
   - *Notes and photos*: a ring around places that have some (views up to 2° × 2°).
   - *Meshtastic nodes*: hexagons for routers, diamonds for clients, coloured by how recently
     heard; one marker per shared position ("SPRH +2") with a list; node details; the
     precision circle and links for the selected node only; the source credited on the map
     while it shows. Loaded only when the camera stops with the layer on, and never stored on
     the phone.
+  - *Shared bikes and scooters*: the app has a client id per start, opens the shared
+    `/events` stream with `?client=`, sends its view when the camera stops, when the stream
+    (re)opens and when the server says the numbers changed, and `bbox: null` when the layer
+    goes off or the app goes to the background. Pills with counts in the web's colours (3+
+    green, 1-2 orange, none red, grey when not renting), scooters and mopeds in their own
+    colours, a tap on a group zooms in; a station or vehicle opens a sheet with counts,
+    docks, battery and range, prices, "updated x ago", the operator and rental links (the
+    app link first, then the web). The Layers sheet shows the key and which operators are
+    here.
+  Offline, the layers say that they need a connection; none of them stores anything.
 - Search (biased towards the map centre), with a results list that flies the map to the
   place you pick. Stored results from `/places/search` show at once; at the same time
   `/places/search/live` asks the source (up to 30 s, thin progress bar). When it answers,
@@ -217,7 +234,9 @@ app/src/main/java/app/openplaces/
   media/MediaPrep.kt      photos to 2560 px JPEG without EXIF, videos copied, preview frames
   media/UploadQueue.kt    pending uploads (survive restarts) and the WorkManager job
   ui/Contributions.kt     notes, photos and videos in the place details; viewer and player
-  ui/overlays/            the map layers: notes-and-photos rings, Meshtastic nodes
+  data/Bikes.kt           bike lane kinds and tile address, TileAuth, shared-bike markers
+  ui/overlays/            the map layers: bike lanes, notes-and-photos rings, Meshtastic
+                          nodes, shared bikes and scooters
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

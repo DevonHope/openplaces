@@ -152,10 +152,11 @@ class ApiClient(
      * a drop with an exponential backoff (1 s doubling to 60 s, reset once connected); stops
      * for good on 401. Cancelling the collector closes the connection.
      */
-    fun events(): Flow<ServerEvent> = channelFlow {
+    fun events(client: String? = null): Flow<ServerEvent> = channelFlow {
         var backoff = MIN_BACKOFF_MS
+        val eventsUrl = url("events").newBuilder().apply { if (client != null) addQueryParameter("client", client) }.build()
         while (isActive) {
-            val request = Request.Builder().url(url("events"))
+            val request = Request.Builder().url(eventsUrl)
                 .header("Authorization", "Bearer $token")
                 .header("User-Agent", userAgent)
                 .header("Accept", "text/event-stream")
@@ -204,6 +205,37 @@ class ApiClient(
     )
 
     suspend fun meshNode(id: String): MeshNodeDetail = get(url("meshtastic", "nodes", id))
+
+    // ---- bike lanes and shared bikes
+
+    suspend fun bikeLanes(): BikeLanesInfo = get(url("bike-lanes"))
+
+    /**
+     * Tells the server what this client shows ([bbox] null: nothing any more, answered with
+     * 204 and null here).
+     */
+    suspend fun mobilityView(client: String, bbox: Bbox?, zoom: Double): MobilityView? {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("client", kotlinx.serialization.json.JsonPrimitive(client))
+            if (bbox == null) {
+                put("bbox", kotlinx.serialization.json.JsonNull)
+            } else {
+                put("bbox", kotlinx.serialization.json.JsonArray(listOf(bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                put("zoom", kotlinx.serialization.json.JsonPrimitive(Math.round(zoom * 100) / 100.0))
+            }
+        }.toString().toRequestBody(JSON)
+        if (bbox == null) {
+            noContent(url("shared-mobility", "view"), "POST", body)
+            return null
+        }
+        return fetch(url("shared-mobility", "view"), "POST", body)
+    }
+
+    suspend fun mobilityDetails(system: String, station: String?, vehicle: String?): MobilityDetails = get(
+        url("shared-mobility", "details").newBuilder().addQueryParameter("system", system).apply {
+            if (station != null) addQueryParameter("station", station) else if (vehicle != null) addQueryParameter("vehicle", vehicle)
+        }.build(),
+    )
 
     // ---- notes, photos and videos
 
@@ -256,8 +288,8 @@ class ApiClient(
 
     suspend fun cancelUpload(uploadId: String) = noContent(url("uploads", uploadId), "DELETE")
 
-    private suspend fun noContent(u: HttpUrl, method: String) {
-        val r = call(u, method)
+    private suspend fun noContent(u: HttpUrl, method: String, body: RequestBody? = null) {
+        val r = call(u, method, body)
         withContext(Dispatchers.IO) { r.close() }
     }
 
