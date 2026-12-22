@@ -29,6 +29,12 @@ func tileAt(lat, lon float64, z int) store.Tile {
 	return store.Tile{Z: z, X: clamp((lon + 180) / 360 * n), Y: clamp((1 - math.Asinh(math.Tan(r))/math.Pi) / 2 * n)}
 }
 
+// countIn is len(tilesIn(b, z)) without making the tiles: a view of the world has billions.
+func countIn(b store.BBox, z int) int {
+	a, c := tileAt(b.MaxLat, b.MinLon, z), tileAt(b.MinLat, b.MaxLon, z)
+	return max(0, c.X-a.X+1) * max(0, c.Y-a.Y+1)
+}
+
 func tilesIn(b store.BBox, z int) []store.Tile {
 	a, c := tileAt(b.MaxLat, b.MinLon, z), tileAt(b.MinLat, b.MaxLon, z)
 	var out []store.Tile

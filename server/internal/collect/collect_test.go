@@ -373,3 +373,26 @@ func TestNewQueriesReachRunningRegions(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestHugeAreasCostNothing(t *testing.T) {
+	ctx := context.Background()
+	c, _, _ := setup(t, few)
+	for _, b := range []store.BBox{{MinLon: -180, MinLat: -90, MaxLon: 180, MaxLat: 90}, {MinLon: -15, MinLat: 40, MaxLon: 15, MaxLat: 60}} {
+		if v, err := c.SetView(ctx, "alice", b); err != nil || v.Status != "too-large" {
+			t.Errorf("%+v: %+v %v", b, v, err)
+		}
+	}
+	for _, b := range []store.BBox{
+		{MinLon: -180, MinLat: 43, MaxLon: 180, MaxLat: 43.001}, // around the world
+		{MinLon: 0, MinLat: 84.4, MaxLon: 4.5, MaxLat: 84.8},    // tiny tiles
+	} {
+		if _, err := c.AddRegion(ctx, "alice", "x", b, false); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%+v: %v", b, err)
+		}
+	}
+	for z := minZoom; z <= maxZoom; z++ {
+		if n := countIn(small, z); n != len(tilesIn(small, z)) {
+			t.Errorf("zoom %d: %d", z, n)
+		}
+	}
+}

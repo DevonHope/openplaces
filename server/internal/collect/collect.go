@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"math/rand/v2"
 	"net/url"
 	"regexp"
@@ -32,16 +33,17 @@ var queryList string
 var Queries = strings.Split(strings.TrimSpace(queryList), "\n")
 
 const (
-	fresh       = 30 * 24 * time.Hour // searched areas count as known this long
-	freshDetail = 90 * 24 * time.Hour
-	freshLive   = 24 * time.Hour
-	liveLimit   = 90 * time.Second
-	pages       = 3  // per search; the source gives at most ~60 places
-	fullAnswer  = 45 // from this many results on, a search may have been cut off
-	busyTile    = 15 // ... if at least this many of them lie in the tile itself
-	viewTiles   = 6  // tiles that make up a view, if small enough ones exist
-	maxViewTile = 12 // a view with more of the largest tiles is too large to collect
-	MaxSideKm   = 50
+	fresh          = 30 * 24 * time.Hour // searched areas count as known this long
+	freshDetail    = 90 * 24 * time.Hour
+	freshLive      = 24 * time.Hour
+	liveLimit      = 90 * time.Second
+	pages          = 3    // per search; the source gives at most ~60 places
+	fullAnswer     = 45   // from this many results on, a search may have been cut off
+	busyTile       = 15   // ... if at least this many of them lie in the tile itself
+	viewTiles      = 6    // tiles that make up a view, if small enough ones exist
+	maxRegionTiles = 1000 // of zoom minZoom; tiles get small near the poles
+	maxViewTile    = 12   // a view with more of the largest tiles is too large to collect
+	MaxSideKm      = 50
 )
 
 var (
@@ -329,14 +331,13 @@ func (c *Collector) remember(ctx context.Context, t store.Tile) error {
 // SetView makes box the area user is looking at; it replaces their previous one.
 func (c *Collector) SetView(ctx context.Context, user string, box store.BBox) (View, error) {
 	z := maxZoom
-	tiles := tilesIn(box, z)
-	for len(tiles) > viewTiles && z > minZoom {
+	for countIn(box, z) > viewTiles && z > minZoom {
 		z--
-		tiles = tilesIn(box, z)
 	}
 	v := &view{user: user, box: box}
 	status := View{Status: "too-large"}
-	if len(tiles) <= maxViewTile {
+	if countIn(box, z) <= maxViewTile {
+		tiles := tilesIn(box, z)
 		since := time.Now().Add(-fresh)
 		const group = 4 // searches per run: small, so places appear quickly
 		for i := 0; i < len(Queries); i += group {
@@ -456,12 +457,14 @@ func (c *Collector) viewStep(ctx context.Context) (time.Duration, error) {
 
 func sideKm(b store.BBox) float64 {
 	lat, lon := center(b)
-	return max(store.DistanceKm(b.MinLat, lon, b.MaxLat, lon), store.DistanceKm(lat, b.MinLon, lat, b.MaxLon))
+	// Along the parallel: the shortest way between the sides would go around the back of a wide box.
+	width := (b.MaxLon - b.MinLon) * math.Pi / 180 * 6371 * math.Cos(lat*math.Pi/180)
+	return max(store.DistanceKm(b.MinLat, lon, b.MaxLat, lon), width)
 }
 
 // AddRegion queues a user's rectangle.
 func (c *Collector) AddRegion(ctx context.Context, user, name string, b store.BBox, details bool) (store.Region, error) {
-	if sideKm(b) > MaxSideKm+0.5 {
+	if sideKm(b) > MaxSideKm+0.5 || countIn(b, minZoom) > maxRegionTiles {
 		return store.Region{}, ErrTooLarge
 	}
 	n, err := c.st.UnfinishedRegions(ctx, user)

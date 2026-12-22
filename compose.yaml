@@ -43,6 +43,7 @@ services:
       - TRIPS_EXTRACT=${TRIPS_EXTRACT:-${ROUTING_EXTRACTS:-}}
     networks: [default, routing, trips]
     read_only: true
+    mem_limit: ${SERVER_MEMORY:-6g} # imports take the most
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
