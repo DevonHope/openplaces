@@ -205,8 +205,6 @@ class OfflineStore(private val db: SqlDb) {
 
     fun hasData(): Boolean = db.query("SELECT 1 FROM regions LIMIT 1") { 1 }.isNotEmpty()
 
-    fun placeCount(): Int = db.query("SELECT COUNT(*) FROM places") { it.long(0) ?: 0 }.first().toInt()
-
     // ---- the API's read endpoints, answered from the phone
 
     /**

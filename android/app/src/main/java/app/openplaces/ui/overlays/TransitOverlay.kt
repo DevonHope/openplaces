@@ -7,6 +7,9 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -155,8 +159,12 @@ class TransitOverlay(
     private var request: Job? = null
     private var panelJob: Job? = null
     private var listening: MapView? = null
+    /** The stop list last asked again because it ran out: never twice for the same list. */
+    private var askedAgain: StopDetails? = null
     private val layerIds = ArrayList<String>()
     private val bitmaps = HashMap<String, Bitmap>()
+
+    override fun detach() { style = null; ctx = null; listening = null }
 
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
@@ -578,7 +586,6 @@ class TransitOverlay(
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Legend() {
-        val context = LocalContext.current
         val i = info
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             when {
@@ -611,7 +618,7 @@ class TransitOverlay(
                         for (f in i.feeds) {
                             Text(TransitText.feedLine(f), style = MaterialTheme.typography.bodySmall,
                                 color = if (f.over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 f.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> Link("website", u) }
                                 f.licence?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> Spacer(Modifier.width(8.dp)); Link("terms", u) }
                             }
@@ -626,7 +633,7 @@ class TransitOverlay(
     private fun Link(text: String, url: String) {
         val context = LocalContext.current
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { Intents.openWeb(context, url) })
+            textDecoration = TextDecoration.Underline, modifier = Modifier.clickable { Intents.openWeb(context, url) }.minimumInteractiveComponentSize())
     }
 
     // ---- sheets
@@ -635,16 +642,22 @@ class TransitOverlay(
     @Composable
     override fun Content() {
         val p = trail.lastOrNull() ?: return
-        // Counts the minutes down without asking; a stop is asked again only when its list runs out.
+        // The tick only counts the minutes down, while the app is in front. A stop is asked
+        // again once when its list runs out; otherwise news comes with the `transit` event.
         var now by remember { mutableStateOf(Instant.now()) }
-        LaunchedEffect(p::class, p.feed) {
-            while (true) {
-                delay(20_000)
-                now = Instant.now()
-                val s = trail.lastOrNull() as? Panel.Stop ?: continue
-                val d = s.data ?: continue
-                val left = d.departures.count { dep -> (TransitText.minutesUntil(dep.expected ?: dep.planned, now) ?: -1) > 0 }
-                if (left < 5 && d.departures.size >= 30) load(s)
+        val lifecycle = LocalLifecycleOwner.current
+        LaunchedEffect(p::class, p.feed, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    now = Instant.now()
+                    val s = trail.lastOrNull() as? Panel.Stop
+                    val d = s?.data
+                    if (d != null && TransitText.askAgain(d, askedAgain, now)) {
+                        askedAgain = d
+                        load(s)
+                    }
+                    delay(20_000)
+                }
             }
         }
         // Back goes to the stop or line this was opened from; dragging the sheet away closes all.
@@ -860,7 +873,7 @@ class TransitOverlay(
     private fun Source(s: TransitFeed?, liveAt: String?, live: Boolean = true) {
         if (s == null) return
         Column(Modifier.padding(top = 12.dp)) {
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Timetable: ", style = MaterialTheme.typography.bodySmall)
                 s.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { Link(s.name, it) } ?: Text(s.name, style = MaterialTheme.typography.bodySmall)
                 s.licence?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { Text(" · ", style = MaterialTheme.typography.bodySmall); Link("terms", it) }

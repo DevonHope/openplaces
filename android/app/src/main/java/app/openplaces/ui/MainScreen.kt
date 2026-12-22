@@ -251,7 +251,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
     val mapArea: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) {
         PlacesMap(
             look = vm.look,
-            initialCamera = vm.initialCamera,
+            initialCamera = { vm.initialCamera },
             places = vm.shownPlaces,
             found = vm.foundIds,
             selectedId = vm.sheet?.summary?.id,
@@ -332,8 +332,9 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         )
     } }
 
-    if (wide && view == PlaceViews.View.SPLIT && d.following == null) {
-        Row(Modifier.fillMaxSize()) {
+    // The map keeps one place in the layout, so it is not rebuilt when the list comes or goes.
+    Row(Modifier.fillMaxSize()) {
+        if (wide && view == PlaceViews.View.SPLIT && d.following == null) {
             Surface(Modifier.width(380.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.statusBarsPadding()) {
                     Text("In view", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
@@ -341,10 +342,8 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
                 }
             }
             VerticalDivider()
-            Box(Modifier.weight(1f).fillMaxHeight()) { mapArea() }
         }
-    } else {
-        mapArea()
+        Box(Modifier.weight(1f).fillMaxHeight()) { mapArea() }
     }
 
     SaveSheet(vm.lists)
@@ -666,7 +665,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.addressItems(
     onPick: (AddressResult) -> Unit,
 ) {
     if (addresses.isEmpty()) return
-    items(addresses, key = { "addr-${it.lat},${it.lon},${it.name}" }) { a ->
+    items(AddressText.rows(addresses), key = { "addr-" + AddressText.rowKey(it) }) { a ->
         AddressRow(a) { onPick(a) }
         HorizontalDivider()
     }
@@ -699,10 +698,11 @@ private fun MapHint(text: String) {
 internal fun UpdateBanner(vm: MainViewModel) {
     val context = LocalContext.current
     val state = vm.update
-    if (state is UpdateState.None || vm.updateDismissed && state is UpdateState.Available) return
+    if (state is UpdateState.None || vm.updateDismissed && state !is UpdateState.Downloading) return
 
+    // Right after the download only: not every time the banner shows again.
     LaunchedEffect(state) {
-        if (state is UpdateState.Ready) Intents.installApk(context, state.apk)
+        if (state is UpdateState.Ready) vm.takeAutoInstall()?.let { Intents.installApk(context, it) }
     }
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer), modifier = Modifier.fillMaxWidth()) {
@@ -714,7 +714,7 @@ internal fun UpdateBanner(vm: MainViewModel) {
                 is UpdateState.Failed -> state.release
                 UpdateState.None -> return@Column
             }
-            Text("OpenPlaces ${release.versionName} is available", style = MaterialTheme.typography.titleSmall)
+            Text(if (state is UpdateState.Failed && state.final) "OpenPlaces ${release.versionName} can't be installed" else "OpenPlaces ${release.versionName} is available", style = MaterialTheme.typography.titleSmall)
             when (state) {
                 is UpdateState.Downloading -> {
                     Spacer(Modifier.size(8.dp))
@@ -725,15 +725,18 @@ internal fun UpdateBanner(vm: MainViewModel) {
                 else -> Unit
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (state is UpdateState.Available) TextButton(onClick = vm::dismissUpdate) { Text("Later") }
+                if (state !is UpdateState.Downloading) TextButton(onClick = vm::dismissUpdate) { Text(if (state is UpdateState.Failed && state.final) "OK" else "Later") }
                 when (state) {
-                    is UpdateState.Available, is UpdateState.Failed -> TextButton(onClick = {
+                    is UpdateState.Failed -> if (!state.final) TextButton(onClick = {
+                        if (Intents.canInstallPackages(context)) vm.downloadUpdate() else Intents.openInstallPermissionSettings(context)
+                    }) { Text("Try again") }
+                    is UpdateState.Available -> TextButton(onClick = {
                         if (Intents.canInstallPackages(context)) {
                             vm.downloadUpdate()
                         } else {
                             Intents.openInstallPermissionSettings(context)
                         }
-                    }) { Text(if (state is UpdateState.Failed) "Try again" else "Download") }
+                    }) { Text("Download") }
                     is UpdateState.Ready -> TextButton(onClick = { Intents.installApk(context, state.apk) }) { Text("Install") }
                     else -> Unit
                 }

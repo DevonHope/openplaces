@@ -217,6 +217,14 @@ object TransitText {
         }
     }
 
+    /**
+     * A stop's list is running out (fewer than 5 departures still ahead of a full list of 30):
+     * worth asking again, once for this list ([asked] is the list last asked again for).
+     */
+    fun askAgain(d: StopDetails, asked: StopDetails?, now: Instant): Boolean =
+        d !== asked && d.departures.size >= 30 &&
+            d.departures.count { dep -> (minutesUntil(dep.expected ?: dep.planned, now) ?: -1) > 0 } < 5
+
     fun minutesUntil(t: String?, now: Instant): Long? = t?.takeIf { it.isNotEmpty() }?.let {
         runCatching { Math.round((OffsetDateTime.parse(it).toInstant().toEpochMilli() - now.toEpochMilli()) / 60_000.0) }.getOrNull()
     }

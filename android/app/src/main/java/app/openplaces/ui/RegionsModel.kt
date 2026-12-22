@@ -36,7 +36,8 @@ class RegionsModel(
     private val scope: CoroutineScope,
     private val api: () -> ApiClient?,
     private val hub: EventHub,
-    private val store: OfflineStore,
+    /** Opened on first use, off the main thread (opening may migrate the database). */
+    storeRef: Lazy<OfflineStore>,
     private val tiles: MapTiles,
     private val styleUrl: () -> String,
     private val databaseBytes: () -> Long,
@@ -44,6 +45,8 @@ class RegionsModel(
     private val onUnauthorized: () -> Unit,
     private val onSavedChanged: () -> Unit,
 ) {
+    private val store by storeRef
+
     var serverRegions by mutableStateOf<List<Region>>(emptyList()); private set
     var saved by mutableStateOf<Map<Long, SavedRegion>>(emptyMap()); private set
     var listError by mutableStateOf<String?>(null); private set
@@ -187,9 +190,12 @@ class RegionsModel(
 
     /** Deletes the phone's copy, and the server region too when [alsoServer]. */
     fun remove(regionId: Long, alsoServer: Boolean) {
-        jobs[regionId]?.cancel()
+        val saving = jobs[regionId]
+        saving?.cancel()
         autoSave -= regionId
         scope.launch {
+            // A save under way first finishes cleaning up, so it can't put anything back after the removal.
+            saving?.join()
             val map = withContext(Dispatchers.IO) { store.remove(regionId) }
             map?.let { tiles.delete(it) }
             reloadSaved()

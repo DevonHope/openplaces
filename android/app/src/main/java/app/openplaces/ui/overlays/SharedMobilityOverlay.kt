@@ -119,6 +119,8 @@ class SharedMobilityOverlay(
     private var detailJob: Job? = null
     private val bitmaps = HashMap<String, Bitmap>()
 
+    override fun detach() { style = null; ctx = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         this.ctx = ctx

@@ -21,6 +21,8 @@ data class OverlayCredit(val parts: List<Pair<String, String?>>)
  *   ([OverlayContext.addBelow]), markers of a layer that is on go on top ([OverlayContext.addOnTop])
  *   without ignoring placement, so place names make room for them;
  * - [add] runs again every time the base style is replaced, so it must add everything it needs;
+ * - [detach] runs before the style is replaced and before the map is destroyed: from then on
+ *   the old style throws on every call, so the layer must drop it (and the context) until [add];
  * - data loads for the visible area when the camera stops ([onCameraIdle]) and only while on;
  *   no timers; data comes from our server, map tiles excepted;
  * - [credit] shows on the map while the layer is on.
@@ -38,6 +40,9 @@ interface MapOverlay {
     val note: String? get() = null
 
     fun add(style: Style, ctx: OverlayContext)
+
+    /** The style is about to be replaced or the map destroyed: forget both until the next [add]. */
+    fun detach()
 
     /** Switches the layer; on → load for the last viewport, off → drop what was loaded. */
     fun show(style: Style, visible: Boolean)

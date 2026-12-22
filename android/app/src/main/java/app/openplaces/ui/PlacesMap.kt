@@ -78,8 +78,9 @@ private const val TAP_REACH_DP = 24f
  * destroyed when it leaves the composition.
  */
 @Composable
-fun rememberLifecycleMapView(): MapView {
+fun rememberLifecycleMapView(beforeDestroy: () -> Unit = {}): MapView {
     val context = LocalContext.current
+    val destroying by rememberUpdatedState(beforeDestroy)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember {
         MapLibre.getInstance(context.applicationContext)
@@ -103,6 +104,7 @@ fun rememberLifecycleMapView(): MapView {
             // Leaving the composition while started: run the remaining lifecycle calls in order.
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
+            destroying()
             mapView.onDestroy()
         }
     }
@@ -125,7 +127,8 @@ class MapHandle {
 fun PlacesMap(
     /** The look to draw: its style, then its relief or imagery under the names. */
     look: Look,
-    initialCamera: CameraSpot?,
+    /** Read once, when the map is made. */
+    initialCamera: () -> CameraSpot?,
     places: List<PlaceSummary>,
     /** Search results on the map: drawn with their own marker. */
     found: Set<Long>,
@@ -158,7 +161,8 @@ fun PlacesMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
-    val mapView = rememberLifecycleMapView()
+    // The layers drop the style before it dies: MapLibre throws on every call to a dead one.
+    val mapView = rememberLifecycleMapView(beforeDestroy = { style = null; currentOverlays.forEach { it.detach() } })
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
             // One credits button for everything (the screen's ⓘ): MapLibre's own ⓘ and logo are off,
@@ -166,7 +170,7 @@ fun PlacesMap(
             m.uiSettings.isAttributionEnabled = false
             m.uiSettings.isLogoEnabled = false
             m.uiSettings.isRotateGesturesEnabled = true
-            m.cameraPosition = initialCamera?.let {
+            m.cameraPosition = initialCamera()?.let {
                 CameraPosition.Builder().target(LatLng(it.lat, it.lon)).zoom(it.zoom).build()
             } ?: CameraPosition.Builder().target(LatLng(20.0, 0.0)).zoom(1.0).build()
             m.addOnCameraIdleListener {
@@ -217,6 +221,7 @@ fun PlacesMap(
     LaunchedEffect(map, look) {
         val m = map ?: return@LaunchedEffect
         style = null
+        for (overlay in currentOverlays) overlay.detach()
         m.setStyle(Style.Builder().fromUri(look.styleUrl)) { s ->
             // The base style's own sources, before ours are added.
             val data = s.sources.mapNotNull { it.attribution?.takeIf { a -> a.isNotBlank() } }.toTypedArray()

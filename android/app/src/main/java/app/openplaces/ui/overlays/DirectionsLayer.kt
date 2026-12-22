@@ -49,6 +49,8 @@ class DirectionsLayer(
     private var style: Style? = null
     private var density = 1f
 
+    override fun detach() { style = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         density = ctx.density

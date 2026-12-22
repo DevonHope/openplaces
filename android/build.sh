@@ -11,6 +11,10 @@
 # ~/.config/openplaces/keystore), outside the repo. Keep it and back it up: Android only
 # installs an update signed with the same key. Raise versionCode in app/build.gradle.kts for
 # every release.
+#
+# Gradle (and every dependency and plugin it runs) never sees the key: the release APK is
+# built unsigned, then signed by apksigner in a container of its own, with the key folder
+# mounted read-only and no network.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -30,12 +34,14 @@ mkdir -p "$GRADLE_CACHE" dist
 
 docker build -q -t "$IMAGE" docker/ > /dev/null
 run() {
-  local keys=()
-  if [[ $MODE == release ]]; then
-    keys=(-e OPENPLACES_KEYSTORE_PROPERTIES=/keys/keystore.properties -v "$KEY_DIR":/keys)
-  fi
-  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GRADLE_USER_HOME=/gradle "${keys[@]}" \
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GRADLE_USER_HOME=/gradle \
     -v "$PWD":/work -v "$GRADLE_CACHE":/gradle -w /work "$IMAGE" "$@"
+}
+# The only containers that see the key: no network, the key folder alone (read-only once made).
+with_keys() {
+  local mode=$1; shift
+  docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
+    -v "$KEY_DIR":/keys:"$mode" -v "$PWD/dist":/dist -w /dist "$IMAGE" "$@"
 }
 
 version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
@@ -72,7 +78,7 @@ mkdir -p "$KEY_DIR"
 chmod 700 "$KEY_DIR"
 if [[ ! -f "$KEY_DIR/keystore.properties" ]]; then
   pass=$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')
-  run keytool -genkeypair -keystore /keys/release.jks -alias openplaces -keyalg RSA -keysize 3072 \
+  with_keys rw keytool -genkeypair -keystore /keys/release.jks -alias openplaces -keyalg RSA -keysize 3072 \
     -validity 10000 -storepass "$pass" -keypass "$pass" -dname "CN=OpenPlaces" > /dev/null
   printf 'storeFile=/keys/release.jks\nstorePassword=%s\nkeyAlias=openplaces\nkeyPassword=%s\n' "$pass" "$pass" > "$KEY_DIR/keystore.properties"
   chmod 600 "$KEY_DIR/keystore.properties" "$KEY_DIR/release.jks"
@@ -82,7 +88,17 @@ fi
 run gradle --no-daemon -q lintRelease testReleaseUnitTest assembleRelease
 
 apk="dist/OpenPlaces-$version.apk"
-cp app/build/outputs/apk/release/app-release.apk "$apk"
+cp app/build/outputs/apk/release/app-release-unsigned.apk dist/.unsigned.apk
+# Passwords are read inside the container from the key folder and passed to apksigner by
+# environment name, so they never show on a command line.
+with_keys ro sh -ec '
+  prop() { sed -n "s/^$1=//p" /keys/keystore.properties; }
+  '"$TOOLS"'/zipalign -f -P 16 4 .unsigned.apk .aligned.apk
+  KS_PASS=$(prop storePassword) KEY_PASS=$(prop keyPassword) '"$TOOLS"'/apksigner sign \
+    --ks "$(prop storeFile)" --ks-key-alias "$(prop keyAlias)" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+    --v4-signing-enabled false --out .signed.apk .aligned.apk'
+rm -f dist/.unsigned.apk dist/.aligned.apk
+mv dist/.signed.apk "$apk"
 
 # ---- checks: signed, aligned, and exactly the expected permissions
 cert=$(run $TOOLS/apksigner verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)

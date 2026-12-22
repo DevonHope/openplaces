@@ -7,7 +7,9 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Build
+import android.os.storage.StorageManager
 import androidx.exifinterface.media.ExifInterface
 import app.openplaces.data.PhotoSize
 import java.io.ByteArrayOutputStream
@@ -17,6 +19,9 @@ import java.util.UUID
 /** A file ready to upload, in app-private storage. */
 data class PreparedFile(val file: File, val isVideo: Boolean)
 
+/** The phone hasn't room for a copy of the file (and some to spare). */
+class NoSpaceForFile : Exception("Not enough space on the phone.")
+
 /**
  * Gets picked or captured media ready for upload. Photos (HEIC included) are decoded, scaled
  * to at most 2560 px and written as new JPEGs, so no EXIF (location, device) goes along.
@@ -24,6 +29,9 @@ data class PreparedFile(val file: File, val isVideo: Boolean)
  */
 object MediaPrep {
     fun uploadsDir(context: Context) = File(context.filesDir, "uploads").apply { mkdirs() }
+
+    /** Kept free when copying a video, so the phone doesn't fill up. */
+    private const val SPARE_BYTES = 200L * 1024 * 1024
 
     fun prepare(context: Context, uri: Uri): PreparedFile {
         val type = context.contentResolver.getType(uri).orEmpty()
@@ -36,9 +44,22 @@ object MediaPrep {
             "video/webm" -> "webm"
             else -> "mp4"
         }
-        val out = File(uploadsDir(context), "${UUID.randomUUID()}.$ext")
-        context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
-            ?: error("Can't read the video.")
+        val dir = uploadsDir(context)
+        // Known size first: a copy must leave the phone some room.
+        val size = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+        // What the app may take, counting cached data Android would clear for it.
+        val storage = context.getSystemService(StorageManager::class.java)
+        if (size != null && size + SPARE_BYTES > storage.getAllocatableBytes(storage.getUuidForPath(dir))) throw NoSpaceForFile()
+        val out = File(dir, "${UUID.randomUUID()}.$ext")
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+                ?: error("Can't read the video.")
+        } catch (e: Exception) {
+            out.delete()
+            throw e
+        }
         return PreparedFile(out, true)
     }
 

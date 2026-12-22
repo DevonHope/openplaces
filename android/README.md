@@ -69,7 +69,12 @@ they or a friend run.
   on the phone, so no EXIF (location, device) is sent; videos go as they are (the server
   strips their metadata) and get a preview frame from the phone (`PUT /media/{id}/thumb`).
   Uploads go in resumable pieces in a WorkManager job: they survive the app being closed and
-  wait for a network, and the list shows progress, failures and Cancel. Photos and videos load
+  wait for a network, and the list shows progress, failures and Cancel. Only a final
+  refusal (too big, a kind the server won't take) deletes the file; otherwise *Try again*
+  sends it later. Another token or server, or signing out, drops the queue. A video is only
+  copied when the phone keeps 200 MB free afterwards; copies cut short are removed at the next
+  start. Photos from the server are never written to the image disk cache, and signing out
+  empties the image caches. Photos and videos load
   with the token in a header; videos play in the app (Media3/ExoPlayer, range requests). A
   `contributions` event refreshes the open place. Offline, the section says that notes need a
   connection; only unfinished uploads are queued.
@@ -238,8 +243,11 @@ they or a friend run.
   `openplaces://connect?server=…&token=…` link and QR code. Opening it on the phone asks
   you to confirm the server's host before anything is saved.
 - Updates from your server: when the server offers a newer APK than the installed one, a
-  banner offers to download it. The app checks the file's SHA-256 against the server's
-  `/config` before handing it to Android's installer.
+  banner offers to download it (*Later* hides it for that version). The download stops at the
+  size the server gave; the file must match the SHA-256 from `/config`, be this app, be signed
+  with the same key as the installed copy and be newer, before Android's installer opens
+  (once, by itself, right after the download). An APK signed by somebody else is reported
+  once and not offered again.
 - Clear messages for: no server connected, token revoked (401), server unreachable.
 
 ## Privacy and security
@@ -297,7 +305,11 @@ Toolchain: AGP 8.7.3, Kotlin 2.0.21 (with the Compose and serialization compiler
 compile/target SDK 35, min SDK 26.
 
 You can also open the folder in Android Studio; it uses its own Gradle and SDK. There is
-no Gradle wrapper in the repo.
+no Gradle wrapper in the repo. The image checks the SHA-256 of the Gradle and SDK tools
+downloads, and Gradle checks every dependency against `gradle/verification-metadata.xml`.
+After changing a dependency, write it again with
+`gradle --write-verification-metadata sha256 lintDebug testDebugUnitTest assembleDebug lintRelease testReleaseUnitTest assembleRelease`
+(in the build container) and review the new entries.
 
 ## Signing key
 
@@ -312,9 +324,10 @@ key. Lose the key and every phone has to uninstall the app (and lose its setting
 install a new build. `dist/info.json` records the certificate's SHA-256 so you can check
 which key signed a build.
 
-`build.sh --debug` and plain `gradle assembleRelease` without `keystore.properties` never
-need the key: the debug build uses a throwaway debug key, and the release build comes out
-unsigned.
+Gradle never sees the key: `gradle assembleRelease` always makes an unsigned APK, and
+`build.sh` then aligns and signs it with `apksigner` in a container of its own, with only the
+key folder mounted (read-only) and no network. `build.sh --debug` never needs the key: the
+debug build uses a throwaway debug key.
 
 ## Making a release
 

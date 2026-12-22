@@ -87,6 +87,8 @@ class ClosuresOverlay(
     private var viewport: Viewport? = null
     private var loading: Job? = null
 
+    override fun detach() { style = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         for (k in listOf("closed", "works")) style.addImage("$ID-$k", sign(k, ctx.density))

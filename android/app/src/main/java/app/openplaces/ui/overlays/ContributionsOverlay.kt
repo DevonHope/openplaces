@@ -44,6 +44,8 @@ class ContributionsOverlay(
     private var places: List<ContributionPlace> = emptyList()
     private var loading: Job? = null
 
+    override fun detach() { style = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         style.addSource(GeoJsonSource(SOURCE))

@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import app.openplaces.data.Appearance
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,7 +65,8 @@ import app.openplaces.BuildConfig
 @Composable
 fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> Unit) {
     var url by rememberSaveable { mutableStateOf(vm.server?.serverUrl.orEmpty()) }
-    var token by rememberSaveable { mutableStateOf(vm.server?.token.orEmpty()) }
+    // Not saveable: saved instance state may be written outside the app's private storage.
+    var token by remember { mutableStateOf(vm.server?.token.orEmpty()) }
     var showToken by rememberSaveable { mutableStateOf(false) }
     var formError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }

@@ -56,6 +56,8 @@ class TrafficOverlay(
     private var since = 0L
     private var before: String? = null
 
+    override fun detach() { style = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         before = ctx.underNames(style)

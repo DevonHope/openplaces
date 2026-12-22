@@ -62,6 +62,8 @@ class BikeLanesOverlay(
 
     private var ctx: OverlayContext? = null
 
+    override fun detach() { style = null; ctx = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         this.ctx = ctx

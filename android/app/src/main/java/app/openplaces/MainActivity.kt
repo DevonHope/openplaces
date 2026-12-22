@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -67,6 +69,19 @@ private enum class Tab { MAP, SAVED, SETTINGS }
 
 private enum class Sub { NONE, REGIONS, ADD_REGION }
 
+/**
+ * Where Back from a detail leads when another destination opened it (Saved): there, until that
+ * detail closes some other way (a tap on the map, Directions), then nowhere. A detail that
+ * loads first counts once it shows.
+ */
+internal data class BackTo<T>(val to: T? = null, private val shown: Boolean = false) {
+    fun detail(open: Boolean): BackTo<T> = when {
+        open -> copy(shown = to != null)
+        shown -> BackTo()
+        else -> this
+    }
+}
+
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
 
@@ -89,7 +104,10 @@ class MainActivity : ComponentActivity() {
         var tab by rememberSaveable { mutableStateOf(Tab.MAP) }
         var sub by rememberSaveable { mutableStateOf(Sub.NONE) }
         // A detail opened from Saved: Back from it leads to Saved again.
-        var returnTo by rememberSaveable { mutableStateOf<Tab?>(null) }
+        var back by remember { mutableStateOf(BackTo<Tab>()) }
+        // Which detail shows: one replacing another counts as shown, not as closed.
+        val detail: Any? = vm.sheet?.summary?.id ?: vm.addressSheet?.let { it.lat to it.lon } ?: if (vm.transitOverlay.showing) "transit" else null
+        LaunchedEffect(detail) { back = back.detail(detail != null) }
         var savedStart by remember { mutableIntStateOf(0) }
         val d = vm.directions
         val following = d.following != null
@@ -100,7 +118,7 @@ class MainActivity : ComponentActivity() {
         }
 
         fun go(dest: Dest) {
-            returnTo = null
+            back = BackTo()
             when (dest) {
                 // Tapping the current entry goes to its start.
                 Dest.EXPLORE -> if (current == Dest.EXPLORE) vm.exploreStart() else {
@@ -123,13 +141,13 @@ class MainActivity : ComponentActivity() {
                 Tab.MAP -> MainScreen(
                     vm, wide = width >= 840,
                     onOpenSettings = { go(Dest.SETTINGS) },
-                    onDetailClosed = { returnTo?.let { tab = it }; returnTo = null },
+                    onDetailClosed = { back.to?.let { tab = it }; back = BackTo() },
                 )
                 Tab.SAVED -> ListsScreen(
                     vm, startKey = savedStart,
                     onBack = { tab = Tab.MAP },
                     onShow = { item ->
-                        returnTo = Tab.SAVED
+                        back = BackTo(Tab.SAVED)
                         tab = Tab.MAP
                         if (d.open) d.close()
                         vm.openSaved(item)
@@ -143,24 +161,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // While following a route the bar is hidden.
-        when {
-            following -> Box(Modifier.fillMaxSize()) { screen() }
-            rail -> Row(Modifier.fillMaxSize()) {
-                NavigationRail {
-                    Dest.entries.forEach { dest ->
-                        NavigationRailItem(
-                            selected = current == dest, onClick = { go(dest) }, enabled = dest != Dest.DIRECTIONS || d.available,
-                            icon = { Icon(if (current == dest) dest.on else dest.off, contentDescription = null) },
-                            label = { Text(dest.label) },
-                        )
-                    }
+        // While following a route the bar is hidden. The screen has one place in the layout
+        // whatever shows around it, so the map is not rebuilt when the bar comes or goes.
+        val bar = !following && !rail
+        Row(Modifier.fillMaxSize()) {
+            if (rail && !following) NavigationRail {
+                Dest.entries.forEach { dest ->
+                    NavigationRailItem(
+                        selected = current == dest, onClick = { go(dest) }, enabled = dest != Dest.DIRECTIONS || d.available,
+                        icon = { Icon(if (current == dest) dest.on else dest.off, contentDescription = null) },
+                        label = { Text(dest.label) },
+                    )
                 }
-                Box(Modifier.weight(1f).fillMaxSize()) { screen() }
             }
-            else -> Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) { screen() }
-                NavigationBar {
+            Column(Modifier.weight(1f).fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().then(if (bar) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) { screen() }
+                if (bar) NavigationBar {
                     Dest.entries.forEach { dest ->
                         NavigationBarItem(
                             selected = current == dest, onClick = { go(dest) }, enabled = dest != Dest.DIRECTIONS || d.available,

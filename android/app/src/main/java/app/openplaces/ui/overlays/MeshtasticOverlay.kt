@@ -93,6 +93,8 @@ class MeshtasticOverlay(
     private var opening: Job? = null
     private val images = HashMap<String, Bitmap>()
 
+    override fun detach() { style = null; ctx = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         this.ctx = ctx

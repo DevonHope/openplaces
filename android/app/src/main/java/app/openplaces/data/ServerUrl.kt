@@ -9,6 +9,21 @@ data class ServerSettings(val serverUrl: String, val token: String) {
     val host: String get() = serverUrl.toHttpUrlOrNull()?.host ?: serverUrl
 }
 
+/** What goes when the phone is connected again, to [next] after [previous]. */
+data class ServerChange(
+    /** Lists and queued uploads are a person's own: another server or token may be somebody else. */
+    val forgetsPersonal: Boolean,
+    /** Saved regions belong to the server they came from (place ids are per server). */
+    val forgetsRegions: Boolean,
+) {
+    companion object {
+        fun of(previous: ServerSettings?, next: ServerSettings) = ServerChange(
+            forgetsPersonal = previous != next,
+            forgetsRegions = previous != null && previous.serverUrl != next.serverUrl,
+        )
+    }
+}
+
 object ServerUrl {
     /** The only hosts allowed over plain http (development: the phone itself, or the
      *  emulator's alias for the computer it runs on). Matches network_security_config.xml. */

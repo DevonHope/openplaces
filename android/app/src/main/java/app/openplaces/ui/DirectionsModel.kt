@@ -37,8 +37,27 @@ import java.util.Locale
 /** One mode's answer: still asking, the routes (with their geometry), or why not. */
 sealed interface ModeResult {
     data object Asking : ModeResult
-    data class Routes(val answer: DirectionsResponse, val geometry: List<RouteGeometry>, val note: String? = null) : ModeResult
+    /** Routes through [stops]. */
+    data class Routes(val answer: DirectionsResponse, val geometry: List<RouteGeometry>, val stops: List<Stop>, val note: String? = null) : ModeResult
     data class Failed(val message: String) : ModeResult
+
+    companion object {
+        /** Offline, a route already shown stays usable, but only for the very same stops. */
+        fun keptOffline(previous: ModeResult?, stops: List<Stop>, note: String): Routes? =
+            (previous as? Routes)?.takeIf { it.stops == stops }?.copy(note = note)
+    }
+}
+
+/**
+ * The stops the followed route goes through, its first being where it starts; a new route
+ * from here replaces the stops already passed, so leg numbers keep matching the route.
+ */
+data class RouteStops(val stops: List<Stop>) {
+    /** The stops still ahead while on [leg]. */
+    fun ahead(leg: Int): List<Stop> = stops.drop(leg + 1)
+
+    /** A new route from [here] to what is ahead of [leg]. */
+    fun from(here: Stop, leg: Int) = RouteStops(listOf(here) + ahead(leg))
 }
 
 /** What the user typed into a stop's field and what it suggests. */
@@ -102,6 +121,7 @@ class DirectionsModel(
     private var suggestJob: Job? = null
     private var rerouteJob: Job? = null
     private var tracker: RouteTracker? = null
+    private var trackStops = RouteStops(emptyList())
     private var gate = OffRouteGate()
     private var voice: VoicePlanner? = null
 
@@ -116,14 +136,13 @@ class DirectionsModel(
 
     // ---- opening
 
-    /** Opens the panel; with a place, to it (from the phone's position when that is already allowed). */
-    fun openTo(place: PlaceSummary?, here: LatLon?) {
+    /** Opens the panel; with a place, to it (from the first stop if it is another place). */
+    fun openTo(place: PlaceSummary?) {
         if (!available) return
         if (mode !in modes) mode = modes.first()
         if (place != null) {
             val to = Stop(place.lat, place.lon, place.name, place.id)
             val from = stops.firstOrNull()?.takeIf { it.placeId != place.id }
-                ?: here?.let { Stop(it.lat, it.lon, MY_LOCATION) }
             stops = listOf(from, to)
             texts = stops.map { it?.name.orEmpty() }
         }
@@ -360,7 +379,7 @@ class DirectionsModel(
                 val current = results["transit"] as? ModeResult.Routes ?: return@launch
                 val joined = TripPages.join(current.answer, more, which == "earlier")
                 val added = joined.routes.size - current.answer.routes.size
-                results = results + ("transit" to ModeResult.Routes(joined, joined.routes.map { RouteGeometry(it) }))
+                results = results + ("transit" to ModeResult.Routes(joined, joined.routes.map { RouteGeometry(it) }, current.stops))
                 if (which == "earlier" && mode == "transit") chosen += added
             } catch (e: CancellationException) {
                 throw e
@@ -431,15 +450,14 @@ class DirectionsModel(
             if (answer.routes.isEmpty()) {
                 ModeResult.Failed(answer.notes.firstOrNull() ?: if (m == "transit") "No trip found around that time." else "No route found.")
             } else {
-                ModeResult.Routes(answer, answer.routes.map { RouteGeometry(it) })
+                ModeResult.Routes(answer, answer.routes.map { RouteGeometry(it) }, all)
             }
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: ApiException) {
         val message = failure(e)
-        // A route already shown stays usable without a connection.
-        if (e is ApiException.Offline && previous is ModeResult.Routes) previous.copy(note = message) else ModeResult.Failed(message)
+        (if (e is ApiException.Offline) ModeResult.keptOffline(previous, all, message) else null) ?: ModeResult.Failed(message)
     }
 
     private fun failure(e: ApiException) = when (e) {
@@ -481,6 +499,7 @@ class DirectionsModel(
         if (mode == "transit") return
         val g = geometry ?: return
         tracker = RouteTracker(g)
+        trackStops = RouteStops(stops.filterNotNull())
         gate = OffRouteGate()
         voice = VoicePlanner(mode)
         following = Following(g, mode, voice = following?.voice ?: false)
@@ -522,17 +541,18 @@ class DirectionsModel(
         val here = lastLocation ?: return
         val client = api() ?: return
         if (rerouteJob?.isActive == true && !force) return
-        val ahead = stops.filterNotNull().drop(p.leg + 1)
-        if (ahead.isEmpty()) return
-        val points = listOf(Stop(here.lat, here.lon, MY_LOCATION)) + ahead
+        val next = trackStops.from(Stop(here.lat, here.lon, MY_LOCATION), p.leg)
+        if (next.stops.size < 2) return
         following = following?.copy(rerouting = true, note = null)
+        rerouteJob?.cancel()
         rerouteJob = scope.launch {
-            val r = ask(client, following?.mode ?: mode, points, null)
+            val r = ask(client, following?.mode ?: mode, next.stops, null)
             val f = following ?: return@launch
             if (r is ModeResult.Routes) {
                 results = results + (f.mode to r)
                 chosen = 0
                 tracker = RouteTracker(r.geometry[0])
+                trackStops = next
                 voice = VoicePlanner(f.mode)
                 following = f.copy(geometry = r.geometry[0], rerouting = false, note = "New route")
             } else {

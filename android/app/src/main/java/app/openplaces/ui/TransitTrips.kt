@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -137,27 +138,21 @@ fun TransitAnswer(vm: MainViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TripCard(t: Route, selected: Boolean, best: Boolean, far: (Double) -> String, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-    ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${TransitText.clock(t.departs)} \u2013 ${TransitText.clock(t.arrives)}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (best) Text("best", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(DirectionsText.duration(t.duration), style = MaterialTheme.typography.bodyMedium)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
-                TripPages.chain(t).forEachIndexed { i, l ->
-                    if (i > 0) Text("\u203a", style = MaterialTheme.typography.bodyMedium)
-                    val ride = l.ride
-                    if (ride != null) LineSign(ride.route) else Text(if (l.mode == "bike") "\ud83d\udeb2" else "\ud83d\udeb6", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            Text(TripPages.summary(t, far), style = MaterialTheme.typography.bodySmall)
+    ChoiceCard(selected = selected, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${TransitText.clock(t.departs)} \u2013 ${TransitText.clock(t.arrives)}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (best) Text("best", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(8.dp))
+            Text(DirectionsText.duration(t.duration), style = MaterialTheme.typography.bodyMedium)
         }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
+            TripPages.chain(t).forEachIndexed { i, l ->
+                if (i > 0) Text("\u203a", style = MaterialTheme.typography.bodyMedium)
+                val ride = l.ride
+                if (ride != null) LineSign(ride.route) else Text(if (l.mode == "bike") "\ud83d\udeb2" else "\ud83d\udeb6", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Text(TripPages.summary(t, far), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -218,7 +213,7 @@ private fun RideBlock(vm: MainViewModel, l: Leg, stays: Boolean) {
                         a.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
                             val context = LocalContext.current
                             Text("More", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.clickable { Intents.openWeb(context, u) })
+                                modifier = Modifier.clickable { Intents.openWeb(context, u) }.minimumInteractiveComponentSize())
                         }
                     }
                 }

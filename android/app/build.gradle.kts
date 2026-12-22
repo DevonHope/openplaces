@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,13 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// The release signing key lives outside git: build.sh creates it on the first build and points
-// OPENPLACES_KEYSTORE_PROPERTIES at it. Lose it and phones refuse every later update.
-// Without it (CI, `build.sh --debug`) the release build is simply left unsigned.
-val keystoreProps = Properties().apply {
-    val f = System.getenv("OPENPLACES_KEYSTORE_PROPERTIES")?.let { file(it) } ?: rootProject.file("keystore.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}
+// The release APK is built unsigned: build.sh signs it afterwards in a container of its own,
+// so Gradle and its plugins never see the signing key.
 
 android {
     namespace = "app.openplaces"
@@ -25,21 +18,10 @@ android {
         targetSdk = 35
         // Raise both for every release: Android only installs an update with a higher versionCode,
         // and the app offers an update when the server's APK has a higher one.
-        versionCode = 15
-        versionName = "0.11.0"
+        versionCode = 16
+        versionName = "0.11.1"
         // MapLibre's native code is most of the APK; 32-bit x86 phones do not exist in practice.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
-    }
-
-    signingConfigs {
-        if (keystoreProps.getProperty("storeFile") != null) {
-            create("release") {
-                storeFile = file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
-            }
-        }
     }
 
     buildTypes {
@@ -47,7 +29,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
         }
     }
 

@@ -32,6 +32,8 @@ class OfflineStoreTest {
 
     @After fun tearDown() = db.close()
 
+    private fun placeCount(): Int = db.query("SELECT COUNT(*) FROM places") { it.long(0) ?: 0 }.first().toInt()
+
     private fun place(id: Long, name: String, lat: Double, lon: Double, cats: List<String> = listOf("Cafe"), reviews: Int = 0, description: String? = null) =
         Place(id = id, name = name, category = cats.firstOrNull(), lat = lat, lon = lon, reviewCount = reviews,
             categories = cats, description = description, address = "$id Example Street, Springfield")
@@ -62,9 +64,9 @@ class OfflineStoreTest {
         ) { progress = it }
         assertEquals(3, n)
         assertEquals(3, progress)
-        assertEquals(0, store.placeCount()) // staged only, not yet visible
+        assertEquals(0, placeCount()) // staged only, not yet visible
         store.commit(saved(1, oldTown))
-        assertEquals(3, store.placeCount())
+        assertEquals(3, placeCount())
         assertTrue(store.hasData())
 
         val inView = store.inBbox(oldTown, null)
@@ -138,7 +140,7 @@ class OfflineStoreTest {
         val shared = place(5, "Shared Corner", 51.505, -0.11)
         save(1, oldTown, place(1, "Only Old Town", 51.495, -0.135), shared, map = 10)
         save(2, riverside, shared, place(6, "Only Riverside", 51.525, -0.09), map = 20)
-        assertEquals(3, store.placeCount())
+        assertEquals(3, placeCount())
 
         assertEquals(10L, store.remove(1))
         assertNull(store.place(1))
@@ -148,7 +150,7 @@ class OfflineStoreTest {
         assertEquals(listOf("Cafe"), store.categories().map { it.name })
 
         assertEquals(20L, store.remove(2))
-        assertEquals(0, store.placeCount())
+        assertEquals(0, placeCount())
         assertFalse(store.hasData())
         assertTrue(store.categories().isEmpty())
     }
@@ -158,11 +160,11 @@ class OfflineStoreTest {
         save(2, riverside, place(2, "B", 51.51, -0.10), map = 20)
         store.stage(3, ndjson(place(3, "Staged", 51.5, -0.1)))
         assertEquals(setOf(10L, 20L), store.clear().toSet())
-        assertEquals(0, store.placeCount())
+        assertEquals(0, placeCount())
         assertTrue(store.savedRegions().isEmpty())
         // nothing staged survives either
         store.commit(saved(3, oldTown))
-        assertEquals(0, store.placeCount())
+        assertEquals(0, placeCount())
     }
 
     @Test fun interruptedSavesAreDiscardedAtStartUp() {
@@ -256,7 +258,7 @@ class OfflineStoreTest {
         assertEquals(17L, store.place(1_000_000_000_492L)!!.id)
         // Old Town no longer counts the replaced place; removing Riverside leaves nothing behind.
         store.remove(2)
-        assertEquals(0, store.placeCount())
+        assertEquals(0, placeCount())
 
         // Both in one download: the replaced one is dropped at once.
         save(3, oldTown, osmOnly, listed)
@@ -296,7 +298,7 @@ class OfflineStoreTest {
         assertEquals(n, store.stage(9, lines))
         store.commit(saved(9, city))
         val saveMs = (System.nanoTime() - started) / 1_000_000
-        assertEquals(n, store.placeCount())
+        assertEquals(n, placeCount())
         assertEquals(n, store.savedRegions().single().placeCount)
 
         val t0 = System.nanoTime()

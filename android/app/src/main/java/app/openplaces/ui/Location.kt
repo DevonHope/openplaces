@@ -1,7 +1,10 @@
 package app.openplaces.ui
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
@@ -13,6 +16,7 @@ import androidx.core.location.LocationRequestCompat
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -50,6 +54,21 @@ object PhoneLocation {
             }
         }
     }
+
+    /**
+     * Whether location is on, now and after every change: Android announces it, nothing is
+     * asked again on a timer.
+     */
+    fun enabled(context: Context): Flow<Boolean> = callbackFlow {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        fun on() = lm != null && LocationManagerCompat.isLocationEnabled(lm)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) { trySend(on()) }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(LocationManager.PROVIDERS_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED)
+        trySend(on())
+        awaitClose { context.unregisterReceiver(receiver) }
+    }.distinctUntilChanged()
 
     /** Positions about every second while collected (collect only while the app is in front). */
     fun updates(context: Context): Flow<Location> = callbackFlow {

@@ -38,6 +38,8 @@ class ListsOverlay(
     private var density = 1f
     private var on = true
 
+    override fun detach() { style = null }
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         density = ctx.density

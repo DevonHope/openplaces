@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -150,15 +151,23 @@ class UploadTest {
         assertEquals(listOf(null, "up2"), saved)
     }
 
-    @Test fun tooBigUnusableOrFullAreFinal() {
-        for (code in listOf(413, 415, 507)) {
+    @Test fun onlyTooBigOrUnusableAreFinal() {
+        for ((code, final) in listOf(413 to true, 415 to true, 507 to false, 400 to false, 403 to false)) {
             server.enqueue(error(code, """{"error":"refused $code"}"""))
             try {
                 run(uploadId = "up1"); fail()
             } catch (e: UploadFailed) {
                 assertEquals("refused $code", e.message)
+                assertEquals("$code", final, e.final)
             }
         }
+    }
+
+    @Test fun tooManyUnfinishedOrRevokedMayPass() {
+        server.enqueue(error(409, """{"error":"20 unfinished uploads"}"""))
+        try { run(); fail() } catch (e: UploadFailed) { assertFalse(e.final) }
+        server.enqueue(error(401))
+        try { run(uploadId = "up1"); fail() } catch (e: UploadFailed) { assertFalse(e.final) }
     }
 
     @Test fun offlineWaitsAndPausesAtTheDeadline() {

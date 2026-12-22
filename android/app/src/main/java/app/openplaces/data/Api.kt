@@ -1,6 +1,9 @@
 package app.openplaces.data
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -112,8 +115,6 @@ class ApiClient(
 
     suspend fun regions(): List<Region> = get<RegionsResponse>(url("regions")).regions
 
-    suspend fun region(id: Long): Region = get(url("regions", id.toString()))
-
     suspend fun createRegion(name: String, bbox: Bbox, details: Boolean): Region {
         val req = CreateRegionRequest(name.trim(), listOf(bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat), details)
         return fetch(url("regions"), "POST", ApiJson.encodeToString(CreateRegionRequest.serializer(), req).toRequestBody(JSON))
@@ -127,19 +128,19 @@ class ApiClient(
      * Cancelling the coroutine aborts the download.
      */
     suspend fun <T> regionPlaces(id: Long, consume: (Sequence<String>) -> T): T = coroutineScope {
-        val response = call(url("regions", id.toString(), "places"), client = streamClient)
-        val closer = launch { try { awaitCancellation() } finally { response.close() } }
+        var running: Call? = null
+        val response = call(url("regions", id.toString(), "places"), client = streamClient, started = { running = it })
+        // Cancelling the call breaks the read on the IO thread; it never blocks the caller's thread.
+        val closer = launch { try { awaitCancellation() } finally { running?.cancel() } }
         try {
-            withContext(Dispatchers.IO) {
-                response.use { r ->
-                    val source = r.body?.source() ?: throw ApiException.BadResponse(IOException("empty body"))
-                    val lines = generateSequence { source.readUtf8Line() }.map { ensureActive(); it }
-                    try {
-                        consume(lines)
-                    } catch (e: IOException) {
-                        ensureActive()
-                        throw ApiException.Offline(e)
-                    }
+            response.readOffMain { r ->
+                val source = r.body?.source() ?: throw ApiException.BadResponse(IOException("empty body"))
+                val lines = generateSequence { source.readUtf8Line() }.map { ensureActive(); it }
+                try {
+                    consume(lines)
+                } catch (e: IOException) {
+                    ensureActive()
+                    throw ApiException.Offline(e)
                 }
             }
         } finally {
@@ -172,6 +173,9 @@ class ApiClient(
                             return@withContext
                         }
                         if (!r.isSuccessful) throw IOException("HTTP ${r.code}")
+                        // A 200 from something else (a hotel's login page) is not a connection: back off.
+                        val type = r.body?.contentType()
+                        if (type?.type != "text" || type.subtype != "event-stream") throw IOException("not an event stream")
                         send(ServerEvent.Connected)
                         backoff = MIN_BACKOFF_MS
                         val source = r.body?.source() ?: throw IOException("empty body")
@@ -377,8 +381,7 @@ class ApiClient(
     suspend fun cancelUpload(uploadId: String) = noContent(url("uploads", uploadId), "DELETE")
 
     private suspend fun noContent(u: HttpUrl, method: String, body: RequestBody? = null) {
-        val r = call(u, method, body)
-        withContext(Dispatchers.IO) { r.close() }
+        call(u, method, body).readOffMain { }
     }
 
     private fun <T> json(serializer: kotlinx.serialization.KSerializer<T>, value: T) =
@@ -401,7 +404,7 @@ class ApiClient(
             throw ApiException.Integrity("The update is not hosted on this server.")
         }
         val response = call(target)
-        withContext(Dispatchers.IO) { response.use { r ->
+        response.readOffMain { r ->
             val body = r.body ?: throw ApiException.BadResponse(IOException("empty body"))
             val total = body.contentLength().takeIf { it > 0 } ?: release.size
             val digest = MessageDigest.getInstance("SHA-256")
@@ -415,9 +418,11 @@ class ApiClient(
                         while (true) {
                             val n = input.read(buf)
                             if (n < 0) break
+                            done += n
+                            // Never more than the release says: a server can't fill the phone.
+                            if (release.size > 0 && done > release.size) throw ApiException.Integrity("The update is bigger than the server said.")
                             out.write(buf, 0, n)
                             digest.update(buf, 0, n)
-                            done += n
                             val percent = if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
                             if (percent != lastPercent) {
                                 lastPercent = percent
@@ -429,6 +434,9 @@ class ApiClient(
             } catch (e: IOException) {
                 tmp.delete()
                 throw ApiException.Offline(e)
+            } catch (e: ApiException) {
+                tmp.delete()
+                throw e
             }
             val actual = digest.digest().toHex()
             if (!actual.equals(release.sha256.trim(), ignoreCase = true)) {
@@ -439,7 +447,7 @@ class ApiClient(
                 tmp.delete()
                 throw ApiException.Integrity("Could not save the update.")
             }
-        } }
+        }
     }
 
     private fun url(vararg segments: String): HttpUrl =
@@ -454,12 +462,13 @@ class ApiClient(
         client: OkHttpClient = http,
     ): T {
         val response = call(url, method, body, client)
-        return withContext(Dispatchers.IO) {
-            val body = try {
-                response.use { it.body?.string().orEmpty() }
-            } catch (e: IOException) {
-                throw ApiException.Offline(e)
-            }
+        val text = try {
+            response.readOffMain { it.body?.string().orEmpty() }
+        } catch (e: IOException) {
+            throw ApiException.Offline(e)
+        }
+        return withContext(Dispatchers.Default) {
+            val body = text
             try {
                 ApiJson.decodeFromString<T>(body)
             } catch (e: SerializationException) {
@@ -476,6 +485,7 @@ class ApiClient(
         method: String = "GET",
         body: RequestBody? = null,
         client: OkHttpClient = http,
+        started: (Call) -> Unit = {},
     ): Response {
         val request = Request.Builder()
             .url(url)
@@ -484,13 +494,13 @@ class ApiClient(
             .header("User-Agent", userAgent)
             .build()
         val response = try {
-            client.newCall(request).await()
+            client.newCall(request).also(started).await()
         } catch (e: IOException) {
             throw ApiException.Offline(e)
         }
         if (response.isSuccessful) return response
         // Error bodies are read off the main thread too (Android forbids network reads on it).
-        val raw = withContext(Dispatchers.IO) { response.use { r -> runCatching { r.body?.string() }.getOrNull() } }
+        val raw = response.readOffMain { r -> runCatching { r.body?.string() }.getOrNull() }
         val message = errorMessage(raw) ?: "HTTP ${response.code}"
         val retryAfter = response.header("Retry-After")?.trim()?.toIntOrNull()
         throw when (response.code) {
@@ -520,11 +530,33 @@ class ApiClient(
 internal fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 
 /** OkHttp's async call as a suspending one; cancelling the coroutine cancels the request. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+/**
+ * Closes a response on an IO thread, never the caller's: closing an unread body reads from the
+ * socket, which Android forbids on the main thread. Nothing it throws goes anywhere.
+ */
+internal fun closeOffMain(response: Response) {
+    closing.launch { runCatching { response.close() } }
+}
+
+private val closing = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/**
+ * Runs [block] with the response on an IO thread and closes it there; also closed (off the
+ * caller's thread) when the coroutine is cancelled before the block gets to run.
+ */
+private suspend fun <T> Response.readOffMain(block: (Response) -> T): T = try {
+    withContext(Dispatchers.IO) { use(block) }
+} catch (e: CancellationException) {
+    closeOffMain(this)
+    throw e
+}
+
+internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
-            cont.resume(response) { _ -> response.close() }
+            // Cancelled between the answer and the resume: this runs on the caller's thread (main).
+            cont.resume(response) { _ -> closeOffMain(response) }
         }
         override fun onFailure(call: Call, e: IOException) {
             if (!cont.isCancelled) cont.resumeWithException(e)

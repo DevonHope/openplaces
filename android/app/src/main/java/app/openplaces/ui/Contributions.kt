@@ -3,6 +3,12 @@ package app.openplaces.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +75,7 @@ import app.openplaces.data.Media
 import app.openplaces.data.Note
 import app.openplaces.data.PendingUpload
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import java.io.File
 import java.util.UUID
@@ -156,11 +163,16 @@ private fun MediaRow(vm: MainViewModel, media: List<Media>, modifier: Modifier =
     var open by remember { mutableStateOf<Media?>(null) }
     LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(media, key = { it.id }) { m ->
-            Box(Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.inverseSurface).clickable { open = m }) {
+            val described = listOfNotNull(if (m.isVideo) "Video" else "Photo", m.author?.let { "by $it" }, if (m.visibility == "me") "only me" else null).joinToString(", ")
+            Box(
+                Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.inverseSurface)
+                    .clickable(onClickLabel = if (m.isVideo) "Play" else "Open") { open = m }
+                    .clearAndSetSemantics { contentDescription = described; role = Role.Button },
+            ) {
                 if (m.hasThumb) {
                     AsyncImage(
                         model = authed(api, api.mediaUrl(m.id, thumb = true)),
-                        contentDescription = if (m.isVideo) "Video" else "Photo",
+                        contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -176,10 +188,14 @@ private fun MediaRow(vm: MainViewModel, media: List<Media>, modifier: Modifier =
     open?.let { m -> MediaViewer(api, m, onDelete = { open = null; vm.deleteMedia(m) }, onDismiss = { open = null }) }
 }
 
-/** An image request with the token header, for media on our server. */
+/**
+ * An image request with the token header, for media on our server. Never written to the disk
+ * cache: some are private ("Only me"), and nothing from the server is kept on the phone.
+ */
 @Composable
 private fun authed(api: ApiClient, url: String) =
-    ImageRequest.Builder(LocalContext.current).data(url).addHeader("Authorization", api.authorization).crossfade(true).build()
+    ImageRequest.Builder(LocalContext.current).data(url).addHeader("Authorization", api.authorization)
+        .diskCachePolicy(CachePolicy.DISABLED).crossfade(true).build()
 
 /** Full screen: the photo, or the video played in the app (range requests, token in a header). */
 @Composable
@@ -231,7 +247,16 @@ private fun VideoPlayer(api: ApiClient, m: Media) {
             playWhenReady = true
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    // Paused when the app goes to the background; the user plays it again.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(player, lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) player.pause() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            player.release()
+        }
+    }
     AndroidView(factory = { PlayerView(it).apply { this.player = player } }, modifier = Modifier.fillMaxSize())
 }
 
@@ -261,8 +286,10 @@ private fun PendingRow(vm: MainViewModel, u: PendingUpload) {
                 color = if (u.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            if (u.error != null) TextButton(onClick = { vm.dismissUpload(u) }) { Text("Dismiss") }
-            else TextButton(onClick = { vm.cancelUpload(u) }) { Text("Cancel") }
+            if (u.error != null) {
+                if (u.canRetry) TextButton(onClick = { vm.retryUpload(u) }) { Text("Try again") }
+                TextButton(onClick = { vm.dismissUpload(u) }) { Text("Dismiss") }
+            } else TextButton(onClick = { vm.cancelUpload(u) }) { Text("Cancel") }
         }
         if (u.error == null) LinearProgressIndicator(progress = { if (u.size > 0) u.sent.toFloat() / u.size else 0f }, modifier = Modifier.fillMaxWidth())
     }

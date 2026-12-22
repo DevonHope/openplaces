@@ -9,7 +9,23 @@ cd "$(git rev-parse --show-toplevel)"
 
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit your changes first: a release must match a commit." >&2; exit 1; }
 version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' android/app/build.gradle.kts)
+code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' android/app/build.gradle.kts)
 tag="app-v$version"
+
+# DATA_PATH from .env, else ./data. A missing .env or line is fine (grep's failure must not end
+# the script under pipefail).
+data=$({ grep -E '^DATA_PATH=' .env 2>/dev/null || true; } | tail -1 | cut -d= -f2-)
+data=${data:-./data}
+
+# Phones only install a higher versionCode: refuse one that isn't above what is published.
+published="$data/downloads/info.json"
+if [[ -f "$published" ]]; then
+  old=$(python3 -c 'import json,sys;print(int(json.load(open(sys.argv[1]))["versionCode"]))' "$published")
+  if (( code <= old )); then
+    echo "versionCode $code is not higher than the published $old: raise it in android/app/build.gradle.kts." >&2; exit 1
+  fi
+fi
+
 remote=0
 if git remote get-url origin >/dev/null 2>&1; then
   remote=1
@@ -18,8 +34,6 @@ if git remote get-url origin >/dev/null 2>&1; then
   fi
 fi
 
-data=$(grep -E '^DATA_PATH=' .env 2>/dev/null | tail -1 | cut -d= -f2-)
-data=${data:-./data}
 android/build.sh --publish "$data/downloads"
 
 apk="android/dist/OpenPlaces-$version.apk"

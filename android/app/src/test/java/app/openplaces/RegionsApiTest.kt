@@ -152,6 +152,15 @@ class RegionsApiTest {
         assertEquals(3, server.requestCount)
     }
 
+    @Test fun aPageThatIsNotAnEventStreamIsNoConnection() = runBlocking {
+        // A hotel's login page answers 200 with HTML: no "connected", and the wait keeps doubling.
+        server.enqueue(MockResponse().setBody("<html>Log in</html>").setHeader("Content-Type", "text/html"))
+        server.enqueue(MockResponse().setBody("<html>Log in</html>").setHeader("Content-Type", "text/html"))
+        server.enqueue(MockResponse().setResponseCode(401))
+        val events = withTimeout(15_000) { api.events().toList() }
+        assertEquals(listOf(ServerEvent.Disconnected(1_000), ServerEvent.Disconnected(2_000), ServerEvent.Unauthorized), events)
+    }
+
     @Test fun cancellingTheCollectorClosesTheStream() = runBlocking {
         // A stream that never ends: the collector takes the first event and leaves.
         server.enqueue(

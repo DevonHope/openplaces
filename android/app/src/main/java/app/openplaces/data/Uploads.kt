@@ -23,12 +23,17 @@ data class PendingUpload(
     /** The server's upload id, once step 1 is done. */
     val uploadId: String? = null,
     val sent: Long = 0,
-    /** Set when it can't succeed (too big, unusable file, storage full...); the user dismisses it. */
+    /** Set when it stopped; the user dismisses it, or tries again when [canRetry]. */
     val error: String? = null,
+    /** The file is still on the phone and the refusal may pass (a full server, too many unfinished uploads). */
+    val canRetry: Boolean = false,
 )
 
-/** It can't succeed as it is; [message] says why, for the user. */
-class UploadFailed(message: String) : Exception(message)
+/**
+ * It stopped; [message] says why, for the user. [final]: it can never succeed (too big, a kind
+ * the server won't take), so the file goes; otherwise it stays for "Try again".
+ */
+class UploadFailed(message: String, val final: Boolean = false) : Exception(message)
 
 /** Out of time for this run (a background job's window); everything needed to go on is saved. */
 class UploadPaused : Exception("paused")
@@ -130,7 +135,8 @@ class ResumableUpload(
                         offset = null
                     }
                     is ApiException.Http -> when (e.code) {
-                        413, 415, 507 -> throw UploadFailed(e.message ?: "The server refused the file.")
+                        413, 415 -> throw UploadFailed(e.message ?: "The server refused the file.", final = true)
+                        507 -> throw UploadFailed(e.message ?: "The server is out of space.")
                         in 500..599 -> {
                             pause(backoff)
                             backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)

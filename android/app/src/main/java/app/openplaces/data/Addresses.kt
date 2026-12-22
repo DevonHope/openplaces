@@ -61,6 +61,12 @@ data class AddressSheet(
 
 /** Wording and rules for addresses (mirrors addresses.js). What is not certain is said, not hidden. */
 object AddressText {
+    /** A row's identity in a list: the same spot with the same name is the same row. */
+    fun rowKey(a: AddressResult): String = "${a.lat},${a.lon},${a.name}"
+
+    /** Each row once: two equal answers would give two rows with the same key (lists refuse that). */
+    fun rows(found: List<AddressResult>): List<AddressResult> = found.distinctBy { rowKey(it) }
+
     private val KIND = mapOf("exact" to "Address", "near" to "Address", "street" to "Street", "crossing" to "Crossing", "postcode" to "Postcode", "area" to "Area")
     private val HOUSE = setOf("exact", "near", "crossing")
 

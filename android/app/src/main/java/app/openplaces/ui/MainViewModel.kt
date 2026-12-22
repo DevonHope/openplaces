@@ -11,6 +11,7 @@ import app.openplaces.BuildConfig
 import app.openplaces.data.ApiClient
 import app.openplaces.data.ApiException
 import app.openplaces.data.AppRelease
+import app.openplaces.data.AppUpdate
 import app.openplaces.data.Bbox
 import app.openplaces.data.CameraSpot
 import app.openplaces.data.Category
@@ -21,6 +22,7 @@ import app.openplaces.data.Me
 import app.openplaces.data.Place
 import app.openplaces.data.PlaceSummary
 import app.openplaces.data.ServerConfig
+import app.openplaces.data.ServerChange
 import app.openplaces.data.ServerSettings
 import app.openplaces.data.ServerUrl
 import app.openplaces.data.SettingsStore
@@ -75,6 +77,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import coil.imageLoader
 import java.io.File
 
 /** Used until a server is connected (and when its config names no style). */
@@ -115,7 +118,8 @@ sealed interface UpdateState {
     data class Available(val release: AppRelease) : UpdateState
     data class Downloading(val release: AppRelease, val progress: Float) : UpdateState
     data class Ready(val release: AppRelease, val apk: File) : UpdateState
-    data class Failed(val release: AppRelease, val message: String) : UpdateState
+    /** [final]: trying again can't help (another app, or signed by somebody else). */
+    data class Failed(val release: AppRelease, val message: String, val final: Boolean = false) : UpdateState
 }
 
 sealed interface ContributionsState {
@@ -138,9 +142,15 @@ private data class PlacesRequest(val viewport: Viewport?, val category: String?,
 @OptIn(FlowPreview::class)
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SettingsStore(app)
-    private var api: ApiClient? = null
+    /** The client of the current server; the `/events` connection follows it. */
+    private val client = MutableStateFlow<ApiClient?>(null)
+    private var api: ApiClient?
+        get() = client.value
+        set(value) { client.value = value }
     private val dbHelper = OfflineDbHelper(app)
-    private val offline by lazy { OfflineStore(AndroidSqlDb(dbHelper.writableDatabase)) }
+    // Opened on first use, which is always off the main thread (opening may migrate it).
+    private val offlineStore = lazy { OfflineStore(AndroidSqlDb(dbHelper.writableDatabase)) }
+    private val offline by offlineStore
 
     /** Saved regions exist on this phone, so the app can work without the server. */
     var hasOfflineData by mutableStateOf(false); private set
@@ -151,13 +161,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val mobilityClient = java.util.UUID.randomUUID().toString().replace("-", "")
 
     /** The app's one `/events` connection, shared by the map and the regions screen. */
-    val events = EventHub(viewModelScope, { api }, open = { it.events(client = mobilityClient) })
+    val events = EventHub(viewModelScope, client, open = { it.events(client = mobilityClient) })
 
     val regions = RegionsModel(
         scope = viewModelScope,
         api = { api },
         hub = events,
-        store = offline,
+        storeRef = offlineStore,
         tiles = MapTiles(app),
         styleUrl = { chosenStyleUrl },
         databaseBytes = { dbHelper.sizeBytes(app) },
@@ -219,7 +229,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openDirections(place: PlaceSummary?) {
         closeSheet()
         searchResults = null
-        directions.openTo(place, null)
+        directions.openTo(place)
         val app = getApplication<Application>()
         if (place != null && directions.stops.firstOrNull() == null && hasLocationPermission(app)) {
             viewModelScope.launch {
@@ -378,8 +388,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Search results get their own (red) marker while the results list shows. */
     val foundIds: Set<Long> get() = searchResults.orEmpty().mapTo(HashSet()) { it.id }
-    /** Where the map starts: the last position, else the server's default once config arrives. */
-    val initialCamera: CameraSpot? = store.camera
+    /**
+     * Where a new map starts (at launch, and again after Saved or Settings): where the last one
+     * stopped, else the stored position, else the server's default once config arrives.
+     */
+    val initialCamera: CameraSpot?
+        get() = lastViewport?.let { CameraSpot(it.center.lat, it.center.lon, it.zoom) } ?: store.camera
 
     var categories by mutableStateOf<List<Category>>(emptyList()); private set
     var selectedCategory by mutableStateOf<String?>(null); private set
@@ -425,7 +439,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         connect(store.server())
         viewModelScope.launch {
-            regions.cleanUpInterrupted()
+            // Signed out (or never connected): nothing saved may stay, even after a sign-out that was cut short.
+            if (store.server() == null) {
+                uploads.clear()
+                regions.clearAll()
+            } else {
+                withContext(Dispatchers.IO) { uploads.removeLeftovers() }
+                regions.cleanUpInterrupted()
+            }
             refreshOfflineFlag()
         }
     }
@@ -492,6 +513,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: ApiException) {
                 if (client !== api) return@launch
                 connection = connectionFor(e)
+                // At start this can come before the saved regions were counted: count them now.
+                if (e is ApiException.Offline) refreshOfflineFlag()
                 if (e is ApiException.Offline && hasOfflineData) {
                     offlineMode = true
                     categories = withContext(Dispatchers.IO) { offline.categories() }
@@ -1033,6 +1056,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     uploads.enqueue(s.summary.id, s.summary.name, prepared, visibility, noteId)
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: app.openplaces.media.NoSpaceForFile) {
+                    messages.send("Not enough space on the phone for that video.")
                 } catch (e: Exception) {
                     failed++
                 } finally {
@@ -1052,6 +1077,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun dismissUpload(item: PendingUpload) = uploads.forget(item.localId)
+
+    fun retryUpload(item: PendingUpload) = uploads.retry(item.localId)
 
     // ---- settings and the connect link
 
@@ -1085,14 +1112,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val previous = server
         store.saveServer(s)
         testResult = null
-        // Lists are the user's own: another server or token, another person's maybe.
-        if (previous != s) lists.forget()
-        connect(s)
-        // Saved regions belong to the server they came from (place ids are per server).
-        if (previous != null && previous.serverUrl != s.serverUrl) {
+        val change = ServerChange.of(previous, s)
+        if (change.forgetsPersonal) {
             uploads.clear()
-            viewModelScope.launch { regions.clearAll() }
+            lists.forget()
         }
+        connect(s)
+        if (change.forgetsRegions) viewModelScope.launch { regions.clearAll() }
     }
 
     /** Settings → Test connection: calls /me with what is in the form, saved or not. */
@@ -1122,23 +1148,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Forgets the server and token and deletes every region saved on the phone. */
     fun signOut() {
+        // The private data first, then the server and token. Regions are deleted in the
+        // background; if the app dies before that ends, the next start finishes it.
+        uploads.clear()
+        lists.forget()
+        // Photos seen (some private) go from the image caches too.
+        getApplication<Application>().imageLoader.let { it.memoryCache?.clear(); it.diskCache?.clear() }
+        viewModelScope.launch { regions.clearAll() }
         store.clearServer()
         store.camera = null
         testResult = null
-        lists.forget()
         connect(null)
-        uploads.clear()
-        viewModelScope.launch { regions.clearAll() }
     }
 
     // ---- app update
 
     private fun offerUpdate(release: AppRelease?) {
         lastUpdateCheck = SystemClock.elapsedRealtime()
-        if (update is UpdateState.Downloading || update is UpdateState.Ready) return
-        val newer = release?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
+        val u = update
+        // A download goes on; a downloaded update stays until the server offers a newer one.
+        if (u is UpdateState.Downloading) return
+        if (u is UpdateState.Ready && release?.versionCode == u.release.versionCode) return
+        // One this phone can never install (signed by somebody else) is not offered again.
+        val newer = release?.takeIf { it.versionCode > BuildConfig.VERSION_CODE && it.versionCode != store.refusedUpdate }
         // "Later" holds for the version it was said about.
-        if (newer?.versionCode != (update as? UpdateState.Available)?.release?.versionCode) updateDismissed = false
+        val shown = when (u) {
+            is UpdateState.Available -> u.release
+            is UpdateState.Ready -> u.release
+            is UpdateState.Failed -> u.release
+            else -> null
+        }
+        if (newer?.versionCode != shown?.versionCode) updateDismissed = false
+        // A failure stays on screen until it is dismissed or a newer version comes.
+        if (u is UpdateState.Failed && newer?.versionCode == u.release.versionCode) return
         update = if (newer != null) UpdateState.Available(newer) else UpdateState.None
     }
 
@@ -1171,6 +1213,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateDismissed = true
     }
 
+    private var autoInstall: File? = null
+
+    /** The installer opens by itself once, right after the download; later only by "Install". */
+    fun takeAutoInstall(): File? = autoInstall.also { autoInstall = null }
+
     /** Fetches the APK into the app cache and checks its sha256 against /config. */
     fun downloadUpdate() {
         val client = api ?: return
@@ -1187,7 +1234,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val apk = File(dir, "OpenPlaces-${release.versionName}.apk")
             update = try {
                 client.downloadApk(release, apk) { p -> update = UpdateState.Downloading(release, p) }
-                UpdateState.Ready(release, apk)
+                val app = getApplication<Application>()
+                val verdict = withContext(Dispatchers.IO) { AppUpdate.verdict(AppUpdate.of(app, apk), AppUpdate.ours(app)) }
+                if (verdict == AppUpdate.Verdict.OK) {
+                    autoInstall = apk
+                    UpdateState.Ready(release, apk)
+                } else {
+                    apk.delete()
+                    if (AppUpdate.final(verdict)) store.refusedUpdate = release.versionCode
+                    UpdateState.Failed(release, AppUpdate.message(verdict)!!, final = AppUpdate.final(verdict))
+                }
             } catch (e: ApiException) {
                 if (e is ApiException.Unauthorized) connection = Connection.Unauthorized
                 UpdateState.Failed(release, userMessage(e))

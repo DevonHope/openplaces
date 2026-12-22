@@ -80,6 +80,7 @@ import app.openplaces.data.DirectionsText
 import app.openplaces.data.Elevation
 import app.openplaces.data.Route
 import java.util.Locale
+import kotlinx.coroutines.flow.collectLatest
 
 /** The directions panel at the bottom of the map; the map above stays usable for picking stops. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -298,19 +299,12 @@ private fun Answer(vm: MainViewModel) {
                 if (noTraffic) Notice("Times are without traffic. In busy hours it takes longer.", NoticeKind.WARN)
                 if (routes.size > 1) {
                     routes.forEachIndexed { i, x ->
-                        val selected = i == d.chosen
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth().clickable { d.choose(i) },
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Text(
-                                    DirectionsText.duration(x.duration) + (if (noTraffic) " without traffic" else "") + " · " + DirectionsText.distance(x.distance, d.miles),
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                DirectionsText.via(x).takeIf { it.isNotEmpty() }?.let { Text("via $it", style = MaterialTheme.typography.bodySmall) }
-                            }
+                        ChoiceCard(selected = i == d.chosen, onClick = { d.choose(i) }) {
+                            Text(
+                                DirectionsText.duration(x.duration) + (if (noTraffic) " without traffic" else "") + " · " + DirectionsText.distance(x.distance, d.miles),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            DirectionsText.via(x).takeIf { it.isNotEmpty() }?.let { Text("via $it", style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 } else {
@@ -345,7 +339,7 @@ private fun Answer(vm: MainViewModel) {
 private fun StartButton(vm: MainViewModel) {
     val d = vm.directions
     if (d.route == null || d.following != null) return
-    Button(onClick = { vm.startFollowing() }) { Text("Start") }
+    Button(onClick = { vm.requestStart() }) { Text("Start") }
 }
 
 enum class NoticeKind { WARN, GOOD, BAD }
@@ -437,8 +431,11 @@ fun FollowView(vm: MainViewModel) {
     }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            PhoneLocation.updates(context).collect { loc ->
-                d.onLocation(loc.latitude, loc.longitude, loc.accuracy.toDouble(), System.currentTimeMillis())
+            // Location turned on later (it was off at Start, or switched off on the way): positions start again.
+            PhoneLocation.enabled(context).collectLatest { on ->
+                if (on) PhoneLocation.updates(context).collect { loc ->
+                    d.onLocation(loc.latitude, loc.longitude, loc.accuracy.toDouble(), System.currentTimeMillis())
+                }
             }
         }
     }

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.openplaces.data.AddressText
 import app.openplaces.data.AddressResult
 import app.openplaces.data.ItemPatch
 import app.openplaces.data.ListItem
@@ -308,7 +309,7 @@ private fun AddAddressDialog(vm: MainViewModel, l: SavedList, onDone: () -> Unit
                 if (vm.addressesOn) {
                     OutlinedTextField(value = q, onValueChange = { q = it.take(200) }, singleLine = true, label = { Text("Address") })
                     LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                        items(found, key = { "${it.lat},${it.lon},${it.name}" }) { a ->
+                        items(AddressText.rows(found), key = { AddressText.rowKey(it) }) { a ->
                             AddressRow(a) { save(a.lat, a.lon, a.label.ifBlank { a.name }) }
                         }
                     }

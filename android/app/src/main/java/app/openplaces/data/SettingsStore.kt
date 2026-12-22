@@ -26,8 +26,13 @@ class SettingsStore(context: Context) {
 
     /** Sign out: forget the server, its token and everything learned from it. */
     fun clearServer() = prefs.edit {
-        remove(K_URL); remove(K_TOKEN); remove(K_LOOKS); remove(OLD_STYLE)
+        remove(K_URL); remove(K_TOKEN); remove(K_LOOKS); remove(OLD_STYLE); remove(K_REFUSED_UPDATE)
     }
+
+    /** The server's update this phone can't install (another signer): not offered again. */
+    var refusedUpdate: Int
+        get() = prefs.getInt(K_REFUSED_UPDATE, 0)
+        set(v) = prefs.edit { putInt(K_REFUSED_UPDATE, v) }
 
     /** The server's looks from the last successful /config, so the map draws at once (also offline). */
     var looks: List<Look>
@@ -124,6 +129,7 @@ class SettingsStore(context: Context) {
         const val K_VIEW = "places_view"
         const val K_SORT = "places_sort"
         const val K_FOUR_PLUS = "four_plus"
+        const val K_REFUSED_UPDATE = "refused_update"
         /** Before 0.11: the style alone (now part of [K_LOOKS]) and the base map (now [K_LOOK]). */
         const val OLD_STYLE = "style_url"
         const val OLD_BASE_MAP = "base_map"

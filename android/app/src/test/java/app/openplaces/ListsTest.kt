@@ -13,6 +13,7 @@ import app.openplaces.data.SavedPlaces
 import app.openplaces.data.ServerEvent
 import app.openplaces.data.SseEvent
 import app.openplaces.ui.ListsModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
@@ -176,7 +177,7 @@ class ListsTest {
             val api = ApiClient(base, Fixtures.TOKEN)
             val cache = ListsCache(File(dir, "lists.json"))
             var drawn = 0
-            fun model() = ListsModel(this, { api }, { base }, EventHub(this, { null }), cache, onUnauthorized = {}, changed = { drawn++ })
+            fun model() = ListsModel(this, { api }, { base }, EventHub(this, MutableStateFlow(null)), cache, onUnauthorized = {}, changed = { drawn++ })
             val m = model()
             server.enqueue(MockResponse().setBody(example))
             m.load()
@@ -231,7 +232,7 @@ class ListsTest {
         val base = server.url("/").toString().trimEnd('/')
         server.shutdown() // nobody answers
         val api = ApiClient(base, Fixtures.TOKEN)
-        val m = ListsModel(this, { api }, { base }, EventHub(this, { null }), ListsCache(File("/nonexistent/lists.json")), {}, {})
+        val m = ListsModel(this, { api }, { base }, EventHub(this, MutableStateFlow(null)), ListsCache(File("/nonexistent/lists.json")), {}, {})
         m.toggle(SavedList(1, "want", "Want to go"), SaveTarget(17, 51.5, -0.12, "Example Café", null), on = true, name = "")
         settle()
         assertEquals(ListsModel.NEED_SERVER, m.problem)

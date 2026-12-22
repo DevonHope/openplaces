@@ -36,6 +36,7 @@ class UploadQueue private constructor(private val context: Context) {
     private val _items = MutableStateFlow(read())
     val items: StateFlow<List<PendingUpload>> = _items
 
+
     private fun read(): List<PendingUpload> =
         prefs.getString(KEY, null)?.let { runCatching { ApiJson.decodeFromString(serializer, it) }.getOrNull() }.orEmpty()
 
@@ -73,6 +74,12 @@ class UploadQueue private constructor(private val context: Context) {
         WorkManager.getInstance(context).enqueueUniqueWork(workName(localId), ExistingWorkPolicy.KEEP, work)
     }
 
+    /** "Try again" after a refusal that may pass: the file is still here. */
+    fun retry(localId: String) {
+        update(localId) { it.copy(error = null, canRetry = false) }
+        schedule(localId)
+    }
+
     /** Done, cancelled or dismissed: the job, the file and the entry go. */
     fun forget(localId: String) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(localId))
@@ -80,7 +87,13 @@ class UploadQueue private constructor(private val context: Context) {
         remove(localId)
     }
 
-    /** Sign-out (or another server): every pending upload goes. */
+    /** At start: files no queued upload points at (a copy cut short by the app closing) go. */
+    fun removeLeftovers() {
+        val wanted = read().mapTo(HashSet()) { File(it.path).canonicalPath }
+        MediaPrep.uploadsDir(context).listFiles()?.filter { it.canonicalPath !in wanted }?.forEach { it.delete() }
+    }
+
+    /** Sign-out, another server or another token: every pending upload goes. */
     fun clear() {
         WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
         read().forEach { File(it.path).delete() }
@@ -117,7 +130,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val file = File(item.path)
         if (!file.exists()) {
-            queue.update(localId) { it.copy(error = "The file is gone from the phone.") }
+            queue.update(localId) { it.copy(error = "The file is gone from the phone.", canRetry = false) }
             return Result.failure()
         }
         val api = ApiClient(server.serverUrl, server.token)
@@ -146,12 +159,12 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         } catch (e: UploadPaused) {
             Result.retry()
         } catch (e: UploadFailed) {
-            File(item.path).delete()
-            queue.update(localId) { it.copy(error = e.message) }
+            if (e.final) File(item.path).delete()
+            queue.update(localId) { it.copy(error = e.message, canRetry = !e.final) }
             Result.failure()
         } catch (e: java.io.IOException) {
             // Reading the file failed (the network is handled inside ResumableUpload).
-            queue.update(localId) { it.copy(error = "Couldn't read the file: ${e.message}") }
+            queue.update(localId) { it.copy(error = "Couldn't read the file: ${e.message}", canRetry = true) }
             Result.failure()
         }
     }
