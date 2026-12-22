@@ -61,11 +61,11 @@ export const lists = (() => {
     ctx.fly(i);
     const root = ctx.el("div");
     const s = saver({ lat: i.lat, lon: i.lon, address: i.address }, i.name);
-    ctx.panel([ctx.el("h2", { text: i.name }), i.address && i.address !== i.name ? ctx.el("div", { class: "sub", text: i.address }) : null, root].filter(Boolean), null, back);
     const actions = ctx.el("div", { class: "actions" });
     if (ctx.directions()) actions.append(button("Directions", "btn small primary", () => ctx.directions().open({ name: i.name, lat: i.lat, lon: i.lon })));
     actions.append(s.button);
     root.append(actions, s.section);
+    ctx.panel([ctx.el("h2", { text: i.name }), i.address && i.address !== i.name ? ctx.el("div", { class: "sub", text: i.address }) : null, root].filter(Boolean), null, back);
   }
 
   // Runs a change and shows what went wrong beside it.
@@ -148,7 +148,6 @@ export const lists = (() => {
   // ---------------------------------------------------------------- the lists themselves
   function show(id) {
     const { el } = ctx, root = el("div", { class: "lists" });
-    ctx.panel([root], () => { view = null; });
     const status = el("p", { class: "sub", role: "status" });
     let current = id, editing = 0, adding = null;
     const go = (to) => { current = to; editing = 0; adding = null; status.textContent = ""; draw(true); };
@@ -186,8 +185,9 @@ export const lists = (() => {
       const l = all?.find((x) => x.id === current);
       root.replaceChildren(...(!all ? [el("h2", { text: "My lists" }), el("p", { class: "sub", text: trouble || "Loading…" })] : l ? one(l) : overview()));
     }
-    view = draw;
     draw();
+    ctx.panel([root], () => { view = null; });
+    view = draw;
     if (!all) load();
   }
 
