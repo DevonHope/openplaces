@@ -38,6 +38,7 @@ import app.openplaces.ui.overlays.BikeLanesOverlay
 import app.openplaces.ui.overlays.ClosuresOverlay
 import app.openplaces.ui.overlays.DirectionsLayer
 import app.openplaces.ui.overlays.TrafficOverlay
+import app.openplaces.ui.overlays.TransitOverlay
 import app.openplaces.data.Stop
 import app.openplaces.ui.overlays.ContributionsOverlay
 import app.openplaces.ui.overlays.SharedMobilityOverlay
@@ -212,6 +213,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
         MeshtasticOverlay(viewModelScope, { api }),
         SharedMobilityOverlay(viewModelScope, { api }, mobilityClient),
+        TransitOverlay(
+            viewModelScope, { api }, { server?.serverUrl }, mobilityClient,
+            Pair({ store.transitHidden }, { v: Set<String> -> store.transitHidden = v }), { cameraChannel.trySend(it) },
+        ),
     )
 
     /** Files on their way to the server (also after the app was closed and opened again). */
@@ -465,7 +470,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is ServerEvent.ContributionsChangedOn -> if (sheet?.summary?.id == e.placeId) loadContributions(e.placeId)
                 is ServerEvent.Closures -> directions.closuresChanged(e.bbox)
                 ServerEvent.Unauthorized -> connection = Connection.Unauthorized
-                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility -> Unit
+                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility, is ServerEvent.Transit -> Unit
             }
         }
     }

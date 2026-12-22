@@ -101,6 +101,17 @@ they or a friend run.
     (through the same TileAuth), loaded only while on, renewed only when the camera stops
     and they are over 3 minutes old, never on a timer and never offline; the legend says
     directions don't know this traffic.
+  - *Public transit* (when the server's owner added timetables): lines from vector tiles,
+    side by side by `slot`, with route signs along them; a switch per kind (trains, subway,
+    ferries, trams, cable cars, buses) remembered on the phone; stops on top. Live vehicles
+    with their route and direction come through `POST /transit/view` and the `transit`
+    event on the app's one `/events` stream (the open stop's, route's or trip's feed is
+    followed too; `bbox: null` when off or in the background). A stop sheet lists routes,
+    notices and the next departures with live times, in the stop's own local time (and says
+    so when that differs from the phone's); a route sheet shows its courses and stops (drawn
+    on the map); a trip sheet shows a run's stops with passed ones folded. An ended
+    timetable, planned-only data and "no live data at the moment" are said plainly. Credits
+    name the Mobility Database and each timetable with its terms.
   Offline, the layers say that they need a connection; none of them stores anything.
 - Search (biased towards the map centre), with a results list that flies the map to the
   place you pick. Stored results from `/places/search` show at once; at the same time
@@ -264,13 +275,15 @@ app/src/main/java/app/openplaces/
   media/UploadQueue.kt    pending uploads (survive restarts) and the WorkManager job
   ui/Contributions.kt     notes, photos and videos in the place details; viewer and player
   data/Bikes.kt           bike lane kinds and tile address, TileAuth, shared-bike markers
+  data/Transit.kt         transit answers, departure and time wording, line widths
   data/Directions.kt      directions answer, polyline6, route words, Google Maps link, route
                           tracking, off-route gate, voice timing
   ui/DirectionsModel.kt   stops, modes, options, routes, following
   ui/DirectionsPanel.kt   the directions panel, follow view, climbs
   ui/Location.kt          one position, or positions while in front
   ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
-                          traffic, notes-and-photos rings, Meshtastic nodes, shared bikes
+                          traffic, notes-and-photos rings, Meshtastic nodes, shared bikes,
+                          public transit
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

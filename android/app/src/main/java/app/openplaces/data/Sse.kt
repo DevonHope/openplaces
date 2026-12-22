@@ -51,6 +51,9 @@ sealed interface ServerEvent {
     data object Unauthorized : ServerEvent
     data class RegionUpdate(val region: Region) : ServerEvent
     data class Places(val bbox: Bbox) : ServerEvent
+    /** Public transit in this client's view: `changed` means ask again; `feeds` names those with news. */
+    data class Transit(val changed: Boolean, val feeds: Set<String>) : ServerEvent
+
     /** Road closures in that box began, ended or changed. */
     data class Closures(val bbox: Bbox) : ServerEvent
     /** Shared bikes in this client's view: `changed` means ask again; else only the times moved on. */
@@ -66,6 +69,7 @@ sealed interface ServerEvent {
                 "region" -> RegionUpdate(ApiJson.decodeFromString(Region.serializer(), e.data))
                 "places" -> ApiJson.decodeFromString(PlacesChanged.serializer(), e.data).bbox
                     .takeIf { it.size == 4 }?.let { Places(Bbox(it[0], it[1], it[2], it[3])) }
+                "transit" -> ApiJson.decodeFromString(TransitNews.serializer(), e.data).let { Transit(it.changed, it.feeds.orEmpty().keys) }
                 "closures" -> ApiJson.decodeFromString(PlacesChanged.serializer(), e.data).bbox
                     .takeIf { it.size == 4 }?.let { Closures(Bbox(it[0], it[1], it[2], it[3])) }
                 "shared-mobility" -> ApiJson.decodeFromString(MobilityNews.serializer(), e.data).let { Mobility(it.changed, it.systems.orEmpty()) }

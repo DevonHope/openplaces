@@ -192,7 +192,7 @@ fun PlacesMap(
         style = null
         m.setStyle(Style.Builder().fromUri(styleUrl)) { s ->
             val font = decorate(s, density.density)
-            val ctx = OverlayContext(context, m, font, PLACES_ALL, density.density)
+            val ctx = OverlayContext(context, m, mapView, font, PLACES_ALL, density.density)
             for (overlay in currentOverlays) overlay.add(s, ctx)
             style = s
         }

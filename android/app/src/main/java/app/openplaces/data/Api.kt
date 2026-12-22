@@ -216,6 +216,43 @@ class ApiClient(
         url("closures").newBuilder().addQueryParameter("bbox", bbox.toParam()).addQueryParameter("limit", limit.toString()).build(),
     )
 
+    // ---- public transit
+
+    suspend fun transitInfo(): TransitInfo = get(url("transit"))
+
+    /** What moves in view ([bbox] null: stop, answered with 204 and null here). [feeds]: those open on screen. */
+    suspend fun transitView(client: String, bbox: Bbox?, zoom: Double, feeds: List<String> = emptyList()): TransitView? {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("client", kotlinx.serialization.json.JsonPrimitive(client))
+            if (bbox == null) {
+                put("bbox", kotlinx.serialization.json.JsonNull)
+            } else {
+                put("bbox", kotlinx.serialization.json.JsonArray(listOf(bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                put("zoom", kotlinx.serialization.json.JsonPrimitive(Math.round(zoom * 100) / 100.0))
+                put("feeds", kotlinx.serialization.json.JsonArray(feeds.take(10).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+            }
+        }.toString().toRequestBody(JSON)
+        if (bbox == null) {
+            noContent(url("transit", "view"), "POST", body)
+            return null
+        }
+        return fetch(url("transit", "view"), "POST", body)
+    }
+
+    suspend fun transitStop(feed: String, stop: String, limit: Int = 30): StopDetails = get(
+        url("transit", "stop").newBuilder().addQueryParameter("feed", feed).addQueryParameter("stop", stop).addQueryParameter("limit", limit.toString()).build(),
+    )
+
+    suspend fun transitRoute(feed: String, route: String): RouteDetails =
+        get(url("transit", "route").newBuilder().addQueryParameter("feed", feed).addQueryParameter("route", route).build())
+
+    suspend fun transitTrip(feed: String, trip: String, date: String?, start: String?): TripDetails = get(
+        url("transit", "trip").newBuilder().addQueryParameter("feed", feed).addQueryParameter("trip", trip).apply {
+            date?.let { addQueryParameter("date", it) }
+            start?.let { addQueryParameter("start", it) }
+        }.build(),
+    )
+
     // ---- bike lanes and shared bikes
 
     suspend fun bikeLanes(): BikeLanesInfo = get(url("bike-lanes"))

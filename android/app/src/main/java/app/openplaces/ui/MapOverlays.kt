@@ -69,6 +69,8 @@ interface MapOverlay {
 class OverlayContext(
     val context: Context,
     val map: MapLibreMap,
+    /** For hooks only the view offers (e.g. painting a missing image on demand). */
+    val mapView: org.maplibre.android.maps.MapView,
     /** A font the base style serves, for labels. */
     val font: Array<String>,
     /** Map layers go below this one so places stay on top. */
