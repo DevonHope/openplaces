@@ -35,6 +35,10 @@ import app.openplaces.data.PendingUpload
 import app.openplaces.media.MediaPrep
 import app.openplaces.media.UploadQueue
 import app.openplaces.ui.overlays.BikeLanesOverlay
+import app.openplaces.ui.overlays.ClosuresOverlay
+import app.openplaces.ui.overlays.DirectionsLayer
+import app.openplaces.ui.overlays.TrafficOverlay
+import app.openplaces.data.Stop
 import app.openplaces.ui.overlays.ContributionsOverlay
 import app.openplaces.ui.overlays.SharedMobilityOverlay
 import app.openplaces.data.TileAuth
@@ -78,6 +82,8 @@ sealed interface Connection {
 sealed interface CameraCommand {
     data class FlyTo(val lat: Double, val lon: Double, val zoom: Double?) : CameraCommand
     data class JumpTo(val lat: Double, val lon: Double, val zoom: Double) : CameraCommand
+    /** Show the box [bbox] (minLon, minLat, maxLon, maxLat), with room around it. */
+    data class Fit(val bbox: Bbox) : CameraCommand
 }
 
 data class PlaceSheet(
@@ -146,9 +152,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var server by mutableStateOf(store.server()); private set
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
-    /** Optional map layers, in the order the Layers sheet lists them. Bikes, transit... go here. */
+    /** The last /config this server gave; kept offline, so a shown route stays usable. */
+    private var lastConfig by mutableStateOf<ServerConfig?>(null)
+
+    val directions: DirectionsModel = DirectionsModel(
+        scope = viewModelScope,
+        api = { api },
+        config = { lastConfig?.directions },
+        near = { lastViewport?.center },
+        placeById = { id -> places.firstOrNull { it.id == id } ?: searchResults?.firstOrNull { it.id == id } },
+        camera = { cameraChannel.trySend(it) },
+        milesStore = Pair({ store.directionsMiles }, { v: Boolean -> store.directionsMiles = v }),
+        changed = { directionsLayer.draw() },
+    )
+    private val directionsLayer = DirectionsLayer { directions }
+
+    /** Start was tapped: the screen asks for location (if needed) and then calls [startFollowing]. */
+    var startRequested by mutableStateOf(false); private set
+
+    fun requestStart() { startRequested = true }
+
+    fun startFollowing() {
+        startRequested = false
+        directions.startFollowing()
+    }
+
+    fun cancelStart() { startRequested = false }
+
+    /** "Directions": ours, to [place] (from here when location is already allowed). */
+    fun openDirections(place: PlaceSummary?) {
+        closeSheet()
+        searchResults = null
+        directions.openTo(place, null)
+        val app = getApplication<Application>()
+        if (place != null && directions.stops.firstOrNull() == null && hasLocationPermission(app)) {
+            viewModelScope.launch {
+                PhoneLocation.current(app, 10_000)?.let { loc ->
+                    if (directions.stops.firstOrNull() == null) directions.set(0, Stop(loc.latitude, loc.longitude, DirectionsModel.MY_LOCATION))
+                }
+            }
+        }
+    }
+
+    /** "My location" for a stop (permission already given). */
+    fun locateStop(i: Int) {
+        viewModelScope.launch {
+            val loc = PhoneLocation.current(getApplication())
+            if (loc == null) messages.send("Couldn't find where you are. Is location on?")
+            else directions.set(i, Stop(loc.latitude, loc.longitude, DirectionsModel.MY_LOCATION))
+        }
+    }
+
+    /** Optional map layers, in the order the Layers sheet lists them (the route first, unlisted). */
     val overlays: List<MapOverlay> = listOf(
+        directionsLayer,
         BikeLanesOverlay(viewModelScope, { api }, { server?.serverUrl }),
+        ClosuresOverlay(viewModelScope, { api }) { lastConfig?.closures != null },
+        TrafficOverlay({ lastConfig?.trafficColors }, { server?.serverUrl }, { !offlineMode && connection !is Connection.Offline }),
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
         MeshtasticOverlay(viewModelScope, { api }),
         SharedMobilityOverlay(viewModelScope, { api }, mobilityClient),
@@ -192,6 +252,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.setOverlay(id, on)
         overlaysOn = store.overlays()
     }
+
+    /** Each layer: shown on the map now (switched on, and offered by this server). */
+    val effectiveOverlays: Map<String, Boolean>
+        get() = overlays.associate { it.id to (it.available && (overlaysOn[it.id] ?: it.defaultOn)) }
 
     /** Several places under the finger (a mall, a market hall): the user picks one. */
     var chooser by mutableStateOf<List<PlaceSummary>?>(null); private set
@@ -281,6 +345,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- server connection
 
     private fun connect(settings: ServerSettings?) {
+        if (settings?.serverUrl != server?.serverUrl) {
+            lastConfig = null
+            directions.close()
+        }
         server = settings
         api = settings?.let { ApiClient(it.serverUrl, it.token, userAgent = "OpenPlaces-Android/${BuildConfig.VERSION_NAME}") }
         // Map tiles from our own server (bike lanes) carry the token; no other host gets it.
@@ -303,6 +371,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val config = client.config()
                 if (client !== api) return@launch
                 connection = Connection.Connected(config)
+                lastConfig = config
                 val style = config.mapStyleUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_STYLE_URL
                 store.styleUrl = style
                 serverStyleUrl = style
@@ -394,6 +463,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 is ServerEvent.Places -> if (lastViewport?.boxes.orEmpty().any { it.intersects(e.bbox) }) reloadPlaces(EVENT_DEBOUNCE_MS)
                 is ServerEvent.ContributionsChangedOn -> if (sheet?.summary?.id == e.placeId) loadContributions(e.placeId)
+                is ServerEvent.Closures -> directions.closuresChanged(e.bbox)
                 ServerEvent.Unauthorized -> connection = Connection.Unauthorized
                 is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility -> Unit
             }

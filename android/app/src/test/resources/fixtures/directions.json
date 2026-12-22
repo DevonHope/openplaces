@@ -1,0 +1,23 @@
+{"mode": "car", "language": "en-GB", "credits": ["© OpenStreetMap contributors", "Example Roads"],
+ "points": [{"lat": 51.5034, "lon": -0.1276, "name": "Example Café"}, {"lat": 51.51, "lon": -0.1}],
+ "routes": [{
+   "distance": 2750, "duration": 540, "traffic": "none",
+   "bbox": [-0.1276, 51.5034, -0.09, 51.52],
+   "has": {"tolls": false, "highways": false, "ferries": false},
+   "avoidedClosures": [{"id": "c1", "kind": "closed", "road": "Old Road", "inForce": true, "routing": "closed", "line": [[-0.12, 51.505], [-0.12, 51.506]]}],
+   "crossedClosures": [],
+   "elevation": null,
+   "legs": [{
+     "mode": "car", "distance": 2750, "duration": 540, "line": "oqofaB~exFwgD_aMwrF_zf@",
+     "steps": [
+       {"kind": "start", "text": "Head east.", "streets": [], "signs": [], "distance": 500, "duration": 60, "at": 0, "lat": 51.5034, "lon": -0.1276},
+       {"kind": "right", "text": "Turn right onto Example Street.",
+        "spoken": {"early": "Turn right onto Example Street.", "before": "Turn right onto Example Street.", "after": "Continue for 300 metres."},
+        "streets": ["Example Street"], "signs": [], "distance": 300, "duration": 40,
+        "at": 1, "lat": 51.5061, "lon": -0.1204, "bearing": 92,
+        "lanes": [{"directions": ["straight"], "allowed": false, "recommended": false},
+                  {"directions": ["straight", "right"], "allowed": true, "recommended": true}]},
+       {"kind": "arrive", "text": "You have arrived.", "streets": [], "signs": [], "distance": 0, "duration": 0, "at": 2, "lat": 51.51, "lon": -0.1}
+     ]
+   }]
+ }]}

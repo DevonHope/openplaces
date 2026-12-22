@@ -125,12 +125,15 @@ fun PlacesMap(
     handle: MapHandle,
     onCameraIdle: (Viewport) -> Unit,
     onTap: (TapSelection.Result) -> Unit,
+    /** A tap that picks a directions stop takes precedence: (lat, lon, the place there). */
+    onPick: (Double, Double, Long?) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val idleCallback by rememberUpdatedState(onCameraIdle)
     val tapCallback by rememberUpdatedState(onTap)
+    val pickCallback by rememberUpdatedState(onPick)
     val currentOverlays by rememberUpdatedState(overlays)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
@@ -157,7 +160,9 @@ fun PlacesMap(
             }
             m.addOnMapClickListener { latLng ->
                 val result = placesAt(m, latLng, density.density)
-                if (result !is TapSelection.Result.Nothing) {
+                if (pickCallback(latLng.latitude, latLng.longitude, (result as? TapSelection.Result.Open)?.id)) {
+                    true
+                } else if (result !is TapSelection.Result.Nothing) {
                     tapCallback(result)
                     true
                 } else {
@@ -203,7 +208,7 @@ fun PlacesMap(
 
     LaunchedEffect(style, overlaysOn) {
         val s = style ?: return@LaunchedEffect
-        for (overlay in overlays) overlay.show(s, overlaysOn[overlay.id] ?: overlay.defaultOn)
+        for (overlay in overlays) overlay.show(s, overlaysOn[overlay.id] ?: false)
     }
 
     LaunchedEffect(map) {
@@ -214,6 +219,13 @@ fun PlacesMap(
                     CameraUpdateFactory.newLatLngZoom(LatLng(cmd.lat, cmd.lon), cmd.zoom ?: m.cameraPosition.zoom), 900,
                 )
                 is CameraCommand.JumpTo -> m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(cmd.lat, cmd.lon), cmd.zoom))
+                is CameraCommand.Fit -> {
+                    val b = cmd.bbox
+                    val pad = (56 * density.density).toInt()
+                    val bounds = org.maplibre.android.geometry.LatLngBounds.from(b.maxLat, b.maxLon, b.minLat, b.minLon)
+                    // Room at the bottom for the directions panel.
+                    m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad, pad * 3, pad, (mapView.height * 0.5).toInt().coerceAtLeast(pad)), 700)
+                }
             }
         }
     }

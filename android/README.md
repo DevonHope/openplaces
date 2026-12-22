@@ -44,6 +44,28 @@ they or a friend run.
   with the token in a header; videos play in the app (Media3/ExoPlayer, range requests). A
   `contributions` event refreshes the open place. Offline, the section says that notes need a
   connection; only unfinished uploads are queued.
+- **Directions** (when the server has a router; everything about it is hidden when
+  `config.directions` is null). From a place ("Directions"; handing the trip to another
+  navigation app is the secondary "Open in…") or from the map's directions button. From, to
+  and stops between (up to the server's limit): search as you type, a typed "lat, lon",
+  "My location" (permission asked on tap), or a tap on the map; swap, add, remove and
+  reorder. Mode tabs from `config.directions.modes`, each with its time; options (avoid
+  tolls, highways or ferries; hills for bikes; km or miles, by default from the phone's
+  language). The route and its alternatives are drawn on the map (tap one to choose it),
+  with dotted joins to the road and the closures it avoids or crosses; a steps list moves
+  the map; bikes and walks show their climbs; car times say "without traffic". "Open in
+  Google Maps" uses Google's documented URL, only on tap. Polylines are read with 6
+  decimals, and each leg's own mode is used (transit legs will mix modes). A request goes
+  out only when something is chosen or changed; offline the panel says that directions need
+  a connection, and a route already shown stays.
+- **Following a route (early version).** "Start" follows the phone's position while the app
+  is in front (no background location, no new permission): the current step and the
+  distance to the next manoeuvre on top, time and distance left below, the screen kept on.
+  Clearly off the route (far for several positions over some seconds) it asks for a new
+  route from here to the stops still ahead, at most every 20 s, with the wait doubling to
+  2 minutes while new routes don't help. Voice, off by default, says the server's texts
+  with Android's own text-to-speech. It says plainly that it is an early version and not to
+  handle the phone while driving.
 - **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
   server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
   are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
@@ -72,6 +94,13 @@ they or a friend run.
     docks, battery and range, prices, "updated x ago", the operator and rental links (the
     app link first, then the web). The Layers sheet shows the key and which operators are
     here.
+  - *Road closures and works* (when the server has them): lines and signs, faint when not
+    in force, details on tap, reloaded on the `closures` event (which also asks again for a
+    car route through the area).
+  - *Traffic* (when the server has `trafficColors`): pictures from our server with the token
+    (through the same TileAuth), loaded only while on, renewed only when the camera stops
+    and they are over 3 minutes old, never on a timer and never offline; the legend says
+    directions don't know this traffic.
   Offline, the layers say that they need a connection; none of them stores anything.
 - Search (biased towards the map centre), with a results list that flies the map to the
   place you pick. Stored results from `/places/search` show at once; at the same time
@@ -235,8 +264,13 @@ app/src/main/java/app/openplaces/
   media/UploadQueue.kt    pending uploads (survive restarts) and the WorkManager job
   ui/Contributions.kt     notes, photos and videos in the place details; viewer and player
   data/Bikes.kt           bike lane kinds and tile address, TileAuth, shared-bike markers
-  ui/overlays/            the map layers: bike lanes, notes-and-photos rings, Meshtastic
-                          nodes, shared bikes and scooters
+  data/Directions.kt      directions answer, polyline6, route words, Google Maps link, route
+                          tracking, off-route gate, voice timing
+  ui/DirectionsModel.kt   stops, modes, options, routes, following
+  ui/DirectionsPanel.kt   the directions panel, follow view, climbs
+  ui/Location.kt          one position, or positions while in front
+  ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
+                          traffic, notes-and-photos rings, Meshtastic nodes, shared bikes
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

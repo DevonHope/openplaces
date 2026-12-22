@@ -206,6 +206,16 @@ class ApiClient(
 
     suspend fun meshNode(id: String): MeshNodeDetail = get(url("meshtastic", "nodes", id))
 
+    // ---- directions, closures
+
+    /** Routes between the stops (usually 0.1 s, a few seconds after a quiet time, at most 30 s). 422: no route. */
+    suspend fun directions(req: DirectionsRequest): DirectionsResponse =
+        fetch(url("directions"), "POST", req.json().toRequestBody(JSON), directionsClient)
+
+    suspend fun closures(bbox: Bbox, limit: Int = 1000): ClosuresResponse = get(
+        url("closures").newBuilder().addQueryParameter("bbox", bbox.toParam()).addQueryParameter("limit", limit.toString()).build(),
+    )
+
     // ---- bike lanes and shared bikes
 
     suspend fun bikeLanes(): BikeLanesInfo = get(url("bike-lanes"))
@@ -296,6 +306,7 @@ class ApiClient(
     private fun <T> json(serializer: kotlinx.serialization.KSerializer<T>, value: T) =
         ApiJson.encodeToString(serializer, value).toRequestBody(JSON)
 
+    private val directionsClient by lazy { http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build() }
     private val uploadClient by lazy { http.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build() }
     private val liveClient by lazy { http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
     private val eventsClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }

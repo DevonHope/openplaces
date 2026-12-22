@@ -85,12 +85,19 @@ private fun shortDate(iso: String): String = runCatching {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlaceDetailsSheet(sheet: PlaceSheet, onDismiss: () -> Unit, onRetry: () -> Unit, extra: LazyListScope.() -> Unit = {}) {
+fun PlaceDetailsSheet(
+    sheet: PlaceSheet,
+    onDismiss: () -> Unit,
+    onRetry: () -> Unit,
+    /** Our directions to the place; null when the server has none (then only "Open in…"). */
+    onDirections: ((PlaceSummary) -> Unit)? = null,
+    extra: LazyListScope.() -> Unit = {},
+) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             item { Header(sheet.summary, sheet.place) }
-            item { Actions(sheet.summary, sheet.place) }
+            item { Actions(sheet.summary, sheet.place, onDirections) }
             val place = sheet.place
             when {
                 place != null -> details(place)
@@ -127,18 +134,30 @@ private fun Header(s: PlaceSummary, place: Place?) {
 }
 
 @Composable
-private fun Actions(s: PlaceSummary, place: Place?) {
+private fun Actions(s: PlaceSummary, place: Place?, onDirections: ((PlaceSummary) -> Unit)?) {
     val context = LocalContext.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (onDirections != null) {
+            item {
+                Button(onClick = { onDirections(s) }) {
+                    Icon(Icons.Filled.Directions, contentDescription = null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Directions")
+                }
+            }
+        }
+        // Hand the trip to another navigation app (the main way when the server has no directions).
         item {
-            Button(onClick = { Intents.directions(context, s.lat, s.lon, s.name) }) {
+            val open: @Composable () -> Unit = {
                 Icon(Icons.Filled.Directions, contentDescription = null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Directions")
+                Text(if (onDirections != null) "Open in…" else "Directions")
             }
+            if (onDirections != null) OutlinedButton(onClick = { Intents.directions(context, s.lat, s.lon, s.name) }) { open() }
+            else Button(onClick = { Intents.directions(context, s.lat, s.lon, s.name) }) { open() }
         }
         item {
             OutlinedButton(onClick = { Intents.share(context, s.name, s.address, s.lat, s.lon) }) {

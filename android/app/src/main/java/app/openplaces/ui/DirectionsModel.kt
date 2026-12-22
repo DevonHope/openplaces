@@ -1,0 +1,426 @@
+package app.openplaces.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.openplaces.data.ApiClient
+import app.openplaces.data.ApiException
+import app.openplaces.data.Bbox
+import app.openplaces.data.DirectionsConfig
+import app.openplaces.data.DirectionsRequest
+import app.openplaces.data.DirectionsResponse
+import app.openplaces.data.DirectionsText
+import app.openplaces.data.LatLon
+import app.openplaces.data.OffRouteGate
+import app.openplaces.data.PlaceSummary
+import app.openplaces.data.Progress
+import app.openplaces.data.Route
+import app.openplaces.data.RouteGeometry
+import app.openplaces.data.RouteTracker
+import app.openplaces.data.Stop
+import app.openplaces.data.VoicePlanner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/** One mode's answer: still asking, the routes (with their geometry), or why not. */
+sealed interface ModeResult {
+    data object Asking : ModeResult
+    data class Routes(val answer: DirectionsResponse, val geometry: List<RouteGeometry>, val note: String? = null) : ModeResult
+    data class Failed(val message: String) : ModeResult
+}
+
+/** What the user typed into a stop's field and what it suggests. */
+data class Suggestion(val title: String, val sub: String?, val stop: Stop?, val action: String? = null)
+
+/** Following a route: where the user is on it. */
+data class Following(
+    val geometry: RouteGeometry,
+    val mode: String,
+    val progress: Progress? = null,
+    val voice: Boolean = false,
+    val rerouting: Boolean = false,
+    val note: String? = null,
+)
+
+/**
+ * Directions (docs/API.md): stops, modes, options, routes from the server, and following one.
+ * Requests go out when the user picks or changes something, never on a timer.
+ */
+class DirectionsModel(
+    private val scope: CoroutineScope,
+    private val api: () -> ApiClient?,
+    private val config: () -> DirectionsConfig?,
+    private val near: () -> LatLon?,
+    private val placeById: (Long) -> PlaceSummary?,
+    private val camera: (CameraCommand) -> Unit,
+    private val milesStore: Pair<() -> Boolean?, (Boolean) -> Unit>,
+    private val changed: () -> Unit,
+) {
+    var open by mutableStateOf(false); private set
+    var collapsed by mutableStateOf(false)
+    var stops by mutableStateOf<List<Stop?>>(listOf(null, null)); private set
+    var texts by mutableStateOf(listOf("", "")); private set
+    var active by mutableIntStateOf(-1); private set
+    var mode by mutableStateOf("car"); private set
+    var results by mutableStateOf<Map<String, ModeResult>>(emptyMap()); private set
+    var chosen by mutableIntStateOf(0); private set
+    var avoid by mutableStateOf<Set<String>>(emptySet()); private set
+    var hills by mutableStateOf<String?>(null); private set
+    var miles by mutableStateOf(milesStore.first() ?: DirectionsText.milesFor(Locale.getDefault())); private set
+    var suggestions by mutableStateOf<List<Suggestion>>(emptyList()); private set
+    var following by mutableStateOf<Following?>(null); private set
+    /** A step the user tapped in the list: highlighted on the map. */
+    var highlighted by mutableStateOf<Int?>(null); private set
+
+    /** Texts for the phone to say (voice guidance, when on). */
+    val speech = Channel<String>(Channel.CONFLATED)
+
+    private var planJob: Job? = null
+    private var suggestJob: Job? = null
+    private var rerouteJob: Job? = null
+    private var tracker: RouteTracker? = null
+    private var gate = OffRouteGate()
+    private var voice: VoicePlanner? = null
+
+    val modes: List<String> get() = config()?.modes.orEmpty()
+    val maxStops: Int get() = config()?.maxStops?.coerceAtLeast(2) ?: 2
+    val available get() = config() != null && modes.isNotEmpty()
+    val picking get() = open && active >= 0
+    val complete get() = stops.all { it != null }
+    val current: ModeResult? get() = results[mode]
+    val route: Route? get() = (current as? ModeResult.Routes)?.answer?.routes?.getOrNull(chosen)
+    val geometry: RouteGeometry? get() = (current as? ModeResult.Routes)?.geometry?.getOrNull(chosen)
+
+    // ---- opening
+
+    /** Opens the panel; with a place, to it (from the phone's position when that is already allowed). */
+    fun openTo(place: PlaceSummary?, here: LatLon?) {
+        if (!available) return
+        if (mode !in modes) mode = modes.first()
+        if (place != null) {
+            val to = Stop(place.lat, place.lon, place.name, place.id)
+            val from = stops.firstOrNull()?.takeIf { it.placeId != place.id }
+                ?: here?.let { Stop(it.lat, it.lon, MY_LOCATION) }
+            stops = listOf(from, to)
+            texts = stops.map { it?.name.orEmpty() }
+        }
+        open = true
+        collapsed = false
+        active = stops.indexOfFirst { it == null }
+        changed()
+        if (place != null || results.isEmpty()) plan()
+    }
+
+    fun close() {
+        stopFollowing()
+        planJob?.cancel(); suggestJob?.cancel()
+        open = false
+        stops = listOf(null, null)
+        texts = listOf("", "")
+        results = emptyMap()
+        suggestions = emptyList()
+        active = -1
+        highlighted = null
+        changed()
+    }
+
+    // ---- stops
+
+    fun focus(i: Int) {
+        active = i
+        suggest(i, texts.getOrElse(i) { "" })
+    }
+
+    fun type(i: Int, text: String) {
+        texts = texts.toMutableList().also { it[i] = text }
+        active = i
+        suggest(i, text)
+    }
+
+    fun set(i: Int, stop: Stop) {
+        if (i !in stops.indices) return
+        stops = stops.toMutableList().also { it[i] = stop }
+        texts = texts.toMutableList().also { it[i] = stop.name }
+        suggestions = emptyList()
+        active = stops.indexOfFirst { it == null }
+        stopsChanged()
+    }
+
+    fun addStop() {
+        if (stops.size >= maxStops) return
+        stops = stops.toMutableList().also { it.add(it.size - 1, null) }
+        texts = texts.toMutableList().also { it.add(it.size - 1, "") }
+        active = stops.size - 2
+        stopsChanged()
+    }
+
+    fun removeStop(i: Int) {
+        if (stops.size <= 2) return
+        stops = stops.toMutableList().also { it.removeAt(i) }
+        texts = texts.toMutableList().also { it.removeAt(i) }
+        active = stops.indexOfFirst { it == null }
+        stopsChanged()
+    }
+
+    fun move(i: Int, by: Int) {
+        val j = i + by
+        if (i !in stops.indices || j !in stops.indices) return
+        stops = stops.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t }
+        texts = texts.toMutableList().also { val t = it[i]; it[i] = it[j]; it[j] = t }
+        stopsChanged()
+    }
+
+    fun swap() {
+        stops = stops.reversed()
+        texts = texts.reversed()
+        stopsChanged()
+    }
+
+    /** A tap on the map while a stop is being picked: the place there, or the point. */
+    fun pick(lat: Double, lon: Double, placeId: Long?): Boolean {
+        if (!picking) return false
+        val place = placeId?.let(placeById)
+        set(active, place?.let { Stop(it.lat, it.lon, it.name, it.id) } ?: Stop(lat, lon, String.format(Locale.ROOT, "%.5f, %.5f", lat, lon)))
+        return true
+    }
+
+    private fun stopsChanged() {
+        changed()
+        plan()
+    }
+
+    private fun suggest(i: Int, text: String) {
+        suggestJob?.cancel()
+        val q = text.trim()
+        val fixed = listOf(Suggestion("My location", null, null, ACTION_LOCATE))
+        val same = q == stops.getOrNull(i)?.name
+        if (q.isEmpty() || same) {
+            suggestions = fixed + Suggestion("or type a place, or tap the map", null, null, ACTION_HINT)
+            return
+        }
+        DirectionsText.parsePoint(q)?.let { suggestions = listOf(Suggestion(it.name, "Point on the map", it)); return }
+        val client = api() ?: return
+        suggestJob = scope.launch {
+            delay(250) // typing: wait for a pause (a debounce, not a timer)
+            val found = try {
+                client.search(q, near(), limit = 6)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                suggestions = fixed + Suggestion(if (e is ApiException.Offline) "Searching needs a connection." else MainViewModel.userMessage(e), null, null, ACTION_HINT)
+                return@launch
+            }
+            if (active != i) return@launch
+            suggestions = found.map { Suggestion(it.name, listOfNotNull(it.category, it.address).joinToString(" · ").ifEmpty { null }, Stop(it.lat, it.lon, it.name, it.id)) } +
+                Suggestion("Search live for \u201c$q\u201d", null, null, ACTION_LIVE) + fixed
+        }
+    }
+
+    fun searchLive(i: Int) {
+        val q = texts.getOrNull(i)?.trim().orEmpty()
+        val client = api() ?: return
+        val center = near() ?: return
+        suggestJob?.cancel()
+        suggestions = listOf(Suggestion("Searching live\u2026", null, null, ACTION_HINT))
+        suggestJob = scope.launch {
+            suggestions = try {
+                val places = client.searchLive(q, center)
+                if (places.isEmpty()) listOf(Suggestion("Nothing found.", null, null, ACTION_HINT))
+                else places.take(8).map { Suggestion(it.name, listOfNotNull(it.category, it.address).joinToString(" · ").ifEmpty { null }, Stop(it.lat, it.lon, it.name, it.id)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                listOf(Suggestion(MainViewModel.userMessage(e), null, null, ACTION_HINT))
+            }
+        }
+    }
+
+    // ---- options
+
+    fun chooseMode(m: String) {
+        mode = m
+        chosen = 0
+        highlighted = null
+        changed()
+        fit()
+    }
+
+    fun toggleAvoid(what: String) {
+        avoid = if (what in avoid) avoid - what else avoid + what
+        plan()
+    }
+
+    fun chooseHills(h: String?) {
+        hills = h
+        plan()
+    }
+
+    fun chooseMiles(m: Boolean) {
+        miles = m
+        milesStore.second(m)
+        plan()
+    }
+
+    fun choose(i: Int) {
+        if (i == chosen) return
+        chosen = i
+        highlighted = null
+        changed()
+    }
+
+    fun highlight(stepIndex: Int?) {
+        highlighted = stepIndex
+        changed()
+        val g = geometry ?: return
+        val s = stepIndex?.let { g.steps.getOrNull(it) } ?: return
+        camera(CameraCommand.FlyTo(s.step.lat, s.step.lon, 16.5))
+    }
+
+    // ---- asking
+
+    /** Asks for every mode: the one in view first, the others for the times on their tabs. */
+    fun plan() {
+        planJob?.cancel()
+        highlighted = null
+        chosen = 0
+        val all = stops.filterNotNull()
+        if (all.size < stops.size || all.size < 2) {
+            results = emptyMap()
+            changed()
+            return
+        }
+        val client = api() ?: return
+        val before = results
+        results = modes.associateWith { ModeResult.Asking }
+        changed()
+        val order = listOf(mode) + modes.filter { it != mode }
+        planJob = scope.launch {
+            for (m in order) launch {
+                val r = ask(client, m, all, before[m])
+                results = results + (m to r)
+                changed()
+                if (m == mode && r is ModeResult.Routes) fit()
+            }
+        }
+    }
+
+    private suspend fun ask(client: ApiClient, m: String, all: List<Stop>, previous: ModeResult?): ModeResult = try {
+        val answer = client.directions(DirectionsRequest(all, m, avoid.filter { it in DirectionsText.avoidable(m) }.toSet(), hills, miles, Locale.getDefault().toLanguageTag()))
+        if (answer.routes.isEmpty()) ModeResult.Failed("No route found.") else ModeResult.Routes(answer, answer.routes.map { RouteGeometry(it) })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiException) {
+        val message = failure(e)
+        // A route already shown stays usable without a connection.
+        if (e is ApiException.Offline && previous is ModeResult.Routes) previous.copy(note = message) else ModeResult.Failed(message)
+    }
+
+    private fun failure(e: ApiException) = when (e) {
+        is ApiException.Offline -> "Directions need a connection."
+        is ApiException.Http -> if (e.code == 422) e.message ?: "No route found." else MainViewModel.userMessage(e)
+        is ApiException.RateLimited -> "Too many requests at once. Try again in a moment."
+        is ApiException.Unavailable -> "Directions aren't available on the server right now."
+        is ApiException.BadRequest -> e.message ?: "The server refused the request."
+        else -> MainViewModel.userMessage(e)
+    }
+
+    fun fit() {
+        val r = route ?: return
+        if (r.bbox.size != 4) return
+        var b = Bbox(r.bbox[0], r.bbox[1], r.bbox[2], r.bbox[3])
+        for (s in stops.filterNotNull()) b = Bbox(minOf(b.minLon, s.lon), minOf(b.minLat, s.lat), maxOf(b.maxLon, s.lon), maxOf(b.maxLat, s.lat))
+        camera(CameraCommand.Fit(b))
+    }
+
+    /** Closures changed in [bbox]: a car route through it may be another one now. */
+    fun closuresChanged(bbox: Bbox) {
+        val r = (results["car"] as? ModeResult.Routes)?.answer?.routes?.firstOrNull() ?: return
+        if (r.bbox.size != 4) return
+        val box = Bbox(r.bbox[0], r.bbox[1], r.bbox[2], r.bbox[3])
+        if (!box.intersects(bbox)) return
+        if (following != null) {
+            if (following?.mode == "car") following?.progress?.let { reroute(it, force = true) }
+        } else {
+            plan()
+        }
+    }
+
+    // ---- following (early version: while the app is in front)
+
+    fun startFollowing() {
+        val g = geometry ?: return
+        tracker = RouteTracker(g)
+        gate = OffRouteGate()
+        voice = VoicePlanner(mode)
+        following = Following(g, mode, voice = following?.voice ?: false)
+        collapsed = true
+        changed()
+    }
+
+    fun stopFollowing() {
+        rerouteJob?.cancel()
+        tracker = null
+        voice = null
+        following = null
+        changed()
+    }
+
+    fun setVoice(on: Boolean) {
+        following = following?.copy(voice = on)
+    }
+
+    private var lastLocation: LatLon? = null
+
+    fun onLocation(lat: Double, lon: Double, accuracy: Double, nowMs: Long) {
+        val f = following ?: return
+        val t = tracker ?: return
+        val here = LatLon(lat, lon)
+        lastLocation = here
+        val p = t.locate(here) ?: return
+        following = f.copy(progress = p)
+        if (f.voice) {
+            val steps = f.geometry.steps
+            voice?.next(p.step, steps.getOrNull(p.step)?.step, steps.getOrNull(p.step + 1)?.step, p.toNext)?.let { speech.trySend(it) }
+        }
+        if (gate.update(p.offBy, accuracy, nowMs)) reroute(p, force = false)
+        changed()
+    }
+
+    /** Off the route: a new one from here to the stops still ahead. */
+    private fun reroute(p: Progress, force: Boolean) {
+        val here = lastLocation ?: return
+        val client = api() ?: return
+        if (rerouteJob?.isActive == true && !force) return
+        val ahead = stops.filterNotNull().drop(p.leg + 1)
+        if (ahead.isEmpty()) return
+        val points = listOf(Stop(here.lat, here.lon, MY_LOCATION)) + ahead
+        following = following?.copy(rerouting = true, note = null)
+        rerouteJob = scope.launch {
+            val r = ask(client, following?.mode ?: mode, points, null)
+            val f = following ?: return@launch
+            if (r is ModeResult.Routes) {
+                results = results + (f.mode to r)
+                chosen = 0
+                tracker = RouteTracker(r.geometry[0])
+                voice = VoicePlanner(f.mode)
+                following = f.copy(geometry = r.geometry[0], rerouting = false, note = "New route")
+            } else {
+                following = f.copy(rerouting = false, note = (r as? ModeResult.Failed)?.message)
+            }
+            changed()
+        }
+    }
+
+    companion object {
+        const val MY_LOCATION = "My location"
+        const val ACTION_LOCATE = "locate"
+        const val ACTION_LIVE = "live"
+        const val ACTION_HINT = "hint"
+    }
+}

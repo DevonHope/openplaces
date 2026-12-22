@@ -34,6 +34,11 @@ class SettingsStore(context: Context) {
         get() = prefs.getString(K_STYLE, null)
         set(v) = prefs.edit { if (v == null) remove(K_STYLE) else putString(K_STYLE, v) }
 
+    /** Directions in miles (true) or km (false); null: from the phone's language. */
+    var directionsMiles: Boolean?
+        get() = if (prefs.contains(K_MILES)) prefs.getBoolean(K_MILES, false) else null
+        set(v) = prefs.edit { if (v == null) remove(K_MILES) else putBoolean(K_MILES, v) }
+
     /** The chosen base map (BaseMaps.Id name); per device. */
     var baseMap: String?
         get() = prefs.getString(K_BASE_MAP, null)
@@ -72,6 +77,7 @@ class SettingsStore(context: Context) {
         const val K_LON = "camera_lon"
         const val K_ZOOM = "camera_zoom"
         const val K_BASE_MAP = "base_map"
+        const val K_MILES = "directions_miles"
         const val K_OVERLAY = "overlay."
     }
 }

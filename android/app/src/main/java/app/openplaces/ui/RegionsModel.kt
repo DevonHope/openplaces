@@ -93,7 +93,7 @@ class RegionsModel(
                 }
                 ServerEvent.Unauthorized -> onUnauthorized()
                 is ServerEvent.RegionUpdate -> onRegion(e.region)
-                is ServerEvent.Disconnected, is ServerEvent.Places, is ServerEvent.ContributionsChangedOn, is ServerEvent.Mobility -> Unit
+                is ServerEvent.Disconnected, is ServerEvent.Places, is ServerEvent.ContributionsChangedOn, is ServerEvent.Mobility, is ServerEvent.Closures -> Unit
             }
         }
     }

@@ -36,6 +36,26 @@ data class ServerConfig(
     val placeCount: Long = 0,
     val attribution: String? = null,
     val app: AppRelease? = null,
+    /** Null when the server has no router (or can't reach it now): hide directions. */
+    val directions: DirectionsConfig? = null,
+    val closures: ClosuresConfig? = null,
+    val trafficColors: TrafficColorsConfig? = null,
+)
+
+@Serializable
+data class DirectionsConfig(val modes: List<String> = emptyList(), val maxStops: Int = 2)
+
+@Serializable
+data class ClosuresConfig(val credits: List<String> = emptyList())
+
+@Serializable
+data class TrafficColorsConfig(
+    val tiles: String,
+    val tileSize: Int = 512,
+    val minZoom: Float = 8f,
+    val maxZoom: Float = 17f,
+    val attribution: String? = null,
+    val terms: String? = null,
 )
 
 @Serializable

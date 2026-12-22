@@ -29,6 +29,10 @@ interface MapOverlay {
     val id: String
     val label: String
     val defaultOn: Boolean get() = false
+    /** Listed in the Layers sheet (false for what the app shows by itself, like a route). */
+    val listed: Boolean get() = true
+    /** Whether this server offers it (e.g. closures only with `config.closures`); hidden if not. */
+    val available: Boolean get() = true
     val credit: OverlayCredit? get() = null
     /** A short status line under the search bar (e.g. why nothing loaded), or null. */
     val note: String? get() = null
@@ -74,6 +78,13 @@ class OverlayContext(
     fun addBelow(style: Style, layer: Layer) = style.addLayerBelow(layer, below)
 
     fun addOnTop(style: Style, layer: Layer) = style.addLayer(layer)
+
+    /**
+     * Where lines that should stay under the base map's names go (bike lanes, traffic): below
+     * the route if there is one, else below the style's first name layer.
+     */
+    fun underNames(style: Style): String? = style.getLayer("directions-other-edge")?.id
+        ?: style.layers.firstOrNull { it is org.maplibre.android.style.layers.SymbolLayer }?.id
 
     fun setVisible(style: Style, layerIds: List<String>, visible: Boolean) {
         for (id in layerIds) style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))

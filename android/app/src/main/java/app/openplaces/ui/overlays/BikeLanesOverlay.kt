@@ -61,8 +61,11 @@ class BikeLanesOverlay(
     private var style: Style? = null
     private var loading: Job? = null
 
+    private var ctx: OverlayContext? = null
+
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
+        this.ctx = ctx
         info?.let { addLayers(style, it) }
     }
 
@@ -103,7 +106,7 @@ class BikeLanesOverlay(
             i.attribution?.let { attribution = it }
         }))
         // Under the base map's names, so streets stay readable, and so never above our places.
-        val before = style.layers.firstOrNull { it is SymbolLayer }?.id
+        val before = ctx?.underNames(style) ?: style.layers.firstOrNull { it is SymbolLayer }?.id
         fun put(layer: LineLayer) = if (before != null) style.addLayerBelow(layer, before) else style.addLayer(layer)
         put(LineLayer(EDGE, SOURCE).withSourceLayer("lanes").withProperties(
             PropertyFactory.visibility(Property.NONE),

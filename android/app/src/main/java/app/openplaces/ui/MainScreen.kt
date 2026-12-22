@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -39,6 +40,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -122,6 +124,20 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     }
 
     BackHandler(enabled = vm.searchResults != null) { vm.closeResults() }
+    BackHandler(enabled = vm.directions.open && vm.directions.following == null) { vm.directions.close() }
+
+    val d = vm.directions
+    val directionsShown = d.open || d.following != null
+    var locateIndex by rememberSaveable { mutableIntStateOf(0) }
+    val askToLocate = rememberLocationAsker(onDenied = { say("Location permission was not granted.") }) { vm.locateStop(locateIndex) }
+    // Start: location is asked for only now; then the map follows the position.
+    val askToStart = rememberLocationAsker(onDenied = { vm.cancelStart(); say("Following needs your location.") }) {
+        vm.startFollowing()
+        if (!locationEnabled(context)) say("Location is turned off on this phone.")
+        mapHandle.showMyLocation()
+    }
+    LaunchedEffect(vm.startRequested) { if (vm.startRequested) askToStart() }
+    val shownLayers = vm.effectiveOverlays
 
     // While the map is visible and the app in front: reload on return, then follow /events.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -136,22 +152,25 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             places = vm.shownPlaces,
             selectedId = vm.sheet?.summary?.id,
             overlays = vm.overlays,
-            overlaysOn = vm.overlaysOn,
+            overlaysOn = shownLayers,
             cameraCommands = vm.cameraCommands,
             handle = mapHandle,
             onCameraIdle = vm::onCameraIdle,
             onTap = vm::onMapTap,
+            onPick = { lat, lon, placeId -> d.pick(lat, lon, placeId) },
             modifier = Modifier.fillMaxSize(),
         )
 
-        Column(
+        if (d.following != null) {
+            FollowView(vm)
+        } else Column(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SearchField(
+            if (!directionsShown) SearchField(
                 query = vm.query,
                 onQueryChange = vm::onQueryChange,
                 onSearch = {
@@ -161,7 +180,9 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 onClear = vm::clearSearch,
                 onOpenSettings = onOpenSettings,
             )
-            if (vm.searching || vm.searchResults != null) {
+            if (directionsShown) {
+                if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
+            } else if (vm.searching || vm.searchResults != null) {
                 SearchResults(
                     results = vm.searchResults,
                     searching = vm.searching,
@@ -176,7 +197,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 CategoryChips(vm)
             }
             UpdateBanner(vm)
-            vm.overlays.filter { vm.overlaysOn[it.id] ?: it.defaultOn }.mapNotNull { it.note }.forEach { MapHint(it) }
+            vm.overlays.filter { shownLayers[it.id] == true }.mapNotNull { it.note }.forEach { MapHint(it) }
             val offlineWithData = vm.hasOfflineData && (vm.offlineMode || vm.connection is Connection.Offline)
             if (offlineWithData) {
                 OfflineBanner(onRetry = vm::refreshConfig)
@@ -208,14 +229,18 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 .padding(start = 8.dp, bottom = 30.dp, end = 88.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            vm.overlays.filter { vm.overlaysOn[it.id] ?: it.defaultOn }.mapNotNull { it.credit }.forEach { CreditLine(it) }
+            vm.overlays.filter { shownLayers[it.id] == true }.mapNotNull { it.credit }.forEach { CreditLine(it) }
+            // Route credits while a route shows.
+            (d.current as? ModeResult.Routes)?.takeIf { directionsShown }?.answer?.credits?.takeIf { it.isNotEmpty() }?.let {
+                CreditLine(OverlayCredit(listOf("Routes: ${it.joinToString(", ")}" to null)))
+            }
             (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { text ->
                 CreditLine(OverlayCredit(listOf("Places: $text" to null)))
             }
         }
 
         // Only when there is a choice to make: no empty Layers sheet.
-        if (vm.baseMapOptions.size > 1 || vm.overlays.isNotEmpty()) {
+        if (!directionsShown && (vm.baseMapOptions.size > 1 || vm.overlays.any { it.listed && it.available })) {
             SmallFloatingActionButton(
                 onClick = { showLayers = true },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -228,7 +253,20 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
-        FloatingActionButton(
+        if (!directionsShown && d.available) {
+            SmallFloatingActionButton(
+                onClick = { vm.openDirections(null) },
+                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 152.dp),
+            ) {
+                Icon(Icons.Filled.Directions, contentDescription = "Directions")
+            }
+        }
+
+        if (!directionsShown) FloatingActionButton(
             onClick = {
                 if (hasLocationPermission(context)) {
                     showLocation()
@@ -244,6 +282,12 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             Icon(Icons.Filled.MyLocation, contentDescription = "Show my location")
         }
 
+        if (d.following != null) {
+            FollowBar(vm, Modifier.align(Alignment.BottomCenter))
+        } else if (d.open) {
+            DirectionsPanel(vm, onLocate = { i -> locateIndex = i; askToLocate() }, modifier = Modifier.align(Alignment.BottomCenter))
+        }
+
         SnackbarHost(
             snackbar,
             Modifier
@@ -254,7 +298,10 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     }
 
     vm.sheet?.let { sheet ->
-        PlaceDetailsSheet(sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() }) {
+        PlaceDetailsSheet(
+            sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() },
+            onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
+        ) {
             contributionItems(vm, sheet)
         }
     }
@@ -337,9 +384,9 @@ private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
                     )
                 }
             }
-            if (vm.overlays.isNotEmpty()) {
+            if (vm.overlays.any { it.listed && it.available }) {
                 Text("On top", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-                vm.overlays.forEach { layer ->
+                vm.overlays.filter { it.listed && it.available }.forEach { layer ->
                     val on = vm.overlaysOn[layer.id] ?: layer.defaultOn
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(layer.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
