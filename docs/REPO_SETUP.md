@@ -12,6 +12,9 @@ git config user.name  "<your GitHub login>"
 git config user.email "<id>+<login>@users.noreply.github.com"   # GitHub → Settings → Emails
 ```
 
+On the same page of GitHub, turn on **Keep my email addresses private**. Otherwise GitHub puts
+your real address into every merge made on the site.
+
 Then make `.private-patterns` (git-ignored) with one extended regex per line for
 everything that identifies you or your server. Matching is case-insensitive, and what follows
 a `#` is a comment:
