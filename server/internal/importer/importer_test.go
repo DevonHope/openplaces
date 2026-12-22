@@ -117,3 +117,17 @@ func TestImportDirSkipsUnchanged(t *testing.T) {
 		t.Fatalf("second run re-imported: %v", logs)
 	}
 }
+
+func TestBareAddressesAreNotPlaces(t *testing.T) {
+	r := rawPlace{Title: "2967 Example St W #26", PlaceID: "x", Latitude: 51.5, Longtitude: -0.1, Address: "Springfield"}
+	if _, _, ok := Normalize(r); ok {
+		t.Error("an address became a place")
+	}
+	for _, change := range []func(*rawPlace){func(r *rawPlace) { r.Category = "Restaurant" }, func(r *rawPlace) { r.Phone = "555 0100" }, func(r *rawPlace) { r.Title = "Example Lofts" }} {
+		x := r
+		change(&x)
+		if _, _, ok := Normalize(x); !ok {
+			t.Errorf("left out: %+v", x)
+		}
+	}
+}

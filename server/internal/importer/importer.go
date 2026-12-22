@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -89,7 +90,7 @@ type rawPlace struct {
 // Result counts what one file produced.
 type Result struct {
 	Places  int // stored (new or updated)
-	Skipped int // records without a name, a stable id or a valid position
+	Skipped int // records without a name, a stable id or a valid position, or that are only an address
 	Found   []Found
 }
 
@@ -158,6 +159,15 @@ func Import(ctx context.Context, st *store.Store, r io.Reader, source string) (R
 	return res, tx.Commit()
 }
 
+var startsLikeAddress = regexp.MustCompile(`^\d+[\w-]*\s+\S`)
+
+// onlyAddress spots answers that are just a street address or a unit in a building. The server
+// has its own address search, and as places they are only in the way.
+func (r *rawPlace) onlyAddress() bool {
+	return startsLikeAddress.MatchString(strings.TrimSpace(r.Title)) && r.Category == "" && len(r.Categories) == 0 &&
+		r.ReviewCount == 0 && r.Phone == "" && first(r.WebSite, r.Website) == ""
+}
+
 var weekdays = []string{"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
 
 // Normalize maps a scraper record to a store place and picks its identity key.
@@ -176,7 +186,7 @@ func Normalize(r rawPlace) (string, store.Place, bool) {
 	case r.CID != "":
 		key = "cid:" + r.CID
 	}
-	if name == "" || key == "" || lat < -90 || lat > 90 || lon < -180 || lon > 180 || (lat == 0 && lon == 0) {
+	if name == "" || key == "" || r.onlyAddress() || lat < -90 || lat > 90 || lon < -180 || lon > 180 || (lat == 0 && lon == 0) {
 		return "", store.Place{}, false
 	}
 	var p store.Place
