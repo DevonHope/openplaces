@@ -36,7 +36,6 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
-import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.TileSet
 import org.maplibre.android.style.sources.VectorSource
 
@@ -105,9 +104,9 @@ class BikeLanesOverlay(
             setMaxZoom(i.maxZoom)
             i.attribution?.let { attribution = it }
         }))
-        // Under the base map's names, so streets stay readable, and so never above our places.
-        val before = ctx?.underNames(style) ?: style.layers.firstOrNull { it is SymbolLayer }?.id
-        fun put(layer: LineLayer) = if (before != null) style.addLayerBelow(layer, before) else style.addLayer(layer)
+        // Above roads and buildings, under the route, the names after them and our places.
+        val before = ctx?.underNames(style) ?: return
+        fun put(layer: LineLayer) = style.addLayerBelow(layer, before)
         put(LineLayer(EDGE, SOURCE).withSourceLayer("lanes").withProperties(
             PropertyFactory.visibility(Property.NONE),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),

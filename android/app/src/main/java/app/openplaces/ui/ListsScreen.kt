@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -71,7 +71,7 @@ import java.util.Locale
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ListsScreen(vm: MainViewModel, onBack: () -> Unit, onShow: (ListItem) -> Unit) {
+fun ListsScreen(vm: MainViewModel, startKey: Int, onBack: () -> Unit, onShow: (ListItem) -> Unit) {
     val model = vm.lists
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -80,6 +80,8 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit, onShow: (ListItem) -> Uni
     var deleting by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     val open = model.lists.firstOrNull { it.id == openId }
+    // Saved tapped again: back to all lists.
+    LaunchedEffect(startKey) { if (startKey > 0) openId = null }
     BackHandler { if (openId != null) openId = null else onBack() }
 
     // Fresh when opened, then after `event: lists` and reconnects, only while visible.
@@ -95,10 +97,10 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit, onShow: (ListItem) -> Uni
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(open?.let { "${it.icon} ${it.name}" } ?: "My lists", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(open?.let { "${it.icon} ${it.name}" } ?: "Saved", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(onClick = { if (openId != null) openId = null else onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    if (open != null) IconButton(onClick = { openId = null }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to all lists")
                     }
                 },
                 actions = {
@@ -118,6 +120,12 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit, onShow: (ListItem) -> Uni
         ) {
             if (model.offline) item { Quiet("Offline: your lists as last loaded. Changes need a connection.") }
             when {
+                vm.server == null -> item {
+                    Text("Your lists live on your server. Connect one in Settings to save places.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 16.dp))
+                }
+                !model.supported -> item {
+                    Text("This server has no lists yet. They come with a newer version of the server.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(vertical = 16.dp))
+                }
                 !model.loaded -> item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
@@ -125,7 +133,7 @@ fun ListsScreen(vm: MainViewModel, onBack: () -> Unit, onShow: (ListItem) -> Uni
                     item { Quiet("Only you can see these.") }
                     items(model.lists, key = { it.id }) { l ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { openId = l.id }.padding(vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable { openId = l.id }.heightIn(min = 72.dp).padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.width(44.dp), contentAlignment = Alignment.Center) { ListIcon(l.icon) }
@@ -192,7 +200,7 @@ private fun Entry(i: ListItem, model: ListsModel, others: List<SavedList>, onSho
     var editing by rememberSaveable(i.id) { mutableStateOf(false) }
     var moving by rememberSaveable(i.id) { mutableStateOf(false) }
     Column {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onShow).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onShow).heightIn(min = 72.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(i.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 SavedPlaces.where(i)?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -218,7 +226,7 @@ private fun Entry(i: ListItem, model: ListsModel, others: List<SavedList>, onSho
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(others, key = { it.id }) { l ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { moving = false; model.editItem(i, ItemPatch(listId = l.id)) }.padding(vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable { moving = false; model.editItem(i, ItemPatch(listId = l.id)) }.heightIn(min = 56.dp).padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.width(40.dp), contentAlignment = Alignment.Center) { ListIcon(l.icon) }

@@ -29,6 +29,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.openplaces.data.Bbox
 import app.openplaces.data.CameraSpot
+import app.openplaces.data.Look
+import app.openplaces.data.LookTiles
+import org.maplibre.android.style.layers.HillshadeLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.RasterLayer
+import org.maplibre.android.style.sources.RasterDemSource
+import org.maplibre.android.style.sources.RasterSource
+import org.maplibre.android.style.sources.TileSet
 import app.openplaces.data.LatLon
 import app.openplaces.data.PlaceSummary
 import app.openplaces.data.PlaceMarkers
@@ -115,7 +123,8 @@ class MapHandle {
  */
 @Composable
 fun PlacesMap(
-    styleUrl: String,
+    /** The look to draw: its style, then its relief or imagery under the names. */
+    look: Look,
     initialCamera: CameraSpot?,
     places: List<PlaceSummary>,
     /** Search results on the map: drawn with their own marker. */
@@ -205,10 +214,10 @@ fun PlacesMap(
         ui.setCompassMargins(0, statusTop + (128 * density.density).toInt(), (16 * density.density).toInt(), 0)
     }
 
-    LaunchedEffect(map, styleUrl) {
+    LaunchedEffect(map, look) {
         val m = map ?: return@LaunchedEffect
         style = null
-        m.setStyle(Style.Builder().fromUri(styleUrl)) { s ->
+        m.setStyle(Style.Builder().fromUri(look.styleUrl)) { s ->
             // The base style's own sources, before ours are added.
             val data = s.sources.mapNotNull { it.attribution?.takeIf { a -> a.isNotBlank() } }.toTypedArray()
             val credits = if (data.isEmpty()) emptyList() else runCatching {
@@ -216,9 +225,11 @@ fun PlacesMap(
                     .withImproveMap(false).withCopyrightSign(true).withMapboxAttribution(false).build()
                     .attributions.map { it.title to it.url.takeIf { u -> app.openplaces.data.PlaceLinksText.isWebUrl(u) } }
             }.getOrDefault(emptyList())
-            baseCreditsCallback(credits.distinct())
-            val font = decorate(s, density.density)
-            val ctx = OverlayContext(context, m, mapView, font, PLACES_ALL, density.density)
+            baseCreditsCallback((credits + look.credits.map { it to null }).distinct())
+            addLook(s, look)
+            val lines = linesAnchor(s.layers.map { it.id to (it is SymbolLayer) })
+            val font = decorate(s, density.density, look.dark)
+            val ctx = OverlayContext(context, m, mapView, font, PLACES_ALL, lines ?: PLACES_ALL, density.density, look.dark)
             for (overlay in currentOverlays) overlay.add(s, ctx)
             style = s
         }
@@ -343,11 +354,40 @@ private fun dot(color: Int, density: Float): Bitmap {
 }
 
 /**
+ * A look's own pictures on its style: photos from above (later ones on top) below the first
+ * layer with names, heights shaded below the first line layer. Each keeps to its bounds and
+ * highest zoom.
+ */
+private fun addLook(style: Style, look: Look) {
+    fun tileSet(t: LookTiles) = TileSet("2.2.0", t.tiles).apply {
+        maxZoom = t.maxZoom.toFloat()
+        t.bounds?.takeIf { it.size == 4 }?.let { b -> setBounds(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat()) }
+    }
+    val firstName = style.layers.firstOrNull { it is SymbolLayer }?.id
+    look.imagery.forEachIndexed { i, t ->
+        if (style.getSource("look-imagery-$i") != null) return@forEachIndexed
+        style.addSource(RasterSource("look-imagery-$i", tileSet(t), t.tileSize))
+        val layer = RasterLayer("look-imagery-$i", "look-imagery-$i")
+        if (firstName != null) style.addLayerBelow(layer, firstName) else style.addLayer(layer)
+    }
+    look.relief?.let { t ->
+        if (style.getSource("look-relief") != null) return
+        style.addSource(RasterDemSource("look-relief", tileSet(t).apply { encoding = "terrarium" }, t.tileSize))
+        val layer = HillshadeLayer("look-relief", "look-relief").withProperties(
+            PropertyFactory.hillshadeShadowColor("#473B24"),
+            PropertyFactory.hillshadeExaggeration(0.4f),
+        )
+        val firstLine = style.layers.firstOrNull { it is LineLayer }?.id ?: firstName
+        if (firstLine != null) style.addLayerBelow(layer, firstLine) else style.addLayer(layer)
+    }
+}
+
+/**
  * Adds our places to a freshly loaded base style, like `decorate()` in the web map: the style's
  * own POI symbols hidden (transit kept), one dot image per kind, the places source and three
  * layers. Returns the label font, for overlays.
  */
-private fun decorate(style: Style, density: Float): Array<String> {
+private fun decorate(style: Style, density: Float, dark: Boolean): Array<String> {
     val fonts = style.layers.filterIsInstance<SymbolLayer>().mapNotNull { l ->
         val f = l.textFont
         if (f.isExpression) null else f.value?.toList()
@@ -395,8 +435,9 @@ private fun decorate(style: Style, density: Float): Array<String> {
             PropertyFactory.iconPadding(1f),
             PropertyFactory.textPadding(2f),
             PropertyFactory.symbolSortKey(Expression.get("rank")),
-            PropertyFactory.textColor(textColor),
-            PropertyFactory.textHaloColor("#FFFFFF"),
+            // Over a dark look our names need light text (docs/API.md, looks).
+            PropertyFactory.textColor(if (dark) Expression.color(android.graphics.Color.parseColor("#F1F5F9")) else textColor),
+            PropertyFactory.textHaloColor(if (dark) "#0F172A" else "#FFFFFF"),
             PropertyFactory.textHaloWidth(1.6f),
         ),
     )

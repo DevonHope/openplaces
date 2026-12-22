@@ -29,7 +29,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import app.openplaces.ui.DetailSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -112,6 +116,8 @@ class TransitOverlay(
     private val clientId: String,
     private val hiddenStore: Pair<() -> Set<String>, (Set<String>) -> Unit>,
     private val camera: (CameraCommand) -> Unit,
+    /** A stop, line or run opened from scratch: other details close. */
+    private val onOpen: () -> Unit,
 ) : MapOverlay {
     override val id = ID
     override val label = "Public transit"
@@ -219,7 +225,7 @@ class TransitOverlay(
         style.addSource(GeoJsonSource(COURSE))
         style.addSource(GeoJsonSource(VEHICLES))
         val names = ctx.underNames(style)
-        fun under(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); if (names != null) style.addLayerBelow(l, names) else ctx.addBelow(style, l) }
+        fun under(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); style.addLayerBelow(l, names) }
         fun belowPlaces(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); ctx.addBelow(style, l) }
         fun top(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); ctx.addOnTop(style, l) }
 
@@ -487,6 +493,7 @@ class TransitOverlay(
 
     private fun open(p: Panel, first: Boolean) {
         val before = trail.lastOrNull()?.feed
+        if (first) onOpen()
         trail = if (first) listOf(p) else trail + p
         load(p)
         drawCourse()
@@ -499,7 +506,10 @@ class TransitOverlay(
         drawCourse()
     }
 
-    private fun closeAll() {
+    /** A stop, line or run is open. */
+    val showing get() = trail.isNotEmpty()
+
+    fun closeAll() {
         panelJob?.cancel()
         val had = trail.isNotEmpty()
         trail = emptyList()
@@ -637,15 +647,17 @@ class TransitOverlay(
                 if (left < 5 && d.departures.size >= 30) load(s)
             }
         }
-        ModalBottomSheet(onDismissRequest = ::closeAll) {
-            LazyColumn(Modifier.padding(horizontal = 16.dp)) {
-                if (trail.size > 1) item { TextButton(onClick = ::back) { Text("\u2039 Back") } }
-                when (p) {
-                    is Panel.Stop -> stopItems(p, now)
-                    is Panel.Route -> routeItems(p)
-                    is Panel.Trip -> tripItems(p, now)
+        // Back goes to the stop or line this was opened from; dragging the sheet away closes all.
+        DetailSheet(onDismiss = ::closeAll, onBack = { if (trail.size > 1) back() else closeAll() }, padded = true) {
+            if (trail.size > 1) item {
+                IconButton(onClick = ::back, modifier = Modifier.padding(start = 4.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                item { Spacer(Modifier.size(32.dp)) }
+            }
+            when (p) {
+                is Panel.Stop -> stopItems(p, now)
+                is Panel.Route -> routeItems(p)
+                is Panel.Trip -> tripItems(p, now)
             }
         }
     }
@@ -657,7 +669,7 @@ class TransitOverlay(
     private fun LazyListScope.stopItems(p: Panel.Stop, now: Instant) {
         val d = p.data ?: return loadingOr(p.error)
         item {
-            Text(d.stop.name, style = MaterialTheme.typography.headlineSmall)
+            Text(d.stop.name, style = MaterialTheme.typography.titleLarge)
             val sub = listOfNotNull(
                 d.stop.code?.let { "Stop $it" }, d.stop.platforms?.takeIf { it > 1 }?.let { "$it platforms" },
                 when (d.stop.wheelchair) { true -> "step-free"; false -> "not step-free"; null -> null },
@@ -694,7 +706,7 @@ class TransitOverlay(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     line.main, fontWeight = FontWeight.Bold,
-                    color = if (line.live) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurface,
+                    color = if (line.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     textDecoration = if (line.gone) TextDecoration.LineThrough else null,
                 )
                 Text(line.sub, style = MaterialTheme.typography.labelSmall, color = if (line.gone) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -789,7 +801,7 @@ class TransitOverlay(
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             TransitText.clock(c.expected ?: c.planned), modifier = Modifier.width(52.dp),
-                            color = when { c.passed -> MaterialTheme.colorScheme.onSurfaceVariant; c.expected != null -> Color(0xFF15803D); else -> MaterialTheme.colorScheme.onSurface },
+                            color = when { c.passed -> MaterialTheme.colorScheme.onSurfaceVariant; c.expected != null -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurface },
                             textDecoration = if (gone) TextDecoration.LineThrough else null,
                         )
                         Text(c.stop.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
@@ -811,15 +823,15 @@ class TransitOverlay(
         if (alerts.isEmpty()) return
         item(key = "alerts") {
             var expanded by remember { mutableStateOf(false) }
-            Column(Modifier.fillMaxWidth().background(Color(0xFFFEF3C7), RoundedCornerShape(8.dp)).padding(8.dp)) {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).padding(8.dp)) {
                 Text(
                     "\u26a0 ${alerts.size} notice${if (alerts.size == 1) "" else "s"}: ${alerts.first().title}",
-                    style = MaterialTheme.typography.bodyMedium, color = Color(0xFF1F2937),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.clickable { expanded = !expanded },
                 )
                 if (expanded) alerts.forEach { a ->
-                    Text(a.title, fontWeight = FontWeight.SemiBold, color = Color(0xFF1F2937), modifier = Modifier.padding(top = 6.dp))
-                    a.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF1F2937)) }
+                    Text(a.title, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.padding(top = 6.dp))
+                    a.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer) }
                     a.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { Link("More", it) }
                 }
             }

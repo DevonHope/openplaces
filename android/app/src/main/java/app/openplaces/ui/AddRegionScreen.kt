@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -76,7 +76,7 @@ fun AddRegionScreen(vm: MainViewModel, onDone: () -> Unit) {
                 .target(vp?.let { LatLng(it.center.lat, it.center.lon) } ?: LatLng(20.0, 0.0))
                 .zoom(vp?.zoom?.coerceAtLeast(10.0) ?: 2.0)
                 .build()
-            m.setStyle(Style.Builder().fromUri(vm.styleUrl))
+            m.setStyle(Style.Builder().fromUri(vm.look.styleUrl))
             val update = { frame = frameBbox(m, mapView.width, mapView.height, insetPx) }
             m.addOnCameraMoveListener { update() }
             m.addOnCameraIdleListener { update() }
@@ -91,7 +91,7 @@ fun AddRegionScreen(vm: MainViewModel, onDone: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Add region") },
-                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { IconButton(onClick = onDone) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
             )
         },
     ) { padding ->
@@ -102,7 +102,7 @@ fun AddRegionScreen(vm: MainViewModel, onDone: () -> Unit) {
                     Modifier
                         .fillMaxSize()
                         .padding(FRAME_INSET)
-                        .border(3.dp, if (fits || size == null) MaterialTheme.colorScheme.primary else Color(0xFFD93025), RoundedCornerShape(4.dp)),
+                        .border(3.dp, if (fits || size == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, RoundedCornerShape(4.dp)),
                 )
                 Surface(
                     shape = RoundedCornerShape(16.dp),

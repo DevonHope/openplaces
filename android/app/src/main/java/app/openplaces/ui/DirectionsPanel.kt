@@ -168,12 +168,12 @@ private fun Stops(vm: MainViewModel, onLocate: (Int) -> Unit) {
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { d.suggestions.firstOrNull { it.stop != null }?.stop?.let { d.set(i, it) } }),
                     modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) d.focus(i) }
-                        .then(if (d.active == i) Modifier.border(2.dp, Color(0xFF1D4ED8), RoundedCornerShape(4.dp)) else Modifier),
+                        .then(if (d.active == i) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier),
                 )
                 if (d.stops.size > 2) {
                     Column {
-                        if (i > 0) IconButton(onClick = { d.move(i, -1) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowUpward, contentDescription = "Move up", Modifier.size(18.dp)) }
-                        if (i < d.stops.size - 1) IconButton(onClick = { d.move(i, 1) }, Modifier.size(28.dp)) { Icon(Icons.Filled.ArrowDownward, contentDescription = "Move down", Modifier.size(18.dp)) }
+                        if (i > 0) IconButton(onClick = { d.move(i, -1) }) { Icon(Icons.Filled.ArrowUpward, contentDescription = "Move $what up") }
+                        if (i < d.stops.size - 1) IconButton(onClick = { d.move(i, 1) }) { Icon(Icons.Filled.ArrowDownward, contentDescription = "Move $what down") }
                     }
                     IconButton(onClick = { d.removeStop(i) }) { Icon(Icons.Filled.Close, contentDescription = "Remove $what") }
                 }
@@ -295,7 +295,7 @@ private fun Answer(vm: MainViewModel) {
                 val routes = r.answer.routes
                 val t = routes.getOrNull(d.chosen) ?: return@Column
                 val noTraffic = d.mode == "car" && t.traffic == "none"
-                if (noTraffic) Notice("Times are without traffic. In busy hours it takes longer.", Color(0xFFFEF3C7))
+                if (noTraffic) Notice("Times are without traffic. In busy hours it takes longer.", NoticeKind.WARN)
                 if (routes.size > 1) {
                     routes.forEachIndexed { i, x ->
                         val selected = i == d.chosen
@@ -322,12 +322,12 @@ private fun Answer(vm: MainViewModel) {
                 }
                 val has = listOfNotNull(if (t.has.tolls) "toll roads" else null, if (t.has.ferries) "a ferry" else null)
                 if (has.isNotEmpty()) Text("Uses " + has.joinToString(" and ") + ".", style = MaterialTheme.typography.bodySmall)
-                for (c in t.avoidedClosures) Notice("Avoids the closure on ${DirectionsText.closureName(c)}.", Color(0xFFDCFCE7))
+                for (c in t.avoidedClosures) Notice("Avoids the closure on ${DirectionsText.closureName(c)}.", NoticeKind.GOOD)
                 for (c in t.crossedClosures) {
                     Notice(
                         if (d.mode == "car") "Runs into the closure on ${DirectionsText.closureName(c)}."
                         else "${DirectionsText.closureName(c)} is closed to cars; you may not get through either.",
-                        Color(0xFFFEE2E2),
+                        NoticeKind.BAD,
                     )
                 }
                 t.elevation?.let { Climbs(it, t, d.miles) }
@@ -348,10 +348,18 @@ private fun StartButton(vm: MainViewModel) {
     Button(onClick = { vm.startFollowing() }) { Text("Start") }
 }
 
+enum class NoticeKind { WARN, GOOD, BAD }
+
+/** A boxed note in the theme's roles: a warning, good news, or trouble (also said in words). */
 @Composable
-private fun Notice(text: String, color: Color) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = Color(0xFF1F2937),
-        modifier = Modifier.fillMaxWidth().background(color, RoundedCornerShape(8.dp)).padding(8.dp))
+fun Notice(text: String, kind: NoticeKind = NoticeKind.WARN) {
+    val (back, ink) = when (kind) {
+        NoticeKind.WARN -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+        NoticeKind.GOOD -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+        NoticeKind.BAD -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    }
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = ink,
+        modifier = Modifier.fillMaxWidth().background(back, RoundedCornerShape(12.dp)).padding(12.dp))
 }
 
 /** The bike's (or walk's) climbs: a height profile with totals. */
@@ -452,17 +460,17 @@ fun FollowView(vm: MainViewModel) {
     val steps = f.geometry.steps
     val next = p?.let { steps.getOrNull(it.step + 1) }
     Column(Modifier.fillMaxWidth()) {
-        Surface(color = Color(0xFF1D4ED8), shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp,
+        Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(DirectionsText.arrow(next?.step?.kind ?: "arrive"), color = Color.White, style = MaterialTheme.typography.headlineMedium,
+                Text(DirectionsText.arrow(next?.step?.kind ?: "arrive"), style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.width(44.dp))
                 Column(Modifier.weight(1f)) {
                     if (p == null) {
-                        Text("Waiting for your position\u2026", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text("Waiting for your position\u2026", style = MaterialTheme.typography.titleMedium)
                     } else {
-                        Text(DirectionsText.distance(p.toNext, d.miles), color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text(next?.step?.text ?: "You have arrived.", color = Color.White, style = MaterialTheme.typography.bodyLarge)
+                        Text(DirectionsText.distance(p.toNext, d.miles), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(next?.step?.text ?: "You have arrived.", style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

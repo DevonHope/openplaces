@@ -156,7 +156,7 @@ private fun MediaRow(vm: MainViewModel, media: List<Media>, modifier: Modifier =
     var open by remember { mutableStateOf<Media?>(null) }
     LazyRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(media, key = { it.id }) { m ->
-            Box(Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF263238)).clickable { open = m }) {
+            Box(Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.inverseSurface).clickable { open = m }) {
                 if (m.hasThumb) {
                     AsyncImage(
                         model = authed(api, api.mediaUrl(m.id, thumb = true)),
@@ -167,8 +167,8 @@ private fun MediaRow(vm: MainViewModel, media: List<Media>, modifier: Modifier =
                 }
                 if (m.isVideo) Icon(Icons.Filled.PlayCircle, contentDescription = null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(32.dp))
                 if (m.visibility == "me") {
-                    Text("Only me", color = Color.White, style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 4.dp))
+                    Text("Only me", color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.align(Alignment.BottomStart).background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.8f)).padding(horizontal = 4.dp))
                 }
             }
         }

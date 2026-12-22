@@ -7,8 +7,29 @@ they or a friend run.
 
 ## Features
 
-- Full-screen vector map (MapLibre). The style comes from the server's `/api/v1/config`;
-  before a server is connected the app uses OpenFreeMap's public "liberty" style. Every
+- **Four destinations** (docs/DESIGN.md): *Explore*, *Directions*, *Saved* and *Settings*,
+  in a bottom bar on phones and a side rail from 600 dp. The bar hides while a route is
+  followed. Tapping the current destination goes back to its start; Back closes what is
+  open (details, a list, a sub-screen) before it leaves, with Android's predictive back.
+  First start: a short card says what to do in three steps (connect a server by its link or
+  in Settings, optionally show your location, search or tap a place).
+- **Views of the places.** Explore shows the *Map* or a *List* of the places in view (the
+  same places the map shows); from 840 dp a split view puts the list beside the map. The
+  list sorts by *Best known*, *Highest rated* or *Nearest*, and a *4+ stars* chip (next to
+  the kind chips) filters map and list alike. View, order and filter are remembered. Rows
+  carry a round kind icon, no pictures from elsewhere.
+- **Details** (place, address, stop, line) open in a sheet at half height that leaves the map
+  usable above it (drag the handle for full height, Back or drag down to close). They share
+  one header, section titles, and actions in one order with icons: Directions (the one filled
+  button), Save, Call, Website, Share, then the rest.
+- **Appearance** (Settings): *Theme* Automatic, Light or Dark; *Colour* Wallpaper (Android 12
+  and later), Teal, Blue, Violet, Sunset or Graphite, as named swatches; *High contrast*,
+  starting from the phone's own setting. Colours come from the generated `ui/Palettes.kt`.
+  Touch targets are at least 48 dp, text at least 12 sp, and the screens work at 200% font
+  size with TalkBack.
+- Full-screen vector map (MapLibre). The looks of the map come from the server's
+  `/api/v1/config` (see *Layers*); before a server is connected the app uses OpenFreeMap's
+  public "liberty" style. Every
   credit (the base map's own, places, each layer that shows, routes, addresses) is behind
   one small ⓘ button at the bottom left, in a sheet grouped by layer with its links;
   MapLibre's own ⓘ and logo are off (MapLibre is credited in the sheet). Transit agencies
@@ -97,10 +118,13 @@ they or a friend run.
   lists' credits. In directions, addresses are offered in From/To and sent as points;
   stops set on the map or by "My location" are named by their address. Offline the app says
   addresses need a connection; nothing looked up is kept.
-- **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
-  server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
-  are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
-  the server's style and no button. Overlay layers (transit, cycling, shared bikes,
+- **Layers** button: the look of the map at the top, as small pictures with names:
+  *Automatic* (Standard, or Dark in the dark theme), then each of the server's `looks`
+  (for example Standard, Light, Dark, Terrain, Satellite), remembered on the phone. A look
+  may add shaded relief (terrarium heights) under the roads, or photos from above under the
+  names, each within its own area and zoom; their credits join the ⓘ sheet. A server without
+  `looks` offers its map style as Standard. Our lines (routes, transit, bike lanes) lie above
+  every road and building of the look, below the names that follow them. Overlay layers (transit, cycling, shared bikes,
   Meshtastic, contributions) plug into `ui/MapOverlays.kt` and appear in the same sheet.
   Lines, areas and rings go under the places; markers of a layer that is on (bike counts,
   mesh nodes) go on top, without ignoring placement, so place names make room for them. A
@@ -169,8 +193,8 @@ they or a friend run.
   navigation app you use (built-in routing is planned for later). **Share** sends the name,
   address and a `geo:` link. **View source listing** opens the original listing.
 - My-location button. Location permission is asked only when you tap it.
-- Settings: server address and device token, *Test connection*, *Download regions*,
-  *Sign out*.
+- Settings: server address and device token, *Test connection*, Appearance, *Download
+  regions*, *Sign out*.
 - **Download regions.** *Add region* shows a map under a fixed frame: pan and zoom to frame
   an area (the frame shows its size in km and turns red past 50 km a side), name it, choose
   *Include reviews (slower)* (on by default) and confirm. The server then collects every
@@ -188,10 +212,10 @@ they or a friend run.
   a half-replaced copy (leftovers are cleaned up at the next start). *Remove* deletes the
   phone's copy (places another saved region covers stay) and, if you tick the box, the
   region on the server. The screen shows the space used.
-- **Saved regions and base maps.** A region's map is saved with the base map chosen at the
-  time, and the list says which one. Offline, if the chosen base map isn't one a region was
-  saved with, the map switches to the saved one (the Layers sheet says so) and switches back
-  once the server is reachable. *Update* re-saves a region with the current base map.
+- **Saved regions and looks.** A region's map is saved with the look chosen at the time,
+  and the list says which one. Offline, if the chosen look isn't one a region was saved
+  with, the map switches to the saved one (the Layers sheet says so) and switches back once
+  the server is reachable. *Update* re-saves a region with the current look.
 - **Offline.** When the server can't be reached (no connection, not an HTTP error), the
   map, search, category chips and place details answer from the saved regions, with a small
   "Offline: saved regions only" banner. Signing out, or connecting a different server,
@@ -199,8 +223,7 @@ they or a friend run.
 - **My lists.** Everybody keeps lists of places for themselves (Homes, Work places, Want to
   go, Been there, and their own). *Save* on a place, or on an address or dropped pin (with an
   optional name such as "Mum's"), opens all lists as toggles, an edit for the note, date and
-  own name on each, and *New list* (name and one emoji). The bookmarks button by the search
-  bar opens the lists: counts, what is on each (a tap goes to it on the map), edit, move,
+  own name on each, and *New list* (name and one emoji). *Saved* opens the lists: counts, what is on each (a tap goes to it on the map), edit, move,
   remove with *Undo*, rename and icon, delete (not for the four fixed lists), and *Add an
   address* (address search or the phone's position) on Homes and Work places. On the map,
   saved things wear their first list's emoji on a white badge above the places, with their
@@ -319,15 +342,21 @@ app/src/main/java/app/openplaces/
   data/SettingsStore.kt   app-private SharedPreferences
   ui/MainViewModel.kt     app state; debounced place loading; update download
   ui/PlacesMap.kt         MapLibre MapView in Compose: place markers, taps, overlays, location
-  ui/MainScreen.kt        search bar, chips, results, banners, empty and error states
-  ui/PlaceSheet.kt        place details bottom sheet
-  ui/SettingsScreen.kt    server, token, test connection, sign out
+  ui/MainScreen.kt        Explore: search bar, chips, results, map or list, Layers, banners
+  ui/PlaceSheet.kt        place details
+  ui/Design.kt            shared pieces: detail sheet, header, actions, kind icons, swatches
+  ui/PlacesList.kt        the list of places in view, its sort and filter chips, view switch
+  ui/Theme.kt             themes, colours, high contrast; ui/Palettes.kt is generated
+  ui/SettingsScreen.kt    server, token, test connection, appearance, sign out
   ui/RegionsModel.kt      regions list, live progress over /events, save / update / remove
   ui/RegionsScreen.kt     "Download regions" list
   ui/AddRegionScreen.kt   frame an area on a map and ask the server to collect it
   ui/MapTiles.kt          MapLibre offline map downloads
   ui/MapOverlays.kt       the interface optional overlay layers implement (docs/LAYERS.md)
-  data/PlaceMarkers.kt    marker kinds and colours, ranking, tap selection, base map choices
+  data/PlaceMarkers.kt    marker kinds and colours, ranking, tap selection
+  data/Looks.kt           the looks of the map from /config, Automatic, offline choice
+  data/Appearance.kt      theme, colour and high-contrast choices
+  data/PlaceViews.kt      map / list views, sorting and the 4+ stars filter
   data/OsmText.kt         wording for OpenStreetMap details and its credit
   data/Mesh.kt            Meshtastic grouping, thinning, labels, precision circle
   data/Uploads.kt         the resumable upload (pieces, resume, back-off) and photo sizing
@@ -347,7 +376,7 @@ app/src/main/java/app/openplaces/
   ui/AddressViews.kt      address rows and the address sheet
   ui/ListsModel.kt        lists: loading, the offline copy, changes and what went wrong
   ui/ListsViews.kt        the Save sheet, entry editor, new list form
-  ui/ListsScreen.kt       "My lists" and one list's entries; "Add an address"
+  ui/ListsScreen.kt       Saved: the lists and one list's entries; "Add an address"
   ui/Location.kt          one position, or positions while in front
   ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
                           traffic, notes-and-photos rings, Meshtastic nodes, shared bikes,

@@ -1,11 +1,8 @@
 package app.openplaces
 
-import app.openplaces.data.BaseMaps
 import app.openplaces.data.TransitFeed
 import app.openplaces.data.TransitText
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CreditsTest {
@@ -28,14 +25,5 @@ class CreditsTest {
             ),
             TransitText.agencies(feeds),
         )
-    }
-
-    @Test fun darkOrLightBaseMap() {
-        assertTrue(BaseMaps.isDark("https://tiles.openfreemap.org/styles/dark"))
-        assertTrue(BaseMaps.isDark("https://tiles.example.org/styles/night-mode/style.json".replace("/style.json", "")))
-        assertFalse(BaseMaps.isDark("https://tiles.openfreemap.org/styles/liberty"))
-        assertFalse(BaseMaps.isDark("https://tiles.openfreemap.org/styles/positron"))
-        // only the style's own name counts, not the host
-        assertFalse(BaseMaps.isDark("https://darkmaps.example.org/styles/bright"))
     }
 }

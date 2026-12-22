@@ -98,7 +98,22 @@ import app.openplaces.data.Saved
 import app.openplaces.data.SavedPlaces
 import androidx.compose.material.icons.filled.Bookmarks
 import app.openplaces.data.TransitLine
-import app.openplaces.data.BaseMaps
+import app.openplaces.data.Looks
+import app.openplaces.data.PlaceViews
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import app.openplaces.data.AddressResult
 import app.openplaces.data.AddressText
 import app.openplaces.data.PlaceLinksText
@@ -111,8 +126,12 @@ import androidx.compose.ui.text.withLink
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
+/**
+ * Explore (and Directions, which is the same map with the directions panel): the map, or the
+ * places as a list, or ([wide], from 840 dp) both with the list beside the map. Details open over it; Back closes them.
+ */
 @Composable
-fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () -> Unit) {
+fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onDetailClosed: () -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -161,42 +180,14 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.followMapEvents() }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        PlacesMap(
-            styleUrl = vm.styleUrl,
-            initialCamera = vm.initialCamera,
-            places = vm.shownPlaces,
-            found = vm.foundIds,
-            selectedId = vm.sheet?.summary?.id,
-            overlays = vm.overlays,
-            overlaysOn = shownLayers,
-            cameraCommands = vm.cameraCommands,
-            handle = mapHandle,
-            onCameraIdle = vm::onCameraIdle,
-            onTap = vm::onMapTap,
-            onPick = { lat, lon, placeId -> d.pick(lat, lon, placeId) },
-            onLongPress = { lat, lon -> if (vm.addressesOn && d.following == null) vm.addressAt(lat, lon) },
-            onEmptyTap = vm::onEmptyTap,
-            onBaseCredits = { vm.baseCredits = it },
-            modifier = Modifier.fillMaxSize(),
-        )
+    val detailOpen = vm.sheet != null || vm.addressSheet != null || vm.transitOverlay.showing
+    val view = if (directionsShown) PlaceViews.View.MAP else PlaceViews.shown(vm.placesView, wide)
+    val darkMap = vm.look.dark
 
-        val darkMap = BaseMaps.isDark(vm.styleUrl)
-        // A soft scrim in the map's tone, so status bar icons stay readable over map labels.
-        val tone = if (darkMap) Color.Black else Color.White
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp)
-                .background(Brush.verticalGradient(listOf(tone.copy(alpha = 0.82f), tone.copy(alpha = 0.55f), tone.copy(alpha = 0f)))),
-        )
-        if (d.following != null) {
-            FollowView(vm)
-        } else MapChromeTheme(darkMap) { Column(
-            Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+    // The search bar with what belongs under it: results, or the chips, and the banners.
+    val chrome: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!directionsShown) SearchField(
@@ -210,8 +201,6 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
                     if (vm.addressLikely && first != null && vm.searchResults == null) vm.openAddress(first) else vm.search()
                 },
                 onClear = vm::clearSearch,
-                onOpenSettings = onOpenSettings,
-                onOpenLists = if (vm.lists.supported && vm.server != null) onOpenLists else null,
             )
             if (directionsShown) {
                 if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
@@ -245,8 +234,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
                         vm.openPlace(it, flyTo = true)
                     },
                 )
-            } else if (vm.categories.isNotEmpty()) {
-                CategoryChips(vm)
+            } else if (vm.connection is Connection.Connected || vm.hasOfflineData) {
+                FilterRow(vm, showSort = view != PlaceViews.View.MAP)
             }
             UpdateBanner(vm)
             vm.overlays.filter { shownLayers[it.id] == true }.mapNotNull { it.note }.forEach { MapHint(it) }
@@ -256,83 +245,62 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
             } else {
                 ConnectionCard(vm.connection, vm.server?.host, onOpenSettings = onOpenSettings, onRetry = vm::refreshConfig)
             }
-        } }
+        }
+    }
 
-        Column(
+    val mapArea: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) {
+        PlacesMap(
+            look = vm.look,
+            initialCamera = vm.initialCamera,
+            places = vm.shownPlaces,
+            found = vm.foundIds,
+            selectedId = vm.sheet?.summary?.id,
+            overlays = vm.overlays,
+            overlaysOn = shownLayers,
+            cameraCommands = vm.cameraCommands,
+            handle = mapHandle,
+            onCameraIdle = vm::onCameraIdle,
+            onTap = vm::onMapTap,
+            onPick = { lat, lon, placeId -> d.pick(lat, lon, placeId) },
+            onLongPress = { lat, lon -> if (vm.addressesOn && d.following == null) vm.addressAt(lat, lon) },
+            onEmptyTap = vm::onEmptyTap,
+            onBaseCredits = { vm.baseCredits = it },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // A soft scrim in the map's tone, so status bar icons stay readable over map labels.
+        val tone = if (darkMap) Color.Black else Color.White
+        Box(
             Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                // A free spot: clear of the ⓘ on the left and the buttons on the right.
-                .padding(bottom = 32.dp, start = 56.dp, end = 80.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Quiet: the best-known places are already on the map.
-            if (vm.truncated) MapHint("Zoom in to see more places")
-            if (vm.loadingPlaces) {
-                Spacer(Modifier.size(6.dp))
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            }
-        }
-
-        // Every credit (base map, places, layers, routes) behind one small ⓘ, collapsed.
-        Surface(
-            shape = CircleShape,
-            color = Color.White.copy(alpha = 0.85f),
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 8.dp, bottom = 28.dp)
-                .size(40.dp),
-        ) {
-            IconButton(onClick = { showCredits = true }) {
-                Icon(Icons.Outlined.Info, contentDescription = "Map data and credits", tint = Color(0xFF374151))
-            }
-        }
-
-        MapChromeTheme(darkMap) {
-        // Only when there is a choice to make: no empty Layers sheet.
-        if (!directionsShown && (vm.baseMapOptions.size > 1 || vm.overlays.any { it.listed && it.available })) {
-            SmallFloatingActionButton(
-                onClick = { showLayers = true },
-                containerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 100.dp),
-            ) {
-                Icon(Icons.Filled.Layers, contentDescription = "Layers")
-            }
-        }
-
-        if (!directionsShown && d.available) {
-            SmallFloatingActionButton(
-                onClick = { vm.openDirections(null) },
-                containerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 20.dp, bottom = 152.dp),
-            ) {
-                Icon(Icons.Filled.Directions, contentDescription = "Directions")
-            }
-        }
-
-        if (!directionsShown) FloatingActionButton(
-            onClick = {
-                if (hasLocationPermission(context)) {
-                    showLocation()
-                } else {
-                    permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                .fillMaxWidth()
+                .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp)
+                .background(Brush.verticalGradient(listOf(tone.copy(alpha = 0.82f), tone.copy(alpha = 0.55f), tone.copy(alpha = 0f)))),
+        )
+        if (d.following != null) {
+            FollowView(vm)
+        } else if (view == PlaceViews.View.LIST && !detailOpen) {
+            // The list of what the map shows; the map stays underneath, so it keeps its place.
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column {
+                    chrome()
+                    PlacesList(vm, Modifier.weight(1f)) { focus.clearFocus(); vm.openPlace(it, flyTo = true) }
                 }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 32.dp),
-        ) {
-            Icon(Icons.Filled.MyLocation, contentDescription = "Show my location")
+            }
+        } else {
+            MapChromeTheme(darkMap) { chrome() }
         }
+
+        if (d.following == null && !(view == PlaceViews.View.LIST && !detailOpen)) MapButtons(
+            vm, darkMap, showLayersButton = !directionsShown && (vm.looks.size > 1 || vm.overlays.any { it.listed && it.available }),
+            showViews = !directionsShown, wide = wide,
+            onLayers = { showLayers = true }, onCredits = { showCredits = true },
+            onLocate = {
+                if (hasLocationPermission(context)) showLocation()
+                else permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+        )
+        if (view == PlaceViews.View.LIST && !detailOpen && d.following == null) {
+            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp)) { ViewSwitch(vm, wide) }
         }
 
         if (d.following != null) {
@@ -341,6 +309,20 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
             DirectionsPanel(vm, onLocate = { i -> locateIndex = i; askToLocate() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
+        // Details over the map, which stays usable above them.
+        vm.sheet?.let { sheet ->
+            PlaceDetailsSheet(
+                sheet = sheet, onDismiss = { vm.closeSheet(); onDetailClosed() }, onRetry = { vm.retryDetails() },
+                onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
+                saved = if (vm.lists.supported && vm.server != null) SavedPlaces.at(vm.lists.lists, vm.saveTarget(sheet.summary)).isNotEmpty() else null,
+                onSave = { vm.lists.startSave(vm.saveTarget(sheet.summary)) },
+            ) {
+                contributionItems(vm, sheet)
+            }
+        }
+        AddressSheetView(vm, onDismiss = { vm.closeAddress(); onDetailClosed() })
+        vm.overlays.forEach { it.Content() }
+
         SnackbarHost(
             snackbar,
             Modifier
@@ -348,22 +330,22 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
                 .navigationBarsPadding()
                 .padding(bottom = 96.dp),
         )
-    }
+    } }
 
-    vm.sheet?.let { sheet ->
-        PlaceDetailsSheet(
-            sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() },
-            onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
-            saved = if (vm.lists.supported && vm.server != null) SavedPlaces.at(vm.lists.lists, vm.saveTarget(sheet.summary)).isNotEmpty() else null,
-            onSave = { vm.lists.startSave(vm.saveTarget(sheet.summary)) },
-        ) {
-            contributionItems(vm, sheet)
+    if (wide && view == PlaceViews.View.SPLIT && d.following == null) {
+        Row(Modifier.fillMaxSize()) {
+            Surface(Modifier.width(380.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.statusBarsPadding()) {
+                    Text("In view", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
+                    PlacesList(vm, Modifier.weight(1f)) { focus.clearFocus(); vm.openPlace(it, flyTo = true) }
+                }
+            }
+            VerticalDivider()
+            Box(Modifier.weight(1f).fillMaxHeight()) { mapArea() }
         }
+    } else {
+        mapArea()
     }
-
-    vm.overlays.forEach { it.Content() }
-
-    AddressSheetView(vm)
 
     SaveSheet(vm.lists)
 
@@ -371,6 +353,58 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () ->
 
     if (showLayers) LayersSheet(vm, onDismiss = { showLayers = false })
     if (showCredits) CreditsSheet(vm, shownLayers, directionsShown, onDismiss = { showCredits = false })
+}
+
+/** The buttons on the map: credits (left), the view switch (middle), layers and my location (right). */
+@Composable
+private fun BoxScope.MapButtons(
+    vm: MainViewModel,
+    darkMap: Boolean,
+    showLayersButton: Boolean,
+    showViews: Boolean,
+    wide: Boolean,
+    onLayers: () -> Unit,
+    onCredits: () -> Unit,
+    onLocate: () -> Unit,
+) {
+    MapChromeTheme(darkMap) {
+        // Every credit (base map, places, layers, routes) behind one small ⓘ.
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, bottom = 20.dp).size(48.dp),
+        ) {
+            IconButton(onClick = onCredits) {
+                Icon(Icons.Outlined.Info, contentDescription = "Map data and credits", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp, start = 72.dp, end = 88.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Quiet: the best-known places are already on the map.
+            if (vm.truncated) MapHint("Zoom in to see more places")
+            if (vm.loadingPlaces) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (showViews && (vm.connection is Connection.Connected || vm.hasOfflineData)) ViewSwitch(vm, wide)
+        }
+        Column(
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (showLayersButton) {
+                FloatingActionButton(
+                    onClick = onLayers, shape = RoundedCornerShape(16.dp), modifier = Modifier.size(48.dp),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface,
+                ) { Icon(Icons.Rounded.Layers, contentDescription = "Layers and look of the map") }
+            }
+            if (!vm.directions.open) FloatingActionButton(onClick = onLocate) {
+                Icon(Icons.Rounded.MyLocation, contentDescription = "Show my location")
+            }
+        }
+    }
 }
 
 /** Every credit and link of what the map shows, grouped, in one sheet (the ⓘ button). */
@@ -432,8 +466,7 @@ private fun PlaceChooser(places: List<PlaceSummary>, onPick: (PlaceSummary) -> U
         )
         LazyColumn(Modifier.padding(bottom = 24.dp)) {
             items(places, key = { it.id }) { p ->
-                ResultRow(p, onClick = { onPick(p) })
-                HorizontalDivider()
+                PlaceRow(p, null, onClick = { onPick(p) })
             }
         }
     }
@@ -444,38 +477,38 @@ private fun PlaceChooser(places: List<PlaceSummary>, onPick: (PlaceSummary) -> U
 @Composable
 private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val options = vm.baseMapOptions
-            if (options.size > 1) {
-                Text("Base map", style = MaterialTheme.typography.titleMedium)
-                options.forEach { o ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { vm.chooseBaseMap(o.id) }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = vm.baseMap == o.id, onClick = { vm.chooseBaseMap(o.id) })
-                        Text(o.id.label, style = MaterialTheme.typography.bodyLarge)
-                    }
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            // The look of the map first, as pictures with names (docs/DESIGN.md).
+            Text("Look of the map", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.selectableGroup()) {
+                item(key = Looks.AUTO) {
+                    LookSwatch(Looks.AUTO, "Automatic", vm.lookChoice == Looks.AUTO || vm.looks.none { it.id == vm.lookChoice }) { vm.chooseLook(Looks.AUTO) }
                 }
-                if (vm.hasOfflineData) {
-                    Text(
-                        if (vm.showingSavedStyle) {
-                            "Offline: showing the map your regions were saved with. Your choice comes back once the server is reachable."
-                        } else {
-                            "Saved regions keep the map they were saved with. Offline, the app shows that one; tap Update on a region to save it with this base map."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                items(vm.looks, key = { it.id }) { l -> LookSwatch(l.id, l.name, vm.lookChoice == l.id) { vm.chooseLook(l.id) } }
             }
+            Text(
+                when {
+                    vm.showingSavedStyle -> "Offline: showing the map your regions were saved with. Your choice comes back once the server is reachable."
+                    vm.hasOfflineData -> "Saved regions keep the look they were saved with; tap Update on a region to save it with this one."
+                    else -> "Automatic is ${vm.looks.firstOrNull { it.id == Looks.STANDARD }?.name ?: "Standard"} by day" +
+                        (if (vm.looks.any { it.id == Looks.DARK }) " and Dark in the dark theme." else ".")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (vm.overlays.any { it.listed && it.available }) {
-                Text("On top", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                Text("On top", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp).semantics { heading() })
                 vm.overlays.filter { it.listed && it.available }.forEach { layer ->
                     val on = vm.overlaysOn[layer.id] ?: layer.defaultOn
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = on, role = Role.Switch) { vm.setOverlay(layer.id, it) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(layer.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                        Switch(checked = on, onCheckedChange = { vm.setOverlay(layer.id, it) })
+                        Switch(checked = on, onCheckedChange = null)
                     }
                     if (on) Box(Modifier.padding(start = 8.dp, bottom = 6.dp)) { layer.Legend() }
                 }
@@ -513,6 +546,7 @@ private fun locationEnabled(context: Context): Boolean {
     return LocationManagerCompat.isLocationEnabled(lm)
 }
 
+/** The search bar: 56 dp, full corners; results come while typing, Enter takes the first. */
 @Composable
 private fun SearchField(
     query: String,
@@ -520,26 +554,17 @@ private fun SearchField(
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
-    onOpenSettings: () -> Unit,
-    /** The user's own lists; null when the server has none. */
-    onOpenLists: (() -> Unit)?,
 ) {
-    Surface(shape = RoundedCornerShape(28.dp), shadowElevation = 4.dp, tonalElevation = 2.dp) {
+    Surface(shape = CircleShape, shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
         TextField(
             value = query,
             onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(placeholder) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
-                Row {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = onClear) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
-                    }
-                    if (onOpenLists != null) IconButton(onClick = onOpenLists) { Icon(Icons.Filled.Bookmarks, contentDescription = "My lists") }
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-                }
+                if (query.isNotEmpty()) IconButton(onClick = onClear) { Icon(Icons.Rounded.Close, contentDescription = "Clear search") }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
@@ -550,21 +575,6 @@ private fun SearchField(
                 unfocusedIndicatorColor = Color.Transparent,
             ),
         )
-    }
-}
-
-@Composable
-private fun CategoryChips(vm: MainViewModel) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 2.dp)) {
-        items(vm.categories, key = { it.name }) { c ->
-            FilterChip(
-                selected = vm.selectedCategory == c.name,
-                onClick = { vm.selectCategory(c.name) },
-                label = { Text(c.name) },
-                colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = FilterChipDefaults.filterChipElevation(elevation = 2.dp),
-            )
-        }
     }
 }
 
@@ -613,8 +623,7 @@ private fun SearchResults(
                     // Addresses first when the text reads like one; else one or two after the places.
                     if (addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
                     items(places, key = { it.id }) { p ->
-                        ResultRow(p, onClick = { onPick(p) })
-                        HorizontalDivider()
+                        PlaceRow(p, null, onClick = { onPick(p) })
                     }
                     if (!addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
                 }
@@ -670,35 +679,6 @@ private fun OfflineBanner(onRetry: () -> Unit) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Offline: saved regions only", style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onRetry) { Text("Retry") }
-        }
-    }
-}
-
-@Composable
-private fun ResultRow(p: PlaceSummary, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (p.thumbnail != null) {
-            AsyncImage(
-                model = p.thumbnail,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
-            )
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val meta = listOfNotNull(ratingText(p.rating, p.reviewCount), p.category, p.priceRange).joinToString(" · ")
-            if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            p.address?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
         }
     }
 }
@@ -777,11 +757,13 @@ private fun ConnectionCard(connection: Connection, host: String?, onOpenSettings
             return
         }
         Connection.NotConfigured -> Triple(
-            "No server connected",
-            "OpenPlaces shows places from a server you or a friend run. Open that server's web portal, " +
-                "choose \u201cConnect a phone\u201d, and open the link (or scan its QR code) on this phone. " +
-                "You can also type the address and token in Settings.",
-            "Settings" to onOpenSettings,
+            "Welcome to OpenPlaces",
+            "It shows places from a server you or a friend run.\n" +
+                "1. On that server's web portal, choose \u201cConnect a phone\u201d and open the link (or scan its QR code) on this phone. " +
+                "Or type its address and token in Settings.\n" +
+                "2. If you like, tap the location button to see where you are.\n" +
+                "3. Search, or tap a place on the map.",
+            "Open Settings" to onOpenSettings,
         )
         Connection.Unauthorized -> Triple(
             "Token not accepted",

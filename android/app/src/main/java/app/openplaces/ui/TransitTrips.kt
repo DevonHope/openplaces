@@ -211,10 +211,10 @@ private fun RideBlock(vm: MainViewModel, l: Leg, stays: Boolean) {
             )
             ride.alerts.forEach { a ->
                 var open by remember { mutableStateOf(false) }
-                Column(Modifier.fillMaxWidth().background(Color(0xFFFEF3C7), RoundedCornerShape(6.dp)).clickable { open = !open }.padding(6.dp)) {
-                    Text("\u26a0 ${a.title}", style = MaterialTheme.typography.bodySmall, color = Color(0xFF1F2937))
+                Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(8.dp)) {
+                    Text("\u26a0 ${a.title}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
                     if (open) {
-                        a.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color(0xFF1F2937)) }
+                        a.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer) }
                         a.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
                             val context = LocalContext.current
                             Text("More", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
@@ -239,7 +239,7 @@ private fun Call(vm: MainViewModel, feed: String, c: RideCall, extra: String?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             TransitText.clock(c.expected ?: c.planned), modifier = Modifier.width(48.dp),
-            color = if (c.expected != null) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurface,
+            color = if (c.expected != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
         )
         Column(Modifier.weight(1f)) {
@@ -272,11 +272,6 @@ private fun WalkBlock(vm: MainViewModel, l: Leg, last: Boolean, far: (Double) ->
     }
 }
 
-@Composable
-private fun Notice(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = Color(0xFF1F2937),
-        modifier = Modifier.fillMaxWidth().background(Color(0xFFFEF3C7), RoundedCornerShape(8.dp)).padding(8.dp))
-}
 
 private fun dayLabel(isoDate: String): String = runCatching {
     LocalDate.parse(isoDate).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefault()))

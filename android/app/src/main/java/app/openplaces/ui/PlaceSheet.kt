@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,7 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Directions
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
@@ -85,118 +91,77 @@ private fun shortDate(iso: String): String = runCatching {
     DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()).format(Instant.parse(iso))
 }.getOrDefault(iso)
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** A place's details over the map: header, actions, then sections (docs/DESIGN.md). */
 @Composable
 fun PlaceDetailsSheet(
     sheet: PlaceSheet,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
-    /** Our directions to the place; null when the server has none (then only "Open in…"). */
-    onDirections: ((PlaceSummary) -> Unit)? = null,
+    /** Our directions to the place; null when the server has none (then another app's). */
+    onDirections: ((PlaceSummary) -> Unit)?,
     /** On any of the user's lists; null when the server has no lists. */
-    saved: Boolean? = null,
-    onSave: () -> Unit = {},
+    saved: Boolean?,
+    onSave: () -> Unit,
     extra: LazyListScope.() -> Unit = {},
 ) {
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
-        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
-            item { Header(sheet.summary, sheet.place) }
-            item { Actions(sheet.summary, sheet.place, onDirections, saved, onSave) }
-            val place = sheet.place
-            when {
-                place != null -> details(place)
-                sheet.error != null -> item {
-                    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(sheet.error, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = onRetry) { Text("Try again") }
-                    }
-                }
-                else -> item {
-                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    DetailSheet(onDismiss = onDismiss) {
+        item { Header(sheet.summary, sheet.place) }
+        item { Actions(sheet.summary, sheet.place, onDirections, saved, onSave) }
+        val place = sheet.place
+        when {
+            place != null -> details(place)
+            sheet.error != null -> item {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(sheet.error, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onRetry) { Text("Try again") }
                 }
             }
-            extra()
-            place?.let { p -> item { Footer(p) } }
+            else -> item {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            }
         }
+        extra()
+        place?.let { p -> item { Footer(p) } }
     }
 }
 
 @Composable
 private fun Header(s: PlaceSummary, place: Place?) {
-    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(s.name, style = MaterialTheme.typography.headlineSmall)
-        val category = place?.categories?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: s.category
-        val meta = listOfNotNull(category, s.priceRange).joinToString(" · ")
-        if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        ratingText(s.rating, s.reviewCount)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
-        s.address?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-        // Free text from the source (often a tagline): never shown as live open/closed state.
-        place?.status?.takeIf { it.isNotBlank() }?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    val category = place?.categories?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: s.category
+    DetailHeader(
+        title = s.name,
+        lines = listOfNotNull(
+            listOfNotNull(ratingText(s.rating, s.reviewCount), category, s.priceRange).joinToString(" \u00b7 "),
+            s.address,
+        ),
+        leading = { KindIcon(s.category) },
+    )
+    // Free text from the source (often a tagline): never shown as live open/closed state.
+    place?.status?.takeIf { it.isNotBlank() }?.let {
+        Text(it, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 68.dp, end = 16.dp, top = 2.dp))
     }
 }
 
+/** Directions, Save, Call, Website, Share, then handing the trip to another app. */
 @Composable
 private fun Actions(s: PlaceSummary, place: Place?, onDirections: ((PlaceSummary) -> Unit)?, saved: Boolean?, onSave: () -> Unit) {
     val context = LocalContext.current
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (onDirections != null) {
-            item {
-                Button(onClick = { onDirections(s) }) {
-                    Icon(Icons.Filled.Directions, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Directions")
-                }
-            }
-        }
-        if (saved != null) item { SaveButton(saved, onSave) }
-        // Hand the trip to another navigation app (the main way when the server has no directions).
-        item {
-            val open: @Composable () -> Unit = {
-                Icon(Icons.Filled.Directions, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (onDirections != null) "Open in…" else "Directions")
-            }
-            if (onDirections != null) OutlinedButton(onClick = { Intents.directions(context, s.lat, s.lon, s.name) }) { open() }
-            else Button(onClick = { Intents.directions(context, s.lat, s.lon, s.name) }) { open() }
-        }
-        item {
-            OutlinedButton(onClick = { Intents.share(context, s.name, s.address, s.lat, s.lon) }) {
-                Icon(Icons.Filled.Share, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Share")
-            }
-        }
-        place?.phone?.takeIf { it.isNotBlank() }?.let { phone ->
-            item {
-                OutlinedButton(onClick = { Intents.dial(context, phone) }) {
-                    Icon(Icons.Filled.Phone, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Call")
-                }
-            }
-        }
-        place?.website?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { site ->
-            item {
-                OutlinedButton(onClick = { Intents.openWeb(context, site) }) {
-                    Icon(Icons.Filled.Language, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Website")
-                }
-            }
-        }
-    }
+    val elsewhere = { Intents.directions(context, s.lat, s.lon, s.name) }
+    DetailActions(buildList {
+        add(DetailAction("Directions", Icons.Rounded.Directions) { if (onDirections != null) onDirections(s) else elsewhere() })
+        if (saved != null) add(DetailAction(if (saved) "Saved" else "Save", if (saved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder, onSave))
+        place?.phone?.takeIf { it.isNotBlank() }?.let { phone -> add(DetailAction("Call", Icons.Rounded.Phone) { Intents.dial(context, phone) }) }
+        place?.website?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { site -> add(DetailAction("Website", Icons.Rounded.Language) { Intents.openWeb(context, site) }) }
+        add(DetailAction("Share", Icons.Rounded.Share) { Intents.share(context, s.name, s.address, s.lat, s.lon) })
+        if (onDirections != null) add(DetailAction("Open in\u2026", Icons.AutoMirrored.Rounded.OpenInNew, elsewhere))
+    })
 }
 
 private fun LazyListScope.details(p: Place) {
     val photos = p.images.map { it.url }.ifEmpty { listOfNotNull(p.thumbnail) }.filter { PlaceLinksText.isWebUrl(it) }
     if (photos.isNotEmpty()) item {
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(photos) { url ->
                 AsyncImage(
                     model = url,
@@ -298,10 +263,11 @@ private fun Contacts(p: Place) {
                 Modifier
                     .fillMaxWidth()
                     .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(16.dp))
                 Text(
                     text,
@@ -317,22 +283,17 @@ private fun Contacts(p: Place) {
 }
 
 @Composable
-private fun SectionTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp))
-}
-
-@Composable
 private fun Section(title: String?, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         if (title != null) SectionTitle(title) else Spacer(Modifier.height(12.dp))
-        Column(Modifier.padding(horizontal = 20.dp)) { content() }
+        Column(Modifier.padding(horizontal = 16.dp)) { content() }
     }
 }
 
 @Composable
 private fun ReviewItem(r: Review) {
     var expanded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (PlaceLinksText.isWebUrl(r.authorPhoto)) {
                 AsyncImage(
@@ -433,7 +394,7 @@ private fun OsmSection(p: Place, osm: OsmInfo) {
 @Composable
 private fun Footer(p: Place) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         p.owner?.name?.takeIf { it.isNotBlank() }?.let { name ->
             Text(
                 "Owner: $name",
@@ -449,15 +410,5 @@ private fun Footer(p: Place) {
             )
         }
         p.updatedAt?.let { Text("Updated ${shortDate(it)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
-}
-
-/** "Save" (or "Saved", when on any list): opens the lists to put it on. */
-@Composable
-fun SaveButton(saved: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick) {
-        Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = null, Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(if (saved) "Saved" else "Save")
     }
 }

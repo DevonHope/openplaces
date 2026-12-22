@@ -1,6 +1,5 @@
 package app.openplaces
 
-import app.openplaces.data.BaseMaps
 import app.openplaces.data.PlaceMarkers
 import app.openplaces.data.PlaceSummary
 import app.openplaces.data.TapSelection
@@ -107,40 +106,5 @@ class TapSelectionTest {
 
     @Test fun distance() {
         assertEquals(5f, TapSelection.distance(0f, 0f, 3f, 4f), 0f)
-    }
-}
-
-class BaseMapsTest {
-    private val ofm = "https://tiles.openfreemap.org/styles/liberty"
-
-    @Test fun offersPlainAndDarkWithAnOpenFreeMapStyle() {
-        val opts = BaseMaps.options(ofm)
-        assertEquals(listOf(BaseMaps.Id.PLAIN, BaseMaps.Id.DETAILED, BaseMaps.Id.DARK), opts.map { it.id })
-        assertEquals("https://tiles.openfreemap.org/styles/positron", opts[0].url)
-        assertEquals(ofm, opts[1].url)
-        assertEquals("https://tiles.openfreemap.org/styles/dark", opts[2].url)
-    }
-
-    @Test fun onlyTheServersStyleElsewhere() {
-        for (url in listOf("https://tiles.example.org/styles/liberty", "https://maps.example.com/style.json", "not a url", "https://tiles.openfreemap.org/other.json")) {
-            val opts = BaseMaps.options(url)
-            assertEquals(url, listOf(BaseMaps.Id.DETAILED), opts.map { it.id })
-            assertEquals(url, opts.single().url)
-        }
-    }
-
-    @Test fun resolveFallsBackToDetailed() {
-        assertEquals("https://tiles.openfreemap.org/styles/dark", BaseMaps.resolve(ofm, BaseMaps.Id.DARK).url)
-        assertEquals("https://maps.example.com/style.json", BaseMaps.resolve("https://maps.example.com/style.json", BaseMaps.Id.DARK).url)
-        assertEquals(ofm, BaseMaps.resolve(ofm, null).url)
-    }
-
-    @Test fun offlineUsesASavedStyle() {
-        val plain = "https://tiles.openfreemap.org/styles/positron"
-        val dark = "https://tiles.openfreemap.org/styles/dark"
-        assertEquals(plain, BaseMaps.offlineStyle(plain, listOf(dark, plain)))
-        assertEquals(dark, BaseMaps.offlineStyle(ofm, listOf(dark, plain)))
-        assertEquals(ofm, BaseMaps.offlineStyle(ofm, listOf(null)))
-        assertEquals(ofm, BaseMaps.offlineStyle(ofm, emptyList()))
     }
 }

@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -85,7 +85,7 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Download regions") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
             )
         },
         floatingActionButton = {
@@ -116,7 +116,7 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
                     error = model.saveErrors[row.id],
                     canSave = vm.server != null && row.server != null,
                     onSave = { row.server?.let(model::save) },
-                    baseMapLabel = { url -> vm.baseMapOptions.firstOrNull { it.url == url }?.id?.label },
+                    baseMapLabel = { url -> app.openplaces.data.Looks.nameOf(vm.looks, url) },
                     onRemove = { removing = row.id },
                 )
             }

@@ -5,6 +5,19 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Directions
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Share
+import app.openplaces.data.PlaceMarkers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -46,10 +59,11 @@ import java.util.Locale
 @Composable
 fun AddressRow(a: AddressResult, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Filled.Place, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(24.dp))
+        // The colour of a found place's marker on the map.
+        Icon(Icons.Rounded.Place, contentDescription = null, tint = Color(android.graphics.Color.parseColor(PlaceMarkers.KINDS.first { it.id == "found" }.color)), modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -65,68 +79,59 @@ fun AddressCreditsBrief(credits: List<AddressCredit>) {
     if (credits.isEmpty()) return
     Text(
         "Addresses: " + credits.joinToString(", ") { it.name },
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
     )
 }
 
-/** The small sheet of an address or a spot: label, accuracy, Directions, places here, share, copy, credits. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/** The sheet of an address or a spot: header, actions, places right there, credits. */
 @Composable
-fun AddressSheetView(vm: MainViewModel) {
+fun AddressSheetView(vm: MainViewModel, onDismiss: () -> Unit) {
     val s = vm.addressSheet ?: return
     val context = LocalContext.current
     val server = vm.server?.serverUrl
-    ModalBottomSheet(onDismissRequest = vm::closeAddress) {
-        LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            item {
-                Text(s.title, style = MaterialTheme.typography.headlineSmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (s.loading) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(s.detail, style = MaterialTheme.typography.bodyMedium)
+    DetailSheet(onDismiss = onDismiss) {
+        item {
+            DetailHeader(s.title, listOfNotNull(s.detail.takeIf { !s.loading }, s.note), leading = {
+                Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = Alignment.Center) {
+                    if (s.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
                 }
-                s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (vm.directions.available) Button(onClick = { vm.directionsToAddress(s) }) { Text("Directions") }
-                    if (vm.lists.supported && vm.server != null && !s.loading) {
-                        val target = vm.saveTarget(s)
-                        SaveButton(SavedPlaces.at(vm.lists.lists, target).isNotEmpty()) { vm.lists.startSave(target) }
-                    }
-                    OutlinedButton(onClick = { share(context, AddressText.shareText(s, server)) }) { Text("Share") }
-                    OutlinedButton(onClick = { copy(context, "Address", s.label) }) { Text("Copy address") }
-                    if (server != null) OutlinedButton(onClick = { copy(context, "Link", AddressText.shareLink(server, s.lat, s.lon)) }) { Text("Copy link") }
-                }
-            }
-            if (s.spot && !s.loading) {
-                val here = AddressText.placesHere(vm.places, s.lat, s.lon)
-                if (here.isNotEmpty()) {
-                    item { Text("Places here", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-                    items(here, key = { it.id }) { p ->
-                        Column(Modifier.fillMaxWidth().clickable { vm.closeAddress(); vm.openPlace(p, flyTo = false) }.padding(vertical = 8.dp)) {
-                            Text(p.name, style = MaterialTheme.typography.bodyLarge)
-                            p.category?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        }
-                        HorizontalDivider()
-                    }
+            })
+            if (s.loading) Text(s.detail, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 68.dp, end = 16.dp))
+        }
+        item {
+            val saveable = vm.lists.supported && vm.server != null && !s.loading
+            val target = vm.saveTarget(s)
+            val saved = saveable && SavedPlaces.at(vm.lists.lists, target).isNotEmpty()
+            DetailActions(buildList {
+                if (vm.directions.available) add(DetailAction("Directions", Icons.Rounded.Directions) { vm.directionsToAddress(s) })
+                if (saveable) add(DetailAction(if (saved) "Saved" else "Save", if (saved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder) { vm.lists.startSave(target) })
+                add(DetailAction("Share", Icons.Rounded.Share) { share(context, AddressText.shareText(s, server)) })
+                add(DetailAction("Copy address", Icons.Rounded.ContentCopy) { copy(context, "Address", s.label) })
+                if (server != null) add(DetailAction("Copy link", Icons.Rounded.Link) { copy(context, "Link", AddressText.shareLink(server, s.lat, s.lon)) })
+            }, filledFirst = vm.directions.available)
+        }
+        if (s.spot && !s.loading) {
+            val here = AddressText.placesHere(vm.places, s.lat, s.lon)
+            if (here.isNotEmpty()) {
+                item { SectionTitle("Places here") }
+                items(here, key = { it.id }) { p ->
+                    PlaceRow(p, null, onClick = { vm.closeAddress(); vm.openPlace(p, flyTo = false) })
                 }
             }
-            item {
-                Column(Modifier.padding(top = 8.dp, bottom = 32.dp)) {
-                    Text(String.format(Locale.ROOT, "%.6f, %.6f", s.lat, s.lon), style = MaterialTheme.typography.bodySmall)
-                    vm.addressCredits.forEach { c ->
-                        val url = c.url?.takeIf { PlaceLinksText.isWebUrl(it) }
-                        Text(
-                            c.credit ?: c.name, style = MaterialTheme.typography.labelSmall,
-                            color = if (url != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = if (url != null) Modifier.clickable { Intents.openWeb(context, url) } else Modifier,
-                        )
-                    }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(String.format(Locale.ROOT, "%.6f, %.6f", s.lat, s.lon), style = MaterialTheme.typography.bodySmall)
+                vm.addressCredits.forEach { c ->
+                    val url = c.url?.takeIf { PlaceLinksText.isWebUrl(it) }
+                    Text(
+                        c.credit ?: c.name, style = MaterialTheme.typography.bodySmall,
+                        color = if (url != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = if (url != null) Modifier.clickable { Intents.openWeb(context, url) }.heightIn(min = 48.dp) else Modifier,
+                    )
                 }
             }
         }

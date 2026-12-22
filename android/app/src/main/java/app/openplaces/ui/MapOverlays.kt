@@ -78,20 +78,34 @@ class OverlayContext(
     val font: Array<String>,
     /** Map layers go below this one so places stay on top. */
     val below: String,
+    /** Lines of ours go below this one: above every road and building of the base map. */
+    val lines: String,
     val density: Float,
+    /** The look is dark: names of ours need light text. */
+    val dark: Boolean,
 ) {
     fun addBelow(style: Style, layer: Layer) = style.addLayerBelow(layer, below)
 
     fun addOnTop(style: Style, layer: Layer) = style.addLayer(layer)
 
     /**
-     * Where lines that should stay under the base map's names go (bike lanes, traffic): below
-     * the route if there is one, else below the style's first name layer.
+     * Where lines that should stay under the route go (bike lanes, traffic, transit): below the
+     * route if there is one, else where all our lines go.
      */
-    fun underNames(style: Style): String? = style.getLayer("directions-other-edge")?.id
-        ?: style.layers.firstOrNull { it is org.maplibre.android.style.layers.SymbolLayer }?.id
+    fun underNames(style: Style): String = style.getLayer("directions-other-edge")?.id ?: lines
 
     fun setVisible(style: Style, layerIds: List<String>, visible: Boolean) {
         for (id in layerIds) style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))
     }
+}
+
+/**
+ * Where our lines go in a base style with these layers (id, has names or icons): below the
+ * first names after the last road, building or area, so they lie above all of those. Taking
+ * the first names layer instead would hide routes in styles that draw some names between
+ * roads. Null when no names come after the last such layer: then on top.
+ */
+fun linesAnchor(layers: List<Pair<String, Boolean>>): String? {
+    val last = layers.indexOfLast { !it.second }
+    return layers.drop(last + 1).firstOrNull { it.second }?.first
 }

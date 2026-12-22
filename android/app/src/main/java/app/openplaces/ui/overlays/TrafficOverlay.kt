@@ -94,7 +94,7 @@ class TrafficOverlay(
             c.attribution?.let { attribution = it }
         }, c.tileSize))
         val layer = RasterLayer(LAYER, SOURCE).withProperties(PropertyFactory.rasterFadeDuration(0f)).apply { minZoom = c.minZoom }
-        before?.let { style.addLayerBelow(layer, it) } ?: style.addLayer(layer)
+        before?.let { style.addLayerBelow(layer, it) }
     }
 
     @Composable

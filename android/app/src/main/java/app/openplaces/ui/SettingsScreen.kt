@@ -33,6 +33,20 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import app.openplaces.data.Appearance
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,12 +77,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = ::leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-                },
-            )
+            TopAppBar(title = { Text("Settings") })
         },
     ) { padding ->
         Column(
@@ -77,10 +86,10 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
                 .padding(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Server", style = MaterialTheme.typography.titleMedium)
+            Heading("Server")
             Text(
                 "The easiest way: on your OpenPlaces server's web portal choose \u201cConnect a phone\u201d " +
                     "and open the link on this phone. Or copy the address and token here.",
@@ -147,9 +156,12 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
                 is TestResult.Error -> Text(r.message, color = MaterialTheme.colorScheme.error)
             }
 
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            Appearance(vm)
+
             if (vm.server != null || vm.hasOfflineData) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text("Download regions", style = MaterialTheme.typography.titleMedium)
+                Heading("Download regions")
                 Text(
                     "Have your server collect everything in an area you pick, then save it on this phone to use without a connection.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -162,7 +174,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
 
             if (vm.server != null) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Text("Sign out", style = MaterialTheme.typography.titleMedium)
+                Heading("Sign out")
                 Text(
                     "Forgets the server and its token, and deletes every region saved on this phone. " +
                         "To cut the phone off for good, also revoke the token on the web portal.",
@@ -172,7 +184,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            Text("About", style = MaterialTheme.typography.titleMedium)
+            Heading("About")
             Text(
                 "OpenPlaces ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}). Free and open-source software. " +
                     "Tap \u24d8 on the map for the map data credits.",
@@ -201,5 +213,52 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
             },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+}
+
+/** Theme, colour and contrast, kept on the phone (docs/DESIGN.md "Themes"). */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun Appearance(vm: MainViewModel) {
+    val a = vm.appearance
+    val context = LocalContext.current
+    Heading("Appearance")
+    Text("Theme", style = MaterialTheme.typography.labelLarge)
+    val modes = Appearance.ThemeMode.entries
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        modes.forEachIndexed { i, m ->
+            SegmentedButton(
+                selected = a.theme == m, onClick = { vm.changeAppearance(a.copy(theme = m)) },
+                shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+            ) { Text(m.label, maxLines = 1) }
+        }
+    }
+    Text("Colour", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
+    val chosen = a.colourFor(wallpaperAvailable)
+    val dark = vm.darkTheme
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.selectableGroup()) {
+        Appearance.colours(wallpaperAvailable).forEach { c ->
+            val scheme = colorSchemeFor(ThemeChoice(c, false), dark)
+            ColourSwatch(c.label, scheme.primary, scheme.onPrimary, c == chosen) { vm.changeAppearance(a.copy(colour = c)) }
+        }
+    }
+    val high = a.contrast(deviceHighContrast(context))
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = high, role = Role.Switch) { vm.changeAppearance(a.copy(highContrast = it)) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("High contrast", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (a.highContrast == null) "As the phone asks for" else "Your choice",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = high, onCheckedChange = null)
     }
 }

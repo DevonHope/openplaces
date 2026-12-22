@@ -26,13 +26,16 @@ class SettingsStore(context: Context) {
 
     /** Sign out: forget the server, its token and everything learned from it. */
     fun clearServer() = prefs.edit {
-        remove(K_URL); remove(K_TOKEN); remove(K_STYLE)
+        remove(K_URL); remove(K_TOKEN); remove(K_LOOKS); remove(OLD_STYLE)
     }
 
-    /** The server's map style from the last successful /config, so the map draws at once. */
-    var styleUrl: String?
-        get() = prefs.getString(K_STYLE, null)
-        set(v) = prefs.edit { if (v == null) remove(K_STYLE) else putString(K_STYLE, v) }
+    /** The server's looks from the last successful /config, so the map draws at once (also offline). */
+    var looks: List<Look>
+        get() = prefs.getString(K_LOOKS, null)?.let { runCatching { ApiJson.decodeFromString(LOOKS, it) }.getOrNull() }.orEmpty()
+        set(v) = prefs.edit {
+            putString(K_LOOKS, ApiJson.encodeToString(LOOKS, v))
+            remove(OLD_STYLE)
+        }
 
     /** Directions in miles (true) or km (false); null: from the phone's language. */
     var directionsMiles: Boolean?
@@ -55,10 +58,35 @@ class SettingsStore(context: Context) {
         get() = prefs.getStringSet(K_TRANSIT_HIDDEN, emptySet()).orEmpty().toSet()
         set(v) = prefs.edit { putStringSet(K_TRANSIT_HIDDEN, v) }
 
-    /** The chosen base map (BaseMaps.Id name); per device. */
-    var baseMap: String?
-        get() = prefs.getString(K_BASE_MAP, null)
-        set(v) = prefs.edit { if (v == null) remove(K_BASE_MAP) else putString(K_BASE_MAP, v) }
+    /** The chosen look of the map (a look's id, or Looks.AUTO); per device. A base map chosen before looks counts as its look. */
+    var look: String
+        get() = prefs.getString(K_LOOK, null) ?: Looks.fromOldBaseMap(prefs.getString(OLD_BASE_MAP, null)) ?: Looks.AUTO
+        set(v) = prefs.edit { putString(K_LOOK, v); remove(OLD_BASE_MAP) }
+
+    var appearance: Appearance
+        get() = Appearance(
+            theme = Appearance.ThemeMode.entries.firstOrNull { it.name == prefs.getString(K_THEME, null) } ?: Appearance.ThemeMode.AUTO,
+            colour = Appearance.Colour.entries.firstOrNull { it.name == prefs.getString(K_COLOUR, null) },
+            highContrast = if (prefs.contains(K_CONTRAST)) prefs.getBoolean(K_CONTRAST, false) else null,
+        )
+        set(v) = prefs.edit {
+            putString(K_THEME, v.theme.name)
+            if (v.colour == null) remove(K_COLOUR) else putString(K_COLOUR, v.colour.name)
+            if (v.highContrast == null) remove(K_CONTRAST) else putBoolean(K_CONTRAST, v.highContrast)
+        }
+
+    /** Explore's view, the list's order and the "4+ stars" filter. */
+    var placesView: PlaceViews.View
+        get() = PlaceViews.parse(prefs.getString(K_VIEW, null))
+        set(v) = prefs.edit { putString(K_VIEW, v.name) }
+
+    var placesSort: PlaceViews.Sort
+        get() = PlaceViews.parseSort(prefs.getString(K_SORT, null))
+        set(v) = prefs.edit { putString(K_SORT, v.name) }
+
+    var fourPlus: Boolean
+        get() = prefs.getBoolean(K_FOUR_PLUS, false)
+        set(v) = prefs.edit { putBoolean(K_FOUR_PLUS, v) }
 
     /** Overlay layers switched on or off; absent means the layer's default. */
     fun overlays(): Map<String, Boolean> = prefs.all
@@ -88,11 +116,21 @@ class SettingsStore(context: Context) {
     private companion object {
         const val K_URL = "server_url"
         const val K_TOKEN = "token"
-        const val K_STYLE = "style_url"
+        const val K_LOOKS = "looks"
+        const val K_LOOK = "look"
+        const val K_THEME = "theme"
+        const val K_COLOUR = "colour"
+        const val K_CONTRAST = "high_contrast"
+        const val K_VIEW = "places_view"
+        const val K_SORT = "places_sort"
+        const val K_FOUR_PLUS = "four_plus"
+        /** Before 0.11: the style alone (now part of [K_LOOKS]) and the base map (now [K_LOOK]). */
+        const val OLD_STYLE = "style_url"
+        const val OLD_BASE_MAP = "base_map"
+        val LOOKS = kotlinx.serialization.builtins.ListSerializer(Look.serializer())
         const val K_LAT = "camera_lat"
         const val K_LON = "camera_lon"
         const val K_ZOOM = "camera_zoom"
-        const val K_BASE_MAP = "base_map"
         const val K_MILES = "directions_miles"
         const val K_TRANSIT_HIDDEN = "transit_hidden"
         const val K_TRANSIT_PREFER = "transit_prefer"

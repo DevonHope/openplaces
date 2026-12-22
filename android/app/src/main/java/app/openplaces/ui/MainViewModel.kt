@@ -52,7 +52,10 @@ import app.openplaces.ui.overlays.MeshtasticOverlay
 import app.openplaces.data.AreaMerge
 import app.openplaces.data.EventHub
 import app.openplaces.data.ServerEvent
-import app.openplaces.data.BaseMaps
+import app.openplaces.data.Appearance
+import app.openplaces.data.Look
+import app.openplaces.data.Looks
+import app.openplaces.data.PlaceViews
 import app.openplaces.data.PlaceMarkers
 import app.openplaces.data.TapSelection
 import app.openplaces.data.ListsCache
@@ -240,6 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val transitOverlay = TransitOverlay(
         viewModelScope, { api }, { server?.serverUrl }, mobilityClient,
         Pair({ store.transitHidden }, { v: Set<String> -> store.transitHidden = v }), { cameraChannel.trySend(it) },
+        onOpen = { closeSheet(); closeAddress() },
     )
 
     /** Optional map layers, in the order the Layers sheet lists them (the route first, unlisted). */
@@ -264,29 +268,68 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val mediaApi: ApiClient? get() = api
     private var contributionsJob: Job? = null
 
-    /** The server's own map style (Detailed), from the last /config. */
-    var serverStyleUrl by mutableStateOf(store.styleUrl ?: DEFAULT_STYLE_URL); private set
-    var baseMap by mutableStateOf(store.baseMap?.let { n -> BaseMaps.Id.entries.firstOrNull { it.name == n } } ?: BaseMaps.Id.DETAILED); private set
+    // ---- appearance and the look of the map (kept on the phone)
+
+    var appearance by mutableStateOf(store.appearance); private set
+
+    fun changeAppearance(a: Appearance) {
+        appearance = a
+        store.appearance = a
+    }
+
+    /** The phone's own dark mode; the activity keeps it current. */
+    var systemDark by mutableStateOf(false)
+    val darkTheme get() = appearance.dark(systemDark)
+
+    /** The server's looks (from the last /config, kept for the next start and offline). */
+    var looks by mutableStateOf(Looks.offered(store.looks, null, DEFAULT_STYLE_URL)); private set
+    /** A look's id, or Automatic. */
+    var lookChoice by mutableStateOf(store.look); private set
+
+    fun chooseLook(id: String) {
+        lookChoice = id
+        store.look = id
+    }
+
     var overlaysOn by mutableStateOf(store.overlays()); private set
     /** Styles the saved regions' maps were saved with, newest first. */
     private var savedStyles by mutableStateOf<List<String?>>(emptyList())
-    val baseMapOptions get() = BaseMaps.options(serverStyleUrl)
-    /** The style the user picked. */
-    val chosenStyleUrl get() = BaseMaps.resolve(serverStyleUrl, baseMap).url
-    /** True when the map shows the saved regions' style instead of the chosen one (offline). */
-    val showingSavedStyle get() = styleUrl != chosenStyleUrl
+    /** The look the user picked (Automatic resolved by the theme). */
+    val chosenLook: Look get() = Looks.resolve(looks, lookChoice, darkTheme)
+    val chosenStyleUrl get() = chosenLook.styleUrl
     /**
-     * What the map draws: the chosen base map, except offline, where it falls back to the style
+     * What the map draws: the chosen look, except offline, where it falls back to the style
      * the saved regions were saved with (only that map is on the phone).
      */
-    val styleUrl: String get() {
+    val look: Look get() {
         val offline = hasOfflineData && (offlineMode || connection is Connection.Offline)
-        return if (offline) BaseMaps.offlineStyle(chosenStyleUrl, savedStyles) else chosenStyleUrl
+        return if (offline) Looks.offline(chosenLook, looks, savedStyles) else chosenLook
     }
+    /** True when the map shows the saved regions' style instead of the chosen one (offline). */
+    val showingSavedStyle get() = look != chosenLook
 
-    fun chooseBaseMap(id: BaseMaps.Id) {
-        baseMap = id
-        store.baseMap = id.name
+    // ---- how Explore shows the places (kept on the phone)
+
+    var placesView by mutableStateOf(store.placesView); private set
+    var placesSort by mutableStateOf(store.placesSort); private set
+    var fourPlus by mutableStateOf(store.fourPlus); private set
+
+    fun showAs(v: PlaceViews.View) { placesView = v; store.placesView = v }
+
+    fun sortBy(s: PlaceViews.Sort) { placesSort = s; store.placesSort = s }
+
+    fun filterFourPlus(on: Boolean) { fourPlus = on; store.fourPlus = on }
+
+    /** The list's rows: the map's places, filtered and sorted; distance from the middle of the map. */
+    val listRows: List<PlaceSummary> get() = PlaceViews.rows(places, fourPlus, placesSort, lastViewport?.center)
+
+    /** Explore's start: the map with nothing open over it. */
+    fun exploreStart() {
+        closeSheet()
+        closeAddress()
+        transitOverlay.closeAll()
+        chooser = null
+        clearSearch()
     }
 
     fun setOverlay(id: String, on: Boolean) {
@@ -323,7 +366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val shownPlaces: List<PlaceSummary>
         get() {
             val layers = effectiveOverlays
-            var all = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
+            var all = PlaceMarkers.shown(PlaceViews.filter(places, fourPlus), sheet?.summary, searchResults.orEmpty())
             if (layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
             // A saved place has its list's badge and name on top: no second marker under it.
             if (layers[ListsOverlay.ID] == true) {
@@ -367,7 +410,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val cameraCommands = cameraChannel.receiveAsFlow()
 
     private val placesRequest = MutableStateFlow(PlacesRequest(null, null, 0, 0L))
-    var lastViewport: Viewport? = null; private set
+    var lastViewport by mutableStateOf<Viewport?>(null); private set
     private var searchJob: Job? = null
     private var detailJob: Job? = null
     private var updateJob: Job? = null
@@ -424,7 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshConfig() {
         val client = api ?: run {
             connection = Connection.NotConfigured
-            serverStyleUrl = DEFAULT_STYLE_URL
+            looks = Looks.offered(emptyList(), null, DEFAULT_STYLE_URL)
             return
         }
         connection = Connection.Connecting
@@ -434,9 +477,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (client !== api) return@launch
                 connection = Connection.Connected(config)
                 lastConfig = config
-                val style = config.mapStyleUrl?.takeIf { it.isNotBlank() } ?: DEFAULT_STYLE_URL
-                store.styleUrl = style
-                serverStyleUrl = style
+                val offered = Looks.offered(config.looks, config.mapStyleUrl, DEFAULT_STYLE_URL)
+                store.looks = offered
+                looks = offered
                 if (store.camera == null && config.defaultCenter != null) {
                     cameraChannel.send(CameraCommand.JumpTo(config.defaultCenter.lat, config.defaultCenter.lon, config.defaultZoom ?: 12.0))
                 }
@@ -671,6 +714,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         closeSheet()
+        transitOverlay.closeAll()
         reverseJob?.cancel()
         cameraChannel.trySend(CameraCommand.Reveal(i.lat, i.lon, (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0)))
         addressSheet = AddressSheet(
@@ -768,6 +812,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** A search result chosen: the map goes there, a pin drops, the address sheet opens. */
     fun openAddress(a: AddressResult) {
         closeResults()
+        closeSheet()
+        transitOverlay.closeAll()
         showView(AddressText.view(a))
         addressSheet = AddressText.sheet(a)
         directionsLayer.draw()
@@ -778,6 +824,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val client = api ?: return
         if (!addressesOn) return
         reverseJob?.cancel()
+        closeSheet()
+        transitOverlay.closeAll()
         cameraChannel.trySend(CameraCommand.Reveal(lat, lon, null)) // the pin stays visible above the sheet
         addressSheet = AddressText.spotSheet(lat, lon, null, me).copy(title = String.format(java.util.Locale.ROOT, "%.5f, %.5f", lat, lon), detail = "Looking up the address\u2026", loading = true)
         directionsLayer.draw()
@@ -804,6 +852,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onEmptyTap(lat: Double, lon: Double): Boolean {
         if (searchResults != null || addressLikely || lineLikely || savedResults.isNotEmpty()) {
             closeResults()
+            return true
+        }
+        // The map stays usable under an open detail: a tap beside it closes it.
+        if (sheet != null || addressSheet != null || transitOverlay.showing) {
+            closeSheet()
+            closeAddress()
+            transitOverlay.closeAll()
             return true
         }
         if (!addressesOn || directions.open || directions.following != null) return false
@@ -855,6 +910,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val zoom = if (flyTo) (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0) else null
         cameraChannel.trySend(CameraCommand.Reveal(summary.lat, summary.lon, zoom))
         searchResults = null
+        transitOverlay.closeAll()
+        closeAddress()
         sheet = PlaceSheet(summary)
         loadDetails(summary)
         loadContributions(summary.id)

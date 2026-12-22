@@ -6,7 +6,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.math.hypot
 
 /**
@@ -120,52 +119,4 @@ object TapSelection {
     }
 
     fun distance(ax: Float, ay: Float, bx: Float, by: Float) = hypot(ax - bx, ay - by)
-}
-
-/** Base maps the Layers sheet offers (docs/LAYERS.md). */
-object BaseMaps {
-    enum class Id(val label: String, val ofmStyle: String?) {
-        PLAIN("Plain", "positron"),
-        DETAILED("Detailed", null),
-        DARK("Dark", "dark"),
-    }
-
-    data class Option(val id: Id, val url: String)
-
-    private const val OFM_HOST = "tiles.openfreemap.org"
-
-    /**
-     * Detailed is always the server's own style. Plain and Dark are OpenFreeMap's positron and
-     * dark styles, offered only when the server's style is on OpenFreeMap too (so the app
-     * never reaches out to a host the server owner didn't choose).
-     */
-    fun options(serverStyleUrl: String): List<Option> {
-        val url = serverStyleUrl.toHttpUrlOrNull()
-        val detailed = Option(Id.DETAILED, serverStyleUrl)
-        if (url == null || url.host != OFM_HOST || url.pathSegments.size < 2 || url.pathSegments[url.pathSegments.size - 2] != "styles") {
-            return listOf(detailed)
-        }
-        fun sibling(name: String) = url.newBuilder().setPathSegment(url.pathSegments.size - 1, name).query(null).build().toString()
-        return Id.entries.map { id -> id.ofmStyle?.let { Option(id, sibling(it)) } ?: detailed }
-    }
-
-    /** A dark base map (status bar icons go light over it); the others are light. */
-    fun isDark(styleUrl: String): Boolean {
-        val last = styleUrl.toHttpUrlOrNull()?.pathSegments?.lastOrNull() ?: styleUrl.substringAfterLast('/')
-        return Regex("dark|night|black", RegexOption.IGNORE_CASE).containsMatchIn(last)
-    }
-
-    fun resolve(serverStyleUrl: String, chosen: Id?): Option {
-        val opts = options(serverStyleUrl)
-        return opts.firstOrNull { it.id == chosen } ?: opts.first { it.id == Id.DETAILED }
-    }
-
-    /**
-     * Offline, the map can only draw what was saved, and a region keeps the style it was saved
-     * with. If the chosen style isn't among them, use the most recently saved region's style.
-     */
-    fun offlineStyle(chosenUrl: String, savedStyles: List<String?>): String {
-        val known = savedStyles.filterNotNull()
-        return if (known.isEmpty() || chosenUrl in known) chosenUrl else known.first()
-    }
 }

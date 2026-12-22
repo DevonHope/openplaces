@@ -30,7 +30,10 @@ data class AppRelease(
 @Serializable
 data class ServerConfig(
     val name: String = "OpenPlaces",
+    /** The standard look, for clients that don't know [looks]. */
     val mapStyleUrl: String? = null,
+    /** Ways to draw the base map; "standard" first. */
+    val looks: List<Look> = emptyList(),
     val defaultCenter: LatLon? = null,
     val defaultZoom: Double? = null,
     val placeCount: Long = 0,

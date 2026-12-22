@@ -53,9 +53,8 @@ class DirectionsLayer(
         this.style = style
         density = ctx.density
         for (s in listOf(LINES, HERE, STOPS, PIN)) style.addSource(GeoJsonSource(s))
-        // Under the base map's names so street names stay readable, and under the places.
-        val before = style.layers.firstOrNull { it is SymbolLayer }?.id
-        fun put(layer: Layer) = if (before != null) style.addLayerBelow(layer, before) else ctx.addBelow(style, layer)
+        // Above every road and building, under the names after them and under the places.
+        fun put(layer: Layer) = style.addLayerBelow(layer, ctx.lines)
         fun line(layerId: String, part: String, color: String, factor: Float, dash: Array<Float>? = null, cap: String = Property.LINE_CAP_ROUND) =
             put(LineLayer(layerId, LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal(part))).withProperties(
                 PropertyFactory.lineCap(cap), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), PropertyFactory.lineColor(color),

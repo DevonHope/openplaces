@@ -52,8 +52,8 @@ class ListsOverlay(
             PropertyFactory.textOffset(arrayOf(0f, 1.1f)),
             PropertyFactory.textOptional(true),
             PropertyFactory.textMaxWidth(9f),
-            PropertyFactory.textColor("#0F766E"),
-            PropertyFactory.textHaloColor("#FFFFFF"),
+            PropertyFactory.textColor(if (ctx.dark) "#5EEAD4" else "#0F766E"),
+            PropertyFactory.textHaloColor(if (ctx.dark) "#0F172A" else "#FFFFFF"),
             PropertyFactory.textHaloWidth(1.6f),
         ))
         ctx.setVisible(style, listOf(LAYER), on)
