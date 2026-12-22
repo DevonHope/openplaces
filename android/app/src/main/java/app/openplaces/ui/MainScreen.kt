@@ -88,6 +88,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.PlaceSummary
+import app.openplaces.data.BaseMaps
 import app.openplaces.data.AddressResult
 import app.openplaces.data.AddressText
 import app.openplaces.data.PlaceLinksText
@@ -170,9 +171,10 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
         )
 
+        val darkMap = BaseMaps.isDark(vm.styleUrl)
         if (d.following != null) {
             FollowView(vm)
-        } else Column(
+        } else MapChromeTheme(darkMap) { Column(
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
@@ -224,7 +226,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             } else {
                 ConnectionCard(vm.connection, vm.server?.host, onOpenSettings = onOpenSettings, onRetry = vm::refreshConfig)
             }
-        }
+        } }
 
         Column(
             Modifier
@@ -258,6 +260,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
+        MapChromeTheme(darkMap) {
         // Only when there is a choice to make: no empty Layers sheet.
         if (!directionsShown && (vm.baseMapOptions.size > 1 || vm.overlays.any { it.listed && it.available })) {
             SmallFloatingActionButton(
@@ -299,6 +302,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 .padding(end = 16.dp, bottom = 32.dp),
         ) {
             Icon(Icons.Filled.MyLocation, contentDescription = "Show my location")
+        }
         }
 
         if (d.following != null) {

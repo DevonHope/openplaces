@@ -326,8 +326,8 @@ class TransitOverlay(
             val text = TransitText.signText(v.line.ifBlank { v.route ?: v.id })
             val color = TransitText.color(v.color, TransitText.kind(v.kind).color)
             val ink = TransitText.color(v.textColor, "#FFFFFF")
-            val imageId = "$ID-vehicle|$color|$ink|$text"
-            if (s.getImage(imageId) == null) s.addImage(imageId, bitmaps.getOrPut(imageId) { sign(color, ink, text, 12f, density) })
+            val imageId = "$ID-vehicle|$color|$ink|$text|${if (v.estimated) "about" else ""}"
+            if (s.getImage(imageId) == null) s.addImage(imageId, bitmaps.getOrPut(imageId) { sign(color, ink, text, 12f, density, dashed = v.estimated) })
             buildJsonObject {
                 put("type", "Feature")
                 putJsonObject("geometry") {
@@ -572,7 +572,8 @@ class TransitOverlay(
                         v == null -> null
                         v.loading -> "Fetching live positions\u2026"
                         v.feeds.isEmpty() -> "No live positions here."
-                        else -> "${v.vehicles.count { it.kind !in hidden }} on the move here" + if ((viewport?.zoom ?: 20.0) < 13) "; zoom in for buses" else ""
+                        else -> "${v.vehicles.count { it.kind !in hidden }} on the move here" + (if ((viewport?.zoom ?: 20.0) < 13) "; zoom in for buses" else "") +
+                            if (v.vehicles.any { it.estimated && it.kind !in hidden }) ". Dashed signs: estimated positions" else ""
                     }
                     status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     var expanded by remember { mutableStateOf(false) }
@@ -740,13 +741,15 @@ class TransitOverlay(
                     add(TransitText.kind(v.kind).vehicle + (v.label?.let { " $it" } ?: ""))
                     v.delay?.let { add(TransitText.late(it)) }
                     TransitText.occupancy(v.occupancy)?.let { add(it) }
-                    v.at?.let { at -> runCatching { OffsetDateTime.parse(at).atZoneSameInstant(ZoneId.systemDefault()) }.getOrNull()?.let { add("seen %02d:%02d:%02d".format(it.hour, it.minute, it.second)) } }
+                    if (v.estimated) add("Estimated from its next stops")
+                    else v.at?.let { at -> runCatching { OffsetDateTime.parse(at).atZoneSameInstant(ZoneId.systemDefault()) }.getOrNull()?.let { add("seen %02d:%02d:%02d".format(it.hour, it.minute, it.second)) } }
                 } else {
                     d?.number?.let { add("No. $it") }
                 }
                 if (d?.status == "cancelled") add("cancelled")
             }
             if (facts.isNotEmpty()) Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            if (v?.estimated == true) Text(TransitText.ESTIMATED_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (d == null) {
             item { Text(p.error ?: "The timetable here doesn't know this run, so its stops can't be listed.", style = MaterialTheme.typography.bodySmall) }
@@ -867,8 +870,8 @@ class TransitOverlay(
             return sign(parts.getOrElse(1) { "#475569" }, parts.getOrElse(2) { "#FFFFFF" }, parts.getOrElse(3) { "" }, 10.5f, density)
         }
 
-        /** A route's number on its colour, with a white rim. */
-        fun sign(color: String, ink: String, text: String, size: Float, density: Float): Bitmap {
+        /** A route's number on its colour, with a white rim; [dashed]: only about there (an estimated place). */
+        fun sign(color: String, ink: String, text: String, size: Float, density: Float, dashed: Boolean = false): Bitmap {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
             val w = maxOf(p.measureText(text) + size * 0.9f, size * 1.7f)
             val h = size * 1.55f
@@ -880,6 +883,13 @@ class TransitOverlay(
             c.drawRoundRect(RectF(0f, 0f, w + 2, h + 2), h / 2.8f, h / 2.8f, fill)
             fill.color = parse(color, "#475569")
             c.drawRoundRect(RectF(1.2f, 1.2f, w + 0.8f, h + 0.8f), h / 3.2f, h / 3.2f, fill)
+            if (dashed) {
+                val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 2f; this.color = android.graphics.Color.WHITE
+                    pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f, 3f), 0f)
+                }
+                c.drawRoundRect(RectF(1.2f, 1.2f, w + 0.8f, h + 0.8f), h / 3.2f, h / 3.2f, dash)
+            }
             p.color = parse(ink, "#FFFFFF")
             c.drawText(text, w / 2 + 1, h / 2 + 1 - (p.descent() + p.ascent()) / 2, p)
             return bmp

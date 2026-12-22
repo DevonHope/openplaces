@@ -49,6 +49,8 @@ data class TransitVehicle(
     val delay: Int? = null,
     val occupancy: Int? = null,
     val at: String? = null,
+    /** Its place is worked out from when it is due at the next stops (it can be off by a stop). */
+    val estimated: Boolean = false,
 )
 
 @Serializable
@@ -217,11 +219,13 @@ object TransitText {
             min < 60 -> if (min < 1) "now" else "$min min"
             else -> otherDay + clock(whenText)
         }
-        val live = d.expected != null && d.delay != null
+        // An expected time alone is live too; without a delay there are no "late" words.
+        val live = !d.expected.isNullOrEmpty()
         val sub = when {
             d.status == "cancelled" -> "cancelled"
             d.status == "skipped" -> "doesn't stop here"
             d.status == "added" -> "extra run"
+            live && d.delay == null -> clock(whenText)
             live -> if (abs(d.delay!!) < 45) "${clock(whenText)} on time" else "${clock(whenText)} · ${late(d.delay)}"
             min < 60 -> (if (d.loose) "about " else "") + clock(whenText)
             d.loose -> "about"
@@ -287,6 +291,8 @@ object TransitText {
             else name to (f.licence ?: f.url)?.takeIf { PlaceLinksText.isWebUrl(it) }
         }
     }
+
+    const val ESTIMATED_NOTE = "Where it is on the map is an estimate, from when it is due at the next stops. This line's vehicles don't report their positions."
 
     /** Line widths by zoom (8, 11, 14, 17) for a kind, as the web. */
     fun widths(f: Float) = listOf(8f to 0.55f * f, 11f to 0.75f * f, 14f to 1.15f * f, 17f to 1.9f * f)

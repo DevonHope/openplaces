@@ -224,7 +224,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         TrafficOverlay({ lastConfig?.trafficColors }, { server?.serverUrl }, { !offlineMode && connection !is Connection.Offline }),
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
         MeshtasticOverlay(viewModelScope, { api }),
-        SharedMobilityOverlay(viewModelScope, { api }, mobilityClient),
+        SharedMobilityOverlay(viewModelScope, { api }, mobilityClient) { effectiveOverlays[TransitOverlay.ID] == true },
         transitOverlay,
     )
 

@@ -12,8 +12,9 @@ they or a friend run.
   credit (the base map's own, places, each layer that shows, routes, addresses) is behind
   one small ⓘ button at the bottom left, in a sheet grouped by layer with its links;
   MapLibre's own ⓘ and logo are off (MapLibre is credited in the sheet). Transit agencies
-  appear once each, without feed descriptions. Status and navigation bar icons follow the
-  base map on the map screen (dark icons over a light map) and the theme elsewhere.
+  appear once each, without feed descriptions. Status and navigation bar icons, the search
+  bar, the chips and the map buttons follow the base map on the map screen (light over a
+  light map, dark over a dark one); sheets and other screens follow the phone's theme.
 - Places in view load when the camera stops moving (debounced, never on a timer), at any
   zoom: the server answers with the best-known 1,000 in view (a view across the
   antimeridian is asked as two boxes and merged). When there are more, a quiet "Zoom in to
@@ -137,7 +138,11 @@ they or a friend run.
     notices and the next departures with live times, in the stop's own local time (and says
     so when that differs from the phone's); a route sheet shows its courses and stops (drawn
     on the map); a trip sheet shows a run's stops with passed ones folded. An ended
-    timetable, planned-only data and "no live data at the moment" are said plainly. Credits
+    timetable, planned-only data and "no live data at the moment" are said plainly. An
+    expected time is shown as live even without a delay (then without "late" words).
+    Vehicles whose place is estimated from their next stops (`"estimated": true`) get a
+    dashed sign and say so instead of "seen at". With transit on, shared-bike pills thin out
+    below zoom 14 (the biggest counts stay). Credits
     name the Mobility Database and each timetable with its terms.
   Offline, the layers say that they need a connection; none of them stores anything.
 - Search (biased towards the map centre), with a results list that flies the map to the

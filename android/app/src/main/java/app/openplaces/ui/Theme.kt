@@ -24,15 +24,25 @@ private val Dark = darkColorScheme(
 
 /** Material You colours on Android 12+, a plain blue scheme before that. */
 @Composable
-fun OpenPlacesTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val scheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val ctx = LocalContext.current
-            if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        }
-        dark -> Dark
-        else -> Light
+private fun scheme(dark: Boolean) = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        val ctx = LocalContext.current
+        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    dark -> Dark
+    else -> Light
+}
+
+@Composable
+fun OpenPlacesTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = scheme(isSystemInDarkTheme()), content = content)
+}
+
+/**
+ * For what floats over the map (search bar, chips, buttons): light over a light base map,
+ * dark over a dark one, whatever the phone's theme. Sheets keep the phone's theme.
+ */
+@Composable
+fun MapChromeTheme(darkMap: Boolean, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = scheme(darkMap), typography = MaterialTheme.typography, content = content)
 }

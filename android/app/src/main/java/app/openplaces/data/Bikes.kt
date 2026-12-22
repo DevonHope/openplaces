@@ -261,6 +261,17 @@ object MobilityMarks {
         return out
     }
 
+    /**
+     * When the map is crowded (transit on too, zoomed out), keeps markers apart: spots are taken
+     * biggest count first, and a spot within [spacingPx] of one already kept gives way. The pills
+     * of one spot (a group's bikes and scooters) stay together.
+     */
+    fun thinned(marks: List<Mark>, screen: (Mark) -> Pair<Float, Float>, spacingPx: Float): List<Mark> {
+        val spots = marks.groupBy { it.lat to it.lon }.values.sortedByDescending { spot -> spot.maxOf { it.n } }
+        val kept = MeshSpots.thin(spots.map { screen(it.first()) }, spacingPx).toSet()
+        return spots.filterIndexed { i, _ -> i in kept }.flatten()
+    }
+
     /** "just now", "40 seconds ago", "3 minutes ago"... as on the web. */
     fun ago(seconds: Long): String = when {
         seconds < 10 -> "just now"

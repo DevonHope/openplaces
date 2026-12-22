@@ -88,6 +88,8 @@ class SharedMobilityOverlay(
     private val scope: CoroutineScope,
     private val api: () -> ApiClient?,
     private val clientId: String,
+    /** Transit shows too: then bike pills thin out below zoom 14 so the map stays readable. */
+    private val crowded: () -> Boolean = { false },
 ) : MapOverlay {
     override val id = ID
     override val label = "Shared bikes and scooters"
@@ -217,7 +219,14 @@ class SharedMobilityOverlay(
     private fun draw() {
         val s = style ?: return
         val density = ctx?.density ?: return
-        val marks = if (on) MobilityMarks.marks(view) else emptyList()
+        val all = if (on) MobilityMarks.marks(view) else emptyList()
+        val map = ctx?.map
+        val marks = if (map != null && crowded() && map.cameraPosition.zoom < CROWDED_ZOOM) {
+            MobilityMarks.thinned(all, { m ->
+                val p = map.projection.toScreenLocation(LatLng(m.lat, m.lon))
+                p.x to p.y
+            }, 64 * density)
+        } else all
         for (m in marks) {
             if (s.getImage(m.look.imageId) == null) s.addImage(m.look.imageId, bitmaps.getOrPut(m.look.imageId) { bitmap(m.look, density) })
         }
@@ -477,6 +486,7 @@ class SharedMobilityOverlay(
         private const val CHOSEN = "$ID-chosen"
         private const val MARKS = "$ID-marks"
         private val LAYERS = listOf(CHOSEN, MARKS)
+        private const val CROWDED_ZOOM = 14.0
 
         private fun color(hex: String) = android.graphics.Color.parseColor(hex)
 

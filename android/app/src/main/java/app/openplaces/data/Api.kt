@@ -243,6 +243,8 @@ class ApiClient(
                 put("bbox", kotlinx.serialization.json.JsonArray(listOf(bbox.minLon, bbox.minLat, bbox.maxLon, bbox.maxLat).map { kotlinx.serialization.json.JsonPrimitive(it) }))
                 put("zoom", kotlinx.serialization.json.JsonPrimitive(Math.round(zoom * 100) / 100.0))
                 put("feeds", kotlinx.serialization.json.JsonArray(feeds.take(10).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                // Estimated places too: the app draws them dashed and says so.
+                put("estimated", kotlinx.serialization.json.JsonPrimitive(true))
             }
         }.toString().toRequestBody(JSON)
         if (bbox == null) {
