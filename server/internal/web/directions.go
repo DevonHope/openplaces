@@ -122,7 +122,10 @@ func (s *Server) tripRequest(ctx context.Context, in tripIn) (q routing.Request,
 			if err != nil {
 				return q, "", err
 			}
-			st = routing.Stop{Lat: pl.Lat, Lon: pl.Lon, Name: pl.Name}
+			st = routing.Stop{Name: pl.Name}
+			if st.Lat, st.Lon, err = s.st.Door(ctx, pl); err != nil {
+				return q, "", err
+			}
 		case p.PlaceID == 0 && p.Lat != nil && p.Lon != nil && math.Abs(*p.Lat) <= 90 && math.Abs(*p.Lon) <= 180:
 			st = routing.Stop{Lat: *p.Lat, Lon: *p.Lon}
 		default:

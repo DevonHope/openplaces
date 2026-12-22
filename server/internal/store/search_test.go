@@ -60,3 +60,33 @@ func TestMapShowsEveryKind(t *testing.T) {
 		t.Errorf("%v", n)
 	}
 }
+
+func TestAirportsAreReachedAtTheirTerminal(t *testing.T) {
+	st, ctx := seed(t), context.Background()
+	tx, _ := st.Begin(ctx)
+	ids := map[string]int64{}
+	for _, p := range []struct {
+		name, cat string
+		lat, lon  float64
+		reviews   int
+	}{{"Example Airport", "Airport", 51.47, -0.45, 900}, {"Terminal 1", "Airport terminal", 51.475, -0.44, 50}, {"Terminal 9", "Airport terminal", 51.471, -0.451, 5},
+		{"Field", "Airport", 52.5, -1.2, 5}, {"Old Park", "Park", 51.47, -0.45, 5}} {
+		id, err := tx.Upsert("x:"+p.name, Place{Summary: Summary{Name: p.name, Category: &p.cat, Lat: p.lat, Lon: p.lon, ReviewCount: p.reviews}}, json.RawMessage(`{}`), "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[p.name] = id
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]float64{"Example Airport": 51.475, "Field": 52.5, "Old Park": 51.47} {
+		p, err := st.Get(ctx, ids[name])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lat, _, err := st.Door(ctx, p); err != nil || lat != want {
+			t.Errorf("%s: %v %v, want %v", name, lat, err, want)
+		}
+	}
+}
