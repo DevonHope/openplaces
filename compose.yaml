@@ -29,6 +29,8 @@ services:
       - PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL in .env}
       - AUTH_PROXY=openplaces-auth
       - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
+      - TERRAIN_TILES=${TERRAIN_TILES:-}
+      - SATELLITE_TILES=${SATELLITE_TILES:-}
       - DEFAULT_CENTER=${DEFAULT_CENTER:-}
       - DEFAULT_ZOOM=${DEFAULT_ZOOM:-12}
       - SOURCE_URL=${SOURCE_URL:-}

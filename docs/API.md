@@ -51,6 +51,15 @@ What a client needs. Read it at launch, and again when the app returns to the fr
 {
   "name": "OpenPlaces",
   "mapStyleUrl": "https://tiles.openfreemap.org/styles/liberty",
+  "looks": [
+    {"id": "standard", "name": "Standard", "styleUrl": "https://tiles.openfreemap.org/styles/liberty", "dark": false},
+    {"id": "light", "name": "Light", "styleUrl": "https://tiles.openfreemap.org/styles/positron", "dark": false},
+    {"id": "dark", "name": "Dark", "styleUrl": "https://tiles.openfreemap.org/styles/dark", "dark": true},
+    {"id": "terrain", "name": "Terrain", "styleUrl": "https://tiles.openfreemap.org/styles/liberty", "dark": false,
+     "relief": {"tiles": "https://tiles.example.org/{z}/{x}/{y}.webp", "tileSize": 512, "maxZoom": 12, "credit": "© Example Heights"}},
+    {"id": "satellite", "name": "Satellite", "styleUrl": "https://tiles.openfreemap.org/styles/liberty", "dark": true,
+     "imagery": [{"tiles": "https://tiles.example.org/{z}/{y}/{x}.jpg", "tileSize": 256, "maxZoom": 14, "credit": "Example Imagery"}]}
+  ],
   "defaultCenter": {"lat": 51.5072, "lon": -0.1276},
   "defaultZoom": 12,
   "placeCount": 1700,
@@ -70,6 +79,12 @@ What a client needs. Read it at launch, and again when the app returns to the fr
                 "url": "https://data.example.org/licence", "houses": 520000}]}
 }
 ```
+
+`looks` are the ways to draw the base map that this server offers; `standard` is always there and first. Load the
+`styleUrl`. `relief` is a source of heights in the "terrarium" encoding: shade it in below the first line layer.
+`imagery` are pictures from above: lay them, later ones on top, below the first layer with names. An entry with
+`bounds` (west, south, east, north) exists only there. With `dark`, names of our own need light text. Show each
+`credit`. `mapStyleUrl` is the standard look for clients that don't know `looks`.
 
 `directions`, `closures` and `trafficColors` are `null` when this server doesn't have them (or can't
 reach its router right now): hide what belongs to them. See [Directions](#directions).

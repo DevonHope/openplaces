@@ -44,6 +44,7 @@ type Config struct {
 	UserHeader    string
 	GroupsHeader  string
 	MapStyleURL   string
+	Looks         []Look
 	Attribution   string
 	DefaultCenter *[2]float64
 	DefaultZoom   float64
@@ -63,7 +64,7 @@ func ConfigFromEnv() (Config, error) {
 		PublicURL:    strings.TrimRight(os.Getenv("PUBLIC_URL"), "/"),
 		UserHeader:   env("AUTH_USER_HEADER", "X-Forwarded-Preferred-Username"),
 		GroupsHeader: env("AUTH_GROUPS_HEADER", "X-Forwarded-Groups"),
-		MapStyleURL:  env("MAP_STYLE_URL", "https://tiles.openfreemap.org/styles/liberty"),
+		MapStyleURL:  env("MAP_STYLE_URL", defaultStyle),
 		Attribution:  env("MAP_ATTRIBUTION", "© OpenStreetMap contributors"),
 		SourceURL:    os.Getenv("SOURCE_URL"),
 	}
@@ -91,7 +92,7 @@ func ConfigFromEnv() (Config, error) {
 		}
 		c.DefaultZoom = z
 	}
-	return c, errors.Join(contribFromEnv(&c), directionsFromEnv(&c))
+	return c, errors.Join(looksFromEnv(&c), contribFromEnv(&c), directionsFromEnv(&c))
 }
 
 func env(k, def string) string {
@@ -469,7 +470,7 @@ func (s *Server) apiConfig(prefix string) handler {
 			DownloadPath string `json:"downloadPath"`
 		}
 		out := map[string]any{
-			"name": "OpenPlaces", "mapStyleUrl": s.cfg.MapStyleURL, "defaultZoom": s.cfg.DefaultZoom,
+			"name": "OpenPlaces", "mapStyleUrl": s.cfg.MapStyleURL, "looks": s.cfg.Looks, "defaultZoom": s.cfg.DefaultZoom,
 			"placeCount": st.Places, "attribution": s.cfg.Attribution, "defaultCenter": latLon{center[0], center[1]}, "app": nil,
 		}
 		s.directionConfig(r.Context(), prefix, out)

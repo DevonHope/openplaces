@@ -6,8 +6,8 @@ What people can switch on and off, where the data comes from, and in what order 
 
 One **Layers** button on the web map and in the app:
 
-- **Base map** (pick one): Plain · Detailed · Dark · Satellite
-- **On top** (any number): Transit · Terrain · Bike lanes · Shared bikes and scooters · Road closures and works · Traffic · Meshtastic nodes · Photos and notes
+- **Look of the map** (pick one): Automatic · Standard · Light · Dark · Terrain · Satellite ([DESIGN.md](DESIGN.md#looks-of-the-map))
+- **On top** (any number): Transit · Bike lanes · Shared bikes and scooters · Road closures and works · Traffic · Meshtastic nodes · Photos and notes
 
 Places always draw on top, each with its own marker and name; the better known one wins where
 they would overlap, and from zoom 17 every known place has a marker. Choices are remembered per
@@ -17,9 +17,9 @@ device.
 
 | Layer | Source | Terms to respect |
 |---|---|---|
-| Plain, Detailed, Dark | OpenFreeMap styles `positron`, `liberty`, `dark` | OSM attribution; no key |
-| Terrain | hillshade and contours from open elevation tiles: Mapterhorn, or the AWS Terrarium set as the alternative | attribution |
-| Satellite | to decide: free global imagery is coarse (Sentinel-2) or non-commercial; sharp imagery needs a key the server owner supplies | per provider |
+| Standard, Light, Dark | OpenFreeMap styles `liberty`, `positron`, `dark`; or the owner's own style | OSM attribution; no key |
+| Terrain | shading from Mapterhorn's heights, or the owner's (`TERRAIN_TILES`) | attribution |
+| Satellite | Sentinel-2 cloudless 2016 by EOX (10 m a pixel; the later editions are non-commercial), under sharper pictures the owner names (`SATELLITE_TILES`), such as a city's aerial photos | CC BY 4.0; per provider |
 | Transit lines and stops | GTFS feeds agencies publish, found through the Mobility Database catalogue (CC0) | per agency, linked under the layer's switch and in the details |
 | Live vehicles, delays, notices | GTFS-Realtime feeds; a key where the agency wants one ([TRANSIT.md](TRANSIT.md#live-data)) | per agency |
 | Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |

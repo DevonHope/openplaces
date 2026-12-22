@@ -46,12 +46,12 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [ ] "Open now" from hours + time zone; filter by it
 - [x] Lists per user: homes, work places, want to go, been there, and their own ([API](docs/API.md#lists))
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
-- [ ] Web layers: base map choice, terrain ([plan](docs/LAYERS.md))
+- [x] Map looks: light, dark, terrain, satellite; themes and views ([design](docs/DESIGN.md))
 - [x] Web layer: public transit with departures and live vehicles ([docs](docs/TRANSIT.md))
 - [ ] App: public transit ([API](docs/API.md))
 - [x] Web layers: bike lanes, shared bikes and scooters
 - [ ] App: bike lanes, shared bikes and scooters ([API](docs/API.md))
-- [ ] App: dark map style, recent searches, accessibility pass, translations
+- [ ] App: recent searches, translations
 
 ## Phase 3: maps-app parity
 - [x] Routing container (Valhalla), `/directions`, web map: car, bike, walk ([how](docs/ROUTING.md))
