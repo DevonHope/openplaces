@@ -138,8 +138,8 @@ func TestOSMPlacesOfTheirOwn(t *testing.T) {
 	st := empty(t)
 	upsert(t, st, "pid:z", listed("Kebab Corner", "Restaurant", 51.53, -0.12))
 	importOSM(t, st, features())
-	if got := names(t, st); !slices.Equal(got, []string{"Town Hall", "Café Exemple", "Kebab Corner", "Public toilet"}) {
-		t.Errorf("order by prominence: %v", got)
+	if got := names(t, st); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"Café Exemple", "Kebab Corner", "Public toilet", "Town Hall"}) {
+		t.Errorf("on the map: %v", got)
 	}
 	got, err := st.Search(ctx, SearchParams{Text: "town hall", Limit: 5})
 	if err != nil || len(got) != 1 || !slices.Equal(got[0].Sources, []string{"osm"}) || *got[0].Address != "1 Example Street" {

@@ -83,7 +83,8 @@ The latest APK (`application/vnd.android.package-archive`, with `Content-Length`
 
 ### `GET /api/v1/places/search`
 
-Full-text search over name, categories, address and description. With `lat` and `lon`, what the
+Search by name, kind, address and description. It understands everyday wishes ("somewhere to eat"), typing
+mistakes, initials of well-known places, and "something near somewhere". With `lat` and `lon`, what the
 source answered to the same search around there before comes first.
 
 | Param | Required | Notes |
@@ -352,11 +353,12 @@ moving (debounced), not on a timer.
 | Param | Required | Notes |
 |---|---|---|
 | `bbox` | yes | `minLon,minLat,maxLon,maxLat`, any size within ±180/±90 |
-| `category` | no | category name (case-insensitive; matches any of a place's categories) |
+| `category` | no | a kind from `/categories`, or a category name (case-insensitive; matches any of a place's categories) |
 | `limit` | no | 1–1000, default 500 |
 
-Ordered by `prominence`, highest first, so a truncated answer still shows the
-best-known places.
+Ordered by who should win space on a crowded map: the best known of every kind take
+turns, so parks, hotels and offices aren't pushed out by restaurants. With `category`,
+simply by `prominence`.
 
 ```json
 {"places": [PlaceSummary, …], "truncated": false}
@@ -371,7 +373,8 @@ Store the new id then. 404 when a place is gone (for example, deleted in OpenStr
 
 ### `GET /api/v1/categories`
 
-Most common categories, for quick-filter chips. Minor places (a playground, a small office)
+Everyday kinds of places ("Hotels", "Shopping malls"), most wanted first, for quick-filter chips. Each stands
+for every category of that kind when used as `category`. Minor places (a playground, a small office)
 count in `count` but not for the order.
 
 | Param | Required | Notes |

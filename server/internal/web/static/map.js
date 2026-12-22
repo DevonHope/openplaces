@@ -83,6 +83,7 @@ import { osmSection } from "/static/osm.js";
     ["culture", "#7e22ce", /museum|gallery|theat|cinema|library|attraction|venue|church|mosque|temple|synagogue|monument|art\b/i],
     ["travel", "#0369a1", /station|airport|parking|hotel|hostel|bus\b|transit|charging|gas|rental/i],
     ["public", "#475569", /government|office|school|college|university|police|fire|city hall|court|embassy|bank|atm|post/i],
+    ["found", "#dc2626", /(?!)/], // search results, whatever they are
     ["other", "#0f766e", /./],
   ];
   const kindOf = (p) => (KINDS.find(([, , re]) => re.test(p.category || "")) || KINDS.at(-1))[0];
@@ -124,9 +125,11 @@ import { osmSection } from "/static/osm.js";
   }
 
   function draw() {
-    map.getSource("places")?.setData({ type: "FeatureCollection", features: visible.map((p, i) => ({
+    // What was searched for comes first, so every result has its marker.
+    const found = results.hidden ? [] : lastResults, ids = new Set(found.map((p) => p.id));
+    map.getSource("places")?.setData({ type: "FeatureCollection", features: [...found, ...visible.filter((p) => !ids.has(p.id))].map((p, i) => ({
       type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
-      properties: { id: p.id, name: p.name, kind: kindOf(p), rank: i }, // the server sends the best known first
+      properties: { id: p.id, name: p.name, kind: ids.has(p.id) ? "found" : kindOf(p), rank: i }, // the server sends the best known first
     })) });
     if (map.getLayer("places-selected")) map.setFilter("places-selected", ["==", ["get", "id"], selectedId ?? -1]);
   }
@@ -269,7 +272,7 @@ import { osmSection } from "/static/osm.js";
     live.catch(() => {});
     let stored = [];
     try {
-      stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=30`, mine.signal)).places;
+      stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=60`, mine.signal)).places;
       if (stored.length) { lastResults = stored; showResults(); fit(stored); }
       $("searching").textContent = "Searching live…";
       const fresh = (await live).places;
@@ -295,6 +298,7 @@ import { osmSection } from "/static/osm.js";
   }
 
   function showResults() {
+    queueMicrotask(draw);
     leavePanel(); leaveDirections();
     detail.hidden = true; results.hidden = false;
     results.replaceChildren(...(lastResults.length ? lastResults.map((p) => {

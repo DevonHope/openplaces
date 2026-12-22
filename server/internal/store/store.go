@@ -13,10 +13,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	_ "modernc.org/sqlite"
 
@@ -25,7 +23,10 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-type Store struct{ db *sql.DB }
+type Store struct {
+	db    *sql.DB
+	vocab vocabulary
+}
 
 const schema = `
 CREATE TABLE IF NOT EXISTS places (
@@ -262,16 +263,24 @@ func (s *Store) Get(ctx context.Context, id int64) (Place, error) {
 
 type BBox struct{ MinLon, MinLat, MaxLon, MaxLat float64 }
 
-// InBBox returns places inside b, best-known first. truncated says more exist.
+// InBBox returns places inside b: the best known of every kind, in the order they should win
+// space on the map. With a category, only those, best known first. truncated says more exist.
 func (s *Store) InBBox(ctx context.Context, b BBox, category string, limit int) ([]Summary, bool, error) {
 	q := `SELECT ` + summaryCols + ` FROM places p WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`
 	args := []any{b.MinLat, b.MaxLat, b.MinLon, b.MaxLon}
+	pool := 5 * limit // to choose from
 	if category != "" {
-		q += ` AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND c.name = ?)`
-		args = append(args, category)
+		names, err := s.categories(ctx, category)
+		if err != nil {
+			return nil, false, err
+		}
+		in, more := inCategories(names)
+		q += ` AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND ` + in + `)`
+		args = append(args, more...)
+		pool = limit + 1
 	}
 	q += ` ORDER BY max(p.review_count, p.prominence) DESC, p.id LIMIT ?`
-	args = append(args, limit+1)
+	args = append(args, pool)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, false, err
@@ -286,82 +295,12 @@ func (s *Store) InBBox(ctx context.Context, b BBox, category string, limit int) 
 		out = append(out, p)
 	}
 	truncated := len(out) > limit
-	if truncated {
-		out = out[:limit]
+	if category != "" {
+		out = out[:min(len(out), limit)]
+	} else {
+		out = mix(out, limit)
 	}
 	return out, truncated, rows.Err()
-}
-
-// FTSQuery turns free text into a safe FTS5 query: every word becomes a quoted
-// prefix term, so user input can never use FTS syntax. Returns "" if no words.
-func FTSQuery(text string) string {
-	words := strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	var terms []string
-	for _, w := range words {
-		if len(terms) == 12 {
-			break
-		}
-		terms = append(terms, `"`+w+`"*`)
-	}
-	return strings.Join(terms, " ")
-}
-
-type SearchParams struct {
-	Text  string
-	Near  *[2]float64 // lat, lon
-	BBox  *BBox
-	Limit int
-}
-
-// Search ranks by text relevance, then nudges nearer and better-known places up.
-func (s *Store) Search(ctx context.Context, sp SearchParams) ([]Summary, error) {
-	match := FTSQuery(sp.Text)
-	if match == "" {
-		return []Summary{}, nil
-	}
-	q := `SELECT ` + summaryCols + `, bm25(places_fts, 10.0, 4.0, 2.0, 1.0)
-		FROM places_fts JOIN places p ON p.id = places_fts.rowid WHERE places_fts MATCH ?`
-	args := []any{match}
-	if b := sp.BBox; b != nil {
-		q += ` AND p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`
-		args = append(args, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
-	}
-	q += ` ORDER BY bm25(places_fts, 10.0, 4.0, 2.0, 1.0) LIMIT 300`
-	rows, err := s.db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	type scored struct {
-		Summary
-		score float64
-	}
-	var all []scored
-	for rows.Next() {
-		var rank float64
-		p, err := scanSummary(rows, &rank)
-		if err != nil {
-			return nil, err
-		}
-		// bm25 is negative; more negative is better. Scale it toward 0 for far
-		// or little-known places.
-		score := rank * (1 + 0.15*math.Log10(1+float64(p.Prominence)))
-		if sp.Near != nil {
-			// A lake or large park is wide, and wanted from further away than a shop.
-			reach := 3 + float64(max(0, p.Prominence-p.ReviewCount))/1000
-			score /= 1 + DistanceKm(sp.Near[0], sp.Near[1], p.Lat, p.Lon)/reach
-		}
-		all = append(all, scored{p, score})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].score < all[j].score })
-	out := make([]Summary, 0, sp.Limit)
-	for i := 0; i < len(all) && i < sp.Limit; i++ {
-		out = append(out, all[i].Summary)
-	}
-	return out, nil
 }
 
 // DistanceKm is the great-circle distance between two points.
@@ -374,25 +313,6 @@ func DistanceKm(lat1, lon1, lat2, lon2 float64) float64 {
 }
 
 func cosDeg(d float64) float64 { return math.Cos(d * math.Pi / 180) }
-
-func (s *Store) Categories(ctx context.Context, limit int) ([]Category, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.name, count(*) FROM place_categories c JOIN places p ON p.id = c.place_id
-		GROUP BY c.name COLLATE NOCASE
-		ORDER BY sum(max(p.review_count, p.prominence) >= 10) DESC, c.name LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Category{}
-	for rows.Next() {
-		var c Category
-		if err := rows.Scan(&c.Name, &c.Count); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
 
 type Stats struct {
 	Places     int

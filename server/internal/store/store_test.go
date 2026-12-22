@@ -48,15 +48,15 @@ func TestSearchStemsAndBiasesByDistance(t *testing.T) {
 	}
 }
 
-func TestFTSQueryNeutralisesSyntax(t *testing.T) {
+func TestSearchNeutralisesIndexSyntax(t *testing.T) {
 	st := seed(t)
 	for _, q := range []string{`"cafe" OR name:x*`, `NEAR(a b)`, `cafe -book`, `)(*^"`, `'; DROP TABLE places;--`} {
 		if _, err := st.Search(context.Background(), SearchParams{Text: q, Limit: 5}); err != nil {
 			t.Errorf("query %q errored: %v", q, err)
 		}
 	}
-	if FTSQuery(`  ***  `) != "" {
-		t.Error("punctuation-only query should be empty")
+	if got, err := st.Search(context.Background(), SearchParams{Text: `  ***  `, Limit: 5}); err != nil || len(got) != 0 {
+		t.Errorf("punctuation only: %v %v", got, err)
 	}
 }
 

@@ -1,0 +1,120 @@
+# What people type | the kinds of places they mean (words in our categories). One idea per line.
+# Singular forms; plurals are understood. The first matching line with the longest phrase wins.
+eat, food, hungry, meal, lunch, dinner, supper, restaurant, dining, dine, takeout, take out, bite to eat | restaurant, food court, diner, bistro, eatery, takeaway
+breakfast, brunch | breakfast restaurant, brunch restaurant, diner, pancake restaurant
+fast food, quick bite, junk food | fast food restaurant, hamburger restaurant, snack bar, food court
+burger, hamburger | hamburger restaurant
+coffee, cafe, café, espresso, latte, cappuccino | cafe, coffee shop, espresso bar, coffee store
+tea | tea house, tea store, bubble tea store
+dessert, sweet, something sweet, ice cream, gelato | dessert shop, dessert restaurant, ice cream shop, cake shop, pastry shop, candy store, chocolate shop
+bread, bakery, pastry, cake | bakery, pastry shop, cake shop, wholesale bakery
+drink, beer, booze up, pub, bar, happy hour, nightlife | bar, pub, lounge bar, cocktail bar, wine bar, sports bar, brewery, night club, irish pub, brewpub
+dance, dancing, club, clubbing, nightclub, night club | night club, dance club, disco
+alcohol, liquor, liquor store, wine shop, buy beer, buy wine, bottle shop | liquor store, beer store, wine store
+grocery, groceries, supermarket, food shopping, food store | supermarket, grocery store, gourmet grocery store, fruit and vegetable store, asian grocery store, health food store
+meat, butcher | butcher shop, meat, deli
+convenience, convenience store, corner store, late night snack, snack | convenience store, snack bar, corner store
+drug store, drugstore, pharmacy, chemist, medicine, prescription | pharmacy, drug store
+weed, cannabis, dispensary, pot shop | cannabis store
+stay, sleep, accommodation, lodging, overnight, hotel, motel, hostel, inn, bed and breakfast, room for the night | hotel, motel, hostel, inn, bed & breakfast, lodging, guest house, resort, extended stay hotel
+mall, shopping, shopping center, shopping centre, shopping mall, plaza | shopping mall, shopping center, outlet mall, department store
+clothes, clothing, clothing store, outfit, fashion, wear | clothing store, women's clothing store, men's clothing store, vintage clothing store, boutique, thrift store, sportswear store, department store
+second hand, thrift, used clothes, consignment, vintage | thrift store, used clothing store, vintage clothing store, consignment shop, antique store
+shoe, sneaker, boot | shoe store
+electronics, phone, tv, computer | electronics store, cell phone store, computer store, video game store
+phone repair, fix my phone, screen repair | mobile phone repair shop, phone repair service, cell phone store
+computer repair, laptop repair, fix my computer | computer repair service, computer support and services
+furniture, couch, sofa, mattress, bed | furniture store, bedroom furniture store, mattress store, home goods store
+hardware, hardware store, tool, lumber, home improvement, diy | hardware store, home improvement store, building materials store, tool store
+plant, garden center, garden centre, nursery | garden center, plant nursery, florist
+flower, florist, bouquet | florist, flower delivery, flower designer
+gift, present, souvenir | gift shop, souvenir store, card shop, toy store
+book, bookstore, book store, bookshop | book store, comic book store, used book store
+toy, game | toy store, game store, hobby store, video game store
+pet, pet food, pet store | pet store, pet supply store, pet groomer
+dollar store, cheap stuff, discount | dollar store, discount store
+jewelry, jewellery, engagement ring, wristwatch | jewelry store, jeweler, watch store
+gas, petrol, fuel, gasoline, diesel, gas station, petrol station, fill up | gas station, fuel supplier
+charge, charging, ev charging, ev, ev charger, car charger, charging station, supercharger | electric vehicle charging station
+park my car, parking, parking lot, parking garage, car park | parking lot, parking garage, parking
+car repair, mechanic, garage, oil change, fix my car, brake, auto repair, flat tire, tire | auto repair shop, mechanic, car repair and maintenance service, oil change service, tire shop, brake shop, auto body shop
+car wash | car wash, car detailing service
+rent a car, car rental, hire a car | car rental agency, van rental agency, car sharing location
+buy a car, car dealer, dealership | car dealer, used car dealer
+bike, bicycle, bike shop, buy a bike, bike repair, fix my bike | bicycle store, bicycle shop, bicycle repair shop
+bike share, rent a bike, bike rental | bike sharing station, bicycle rental service
+train, subway, metro, station, transit | subway station, train station, transit station, light rail station
+bus, bus stop, bus station | bus stop, bus station, bus terminal
+airport, flight | airport, international airport, airport terminal
+taxi, cab | taxi service, taxi stand
+toilet, washroom, restroom, bathroom, loo, wc, public toilet, public washroom, pee | public toilet, public bathroom
+water fountain, drinking water, fill my bottle | drinking water
+bank, withdraw money, deposit | bank, credit union, financial institution
+cash, atm, cash machine, money | atm, bank
+exchange money, currency, currency exchange, foreign exchange | currency exchange service
+mail, post office, ship a package, parcel, stamp, courier | post office, shipping and mailing service, courier service, mailbox rental service
+print, printing, photocopy, copy | print shop, copy shop, printing service
+passport photo | passport photo processor, photo shop
+passport, passport office | passport office, visa and passport office, government office
+driver's licence, driver licence, health card, government, service counter | government office, federal government office, city or town hall, department of motor vehicles
+city hall, town hall | city hall, city or town hall
+police, police station | police station, police department
+fire station, fire hall | fire station
+court, courthouse | courthouse, law court
+emergency, hospital, er, emergency room | hospital, emergency room, general hospital
+doctor, clinic, walk-in, walk in clinic, sick, physician, urgent care, medical | walk-in clinic, medical clinic, doctor, medical center, medical office, urgent care center, family practice physician
+dentist, dental, tooth, teeth, toothache | dentist, dental clinic, emergency dental service, dental hygienist
+eye, eye exam, glasses, optometrist, optician | optometrist, optician, eye care center, sunglasses store
+physio, physiotherapy, chiropractor, back pain | physical therapist, physical therapy clinic, chiropractor, sports medicine clinic
+massage, spa, relax | spa, massage therapist, massage spa, day spa, facial spa, wellness center
+therapist, counselling, counseling, mental health | mental health clinic, mental health service, psychologist, counselor, psychotherapist
+vet, veterinarian, animal hospital | veterinarian, animal hospital, emergency veterinarian service
+gym, workout, work out, exercise, fitness | gym, fitness center, physical fitness program, personal trainer, crossfit
+yoga, pilates | yoga studio, pilates studio
+swim, swimming, pool, swimming pool | swimming pool, public swimming pool, aquatic centre, water park
+skate, skating, ice rink, hockey | ice skating rink, hockey rink, arena
+sport, tennis, soccer, basketball | sports complex, athletic field, soccer field, tennis court, basketball court, sports club, stadium
+golf | golf course, golf club, driving range, miniature golf course
+haircut, hair, hair salon, hairdresser, barber | hair salon, barber shop, hairdresser
+nail, manicure, pedicure | nail salon
+beauty, makeup, cosmetics | beauty salon, cosmetics store, beauty supply store
+tattoo, piercing | tattoo shop, body piercing shop
+laundry, laundromat, wash clothes | laundromat, laundry service, laundry
+dry clean, dry cleaner, dry cleaning | dry cleaner
+tailor, alteration, hem | tailor, clothing alteration service
+storage | self-storage facility, storage facility
+movie, cinema, film, movie theater, movie theatre | movie theater
+theater, theatre, show, play, concert, live music, music venue | performing arts theater, live music venue, concert hall, theater, opera house
+museum, exhibit | museum, art museum, history museum, science museum, children's museum
+art, gallery, art gallery | art gallery, art museum, art studio, sculpture
+sightseeing, attraction, thing to do, things to do, tourist, tourist attraction, landmark, what to see | tourist attraction, museum, historical landmark, observation deck, zoo, aquarium, amusement park, art museum
+kid, kids activity, child, children, family fun, family activity, fun | playground, amusement center, amusement park, children's amusement center, indoor playground, zoo, aquarium, children's museum, water park, bowling alley, video arcade
+bowling, arcade | bowling alley, video arcade, amusement center
+playground | playground
+park, nature, green space, picnic, walk my dog | park, city park, nature preserve, garden, dog park, conservation area
+dog park, off leash | dog park
+hike, hiking, trail | hiking area, park, nature preserve, trail, conservation area
+beach, swim at the lake | beach
+lake, pond, river, water | lake, pond, river, creek, bay
+garden | garden, botanical garden
+cemetery, graveyard | cemetery
+library, borrow a book, study, quiet place | library, public library, university library
+school | school, elementary school, high school, primary school, secondary school
+university, college | university, college, community college
+daycare, day care, childcare, child care, babysitter | day care center, preschool, child care agency
+tutor, tutoring, lesson | tutoring service, education center, learning center
+work, coworking, office space, wifi | coworking space, library, cafe
+church, mass | church, catholic church, christian church, place of worship
+mosque, masjid, pray | mosque, place of worship, islamic
+temple | hindu temple, buddhist temple, temple, place of worship, gurdwara
+synagogue | synagogue
+worship, religion | place of worship, church, mosque, synagogue, temple
+community centre, community center, rec centre, rec center, recreation | community center, recreation center, sports complex
+lawyer, legal, attorney | law firm, lawyer, legal services
+tax, accountant, bookkeeping | accountant, tax preparation service, accounting firm, tax consultant
+real estate, realtor, apartment, rent an apartment | real estate agency, real estate agent, apartment complex, apartment rental agency
+insurance | insurance agency, insurance broker
+plumber, leak | plumber
+electrician | electrician
+locksmith, key, locked out | locksmith, key duplication service
+wedding, party venue, banquet, event | event venue, wedding venue, banquet hall
