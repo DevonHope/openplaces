@@ -179,12 +179,16 @@ import { osmSection } from "/static/osm.js";
   // ---------------------------------------------------------------- optional layers
   const isOn = (l) => { const v = localStorage.getItem("layer." + l.id); return v === null ? !!l.on : v === "1"; };
 
+  const boxes = {}; // the switches, by layer
+  const turnOn = (id) => { if (boxes[id] && !boxes[id].checked) boxes[id].click(); };
+
   function layerSwitches() {
     if (!layers.length) return;
     $("layers").hidden = false;
     for (const l of layers) {
       const box = el("input", { type: "checkbox" });
       box.checked = isOn(l);
+      boxes[l.id] = box;
       box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); l.show(map, box.checked); });
       $("layers").append(el("label", {}, box, " " + l.label), el("div", { class: "legend", id: "legend-" + l.id, hidden: "" }));
     }
@@ -197,7 +201,7 @@ import { osmSection } from "/static/osm.js";
   function panel(nodes, closed, fromResults) {
     leavePanel(); leaveDirections();
     panelClosed = closed;
-    const listed = fromResults && (lastResults.length || addresses.items().length);
+    const listed = fromResults && (lastResults.length || lines.results.length || addresses?.items().length);
     const back = el("button", { class: "back", type: "button", text: listed ? "← Results" : "← Close" });
     back.addEventListener("click", () => { leavePanel(); listed ? showResults() : (detail.hidden = true); });
     selectedId = null; draw();
@@ -285,13 +289,16 @@ import { osmSection } from "/static/osm.js";
     const c = map.getCenter(), lat = +c.lat.toFixed(5), lon = +c.lng.toFixed(5);
     let stored = [];
     try {
-      const street = await addresses?.search(q, mine.signal); // what the text looks like decides which comes first
-      if (street) { lastResults = []; showResults(); addresses.go(addresses.first); }
-      // An address is looked up here only; other searches also go to the source.
-      const live = street ? null : post("/places/search/live", { q, lat, lon }, mine.signal);
+      // What the text looks like decides which comes first.
+      const [address] = await Promise.all([addresses?.search(q, mine.signal), findLines(q, mine.signal)]);
+      const street = address && !lines.likely;
+      if (street || lines.likely) { lastResults = []; showResults(); }
+      if (street) addresses.go(addresses.first);
+      // Addresses and lines are looked up here only; other searches also go to the source.
+      const live = address || lines.likely ? null : post("/places/search/live", { q, lat, lon }, mine.signal);
       live?.catch(() => {});
       stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=60`, mine.signal)).places;
-      if (stored.length || addresses?.first) { lastResults = stored; showResults(); if (!street && stored.length) fit(stored); }
+      if (stored.length || addresses?.first || lines.results.length) { lastResults = stored; showResults(); if (!street && !lines.likely && stored.length) fit(stored); }
       if (!live) { $("searching").textContent = ""; return; }
       $("searching").textContent = "Searching live…";
       const slow = setTimeout(() => { if (searching === mine) $("searching").textContent = "Still searching. A place nobody here has looked for before can take 20 seconds."; }, 4000);
@@ -310,17 +317,30 @@ import { osmSection } from "/static/osm.js";
     }
   });
 
-  // Addresses are found while typing.
+  // Lines of public transit that fit the text.
+  const transit = allLayers.find((l) => l.find);
+  let lines = { likely: false, results: [] };
+  async function findLines(q, signal) {
+    lines = { likely: false, results: [] };
+    const c = map.getCenter().wrap();
+    try { lines = await transit.find(q.trim(), `lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}`, signal); } catch (e) { if (e.name === "AbortError") throw e; }
+    return lines.likely;
+  }
+
+  // Addresses and lines are found while typing.
   let typed = 0, guessing = null;
   $("q").addEventListener("input", () => {
     clearTimeout(typed);
     guessing?.abort();
     typed = setTimeout(async () => {
       const q = $("q").value.trimStart();
-      if (!addresses || q.trim().length < 3) return;
+      if (!q.trim()) return;
       searching?.abort();
       const mine = (guessing = new AbortController());
-      try { if (await addresses.search(q, mine.signal)) { lastResults = []; showResults(); } } catch { /* typed on */ }
+      try {
+        const known = await Promise.all([q.trim().length < 3 ? addresses?.clear() : addresses?.search(q, mine.signal), findLines(q, mine.signal)]);
+        if (known.some(Boolean)) { lastResults = []; showResults(); }
+      } catch { /* typed on */ }
     }, 200);
   });
 
@@ -337,12 +357,18 @@ import { osmSection } from "/static/osm.js";
     leavePanel(); leaveDirections();
     detail.hidden = true; results.hidden = false;
     const streets = addresses?.items(lastResults.length) || [], first = addresses?.likely;
-    results.replaceChildren(...(first ? streets : []), ...(lastResults.length ? lastResults.map((p) => {
+    const rows = lines.results.slice(0, lines.likely ? 8 : 2).map((r) => {
+      const li = transit.item(r), go = () => { turnOn(transit.id); transit.open(r); };
+      li.addEventListener("click", go);
+      li.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+      return li;
+    });
+    results.replaceChildren(...rows, ...(first ? streets : []), ...(lastResults.length ? lastResults.map((p) => {
       const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: subline(p) }));
       li.addEventListener("click", () => openPlace(p.id, true));
       li.addEventListener("keydown", (e) => { if (e.key === "Enter") openPlace(p.id, true); });
       return li;
-    }) : streets.length ? [] : [el("li", { class: "sub", text: "No places found." })]), ...(first ? [] : streets));
+    }) : streets.length || rows.length ? [] : [el("li", { class: "sub", text: "No places found." })]), ...(first ? [] : streets));
   }
 
   // ---------------------------------------------------------------- details

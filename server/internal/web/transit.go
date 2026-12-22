@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"openplaces/internal/gtfs"
 	"openplaces/internal/live"
@@ -23,6 +24,7 @@ func (s *Server) transitRoutes(mux *http.ServeMux, prefix string, wrap func(hand
 	mux.Handle("GET "+prefix+"/transit/tiles/{z}/{x}/{y}", wrap(s.apiTransitTile))
 	mux.Handle("POST "+prefix+"/transit/view", wrap(post(s.apiTransitView)))
 	mux.Handle("GET "+prefix+"/transit/stop", wrap(s.apiTransitStop))
+	mux.Handle("GET "+prefix+"/transit/search", wrap(s.apiTransitSearch))
 	mux.Handle("GET "+prefix+"/transit/route", wrap(s.apiTransitRoute))
 	mux.Handle("GET "+prefix+"/transit/trip", wrap(s.apiTransitTrip))
 }
@@ -157,6 +159,35 @@ func (s *Server) apiTransitStop(w http.ResponseWriter, r *http.Request, _ string
 	}
 	v, err := s.transit.Stop(r.Context(), feed, id, limit, time.Now())
 	sendTransit(w, r, v, err)
+}
+
+func (s *Server) apiTransitSearch(w http.ResponseWriter, r *http.Request, _ string) {
+	q := r.URL.Query()
+	text := strings.TrimSpace(q.Get("q"))
+	if text == "" || utf8.RuneCountInString(text) > 200 {
+		jsonError(w, http.StatusBadRequest, "q must be 1-200 characters")
+		return
+	}
+	limit, err := intParam(r, "limit", 8, 1, 50)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var near *[2]float64
+	if q.Get("lat") != "" || q.Get("lon") != "" {
+		lat, lon, ok := parsePair(q.Get("lat") + "," + q.Get("lon"))
+		if !ok {
+			jsonError(w, http.StatusBadRequest, "lat and lon must be valid coordinates")
+			return
+		}
+		near = &[2]float64{lat, lon}
+	}
+	found, err := s.transit.SearchRoutes(r.Context(), text, near, limit)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	writeJSON(w, found)
 }
 
 func (s *Server) apiTransitRoute(w http.ResponseWriter, r *http.Request, _ string) {

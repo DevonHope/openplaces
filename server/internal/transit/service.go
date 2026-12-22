@@ -53,8 +53,9 @@ type feed struct {
 	data    *gtfs.Feed
 	running bool
 	now     *liveNow
-	failed  bool      // the first try brought nothing
-	wanted  time.Time // a trip was planned: follow it until then, map or no map
+	failed  bool         // the first try brought nothing
+	lines   []routeEntry // to search in; made when first needed
+	wanted  time.Time    // a trip was planned: follow it until then, map or no map
 }
 
 // liveNow is the latest from all of a feed's live addresses.
@@ -132,7 +133,7 @@ func (s *Service) current(ctx context.Context) error {
 			} else {
 				later(f.data.Close)
 			}
-			f.data, f.now = data, nil
+			f.data, f.now, f.lines = data, nil, nil
 			if err := json.Unmarshal(c.Summary, &f.sum); err != nil {
 				return err
 			}

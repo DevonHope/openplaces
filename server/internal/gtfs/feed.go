@@ -618,3 +618,31 @@ func (f *Feed) Platform(id string) string {
 func (f *Feed) Zone() *time.Location { return f.loc }
 
 func (f *Feed) Location(s *Stop) *time.Location { return f.location(s) }
+
+// EachRoute calls each with every route that has trips, and where it stops.
+func (f *Feed) EachRoute(each func(r *Route, stops [][2]float64)) {
+	at := map[int32]map[int32]bool{}
+	for _, p := range f.patterns {
+		m := at[p.route]
+		if m == nil {
+			m = map[int32]bool{}
+			at[p.route] = m
+		}
+		for _, c := range p.calls {
+			m[c.stop] = true
+		}
+	}
+	for id, m := range at {
+		r := f.routes[id]
+		if r == nil {
+			continue
+		}
+		stops := make([][2]float64, 0, len(m))
+		for s := range m {
+			if st := f.stops[s]; st != nil {
+				stops = append(stops, [2]float64{st.Lat, st.Lon})
+			}
+		}
+		each(r, stops)
+	}
+}

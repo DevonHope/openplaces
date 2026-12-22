@@ -335,6 +335,22 @@ A stop or station with its next departures (`limit` 1-100, default 20, up to 24 
 - Departures are sorted by `expected`, or else `planned`. `code`, `platform`, `number`, `short`, `long`, `text` and `url` can be absent;
   `wheelchair`, `until` and `liveAt` can be `null`.
 
+#### `GET /api/v1/transit/search?q=&lat=&lon=&limit=`
+
+Lines that fit a text: a number ("26", "504A"), a name ("king streetcar", "lakeshore west"), an agency
+with either ("miway 26"), or a kind with few lines ("subway"). `lat` and `lon`: the map centre, to put
+the lines around there first. `limit` 1-50, default 8. Every word has to fit, so "26 Example St" finds none.
+
+```json
+{"likely": true, "results": [{"feed": "x-1", "id": "26", "short": "26", "long": "Old Mill", "kind": "bus",
+  "color": "#ed1c24", "textColor": "#ffffff", "agency": "Example Transit", "distance": 635, "vehicles": 5}]}
+```
+
+`likely`: probably a line is meant, so list all of them first and don't call `/places/search/live`. Otherwise
+list the first two above the places. Ask from the first character typed. `distance` is in metres to the nearest stop, `null`
+without a position; `vehicles` counts those on the road as far as known. Choosing one switches the transit layer on and
+opens the route.
+
 #### `GET /api/v1/transit/route?feed=<id>&route=<id>`
 
 `route` as above, `agency`, `agencyUrl`, `url`, `vehicles` (how many are on the road, as far as is known), `alerts`, `source`, and

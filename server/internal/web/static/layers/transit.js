@@ -255,7 +255,7 @@ function begin(next) {
     back.addEventListener("click", () => { trail.pop(); begin(last); });
     nodes.push(back);
   }
-  ctx.panel([...nodes, open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } });
+  ctx.panel([...nodes, open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } }, trail.length === 0 && next.found);
   load(open);
   if (before !== open.feed) look();
 }
@@ -457,6 +457,16 @@ export default {
     apply();
     look();
   },
+
+  // Lines that fit a text, to list among the search results.
+  find: (q, near, signal) => ctx.get(`/transit/search?q=${encodeURIComponent(q)}&${near}`, signal),
+  item(r) {
+    const { el } = ctx, far = r.distance > 3000 ? `${Math.round(r.distance / 1000)} km away` : null;
+    const name = r.short && r.long ? r.long : r.long || r.short;
+    return el("li", { class: "line", tabindex: "0" }, el("div", { class: "name" }, signOf(r), " " + name),
+      el("div", { class: "sub", text: [KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ") }));
+  },
+  open(r) { show({ type: "route", feed: r.feed, id: r.id, found: true }, true); },
 
   show(_, visible) {
     on = visible;
