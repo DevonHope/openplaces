@@ -36,9 +36,10 @@ type Vehicle struct {
 	Start     string    `json:"start,omitempty"`
 	Lat       float64   `json:"lat"`
 	Lon       float64   `json:"lon"`
-	Bearing   *int      `json:"bearing"`   // degrees from north
-	Delay     *int      `json:"delay"`     // seconds; negative is early
-	Occupancy *int      `json:"occupancy"` // as in GTFS-Realtime: 0 empty to 6 not taking anybody
+	Bearing   *int      `json:"bearing"`             // degrees from north
+	Delay     *int      `json:"delay"`               // seconds; negative is early
+	Occupancy *int      `json:"occupancy"`           // as in GTFS-Realtime: 0 empty to 6 not taking anybody
+	Estimated bool      `json:"estimated,omitempty"` // worked out from when it is due at the next stop
 	At        time.Time `json:"at"`
 }
 
@@ -55,7 +56,7 @@ type LiveState struct {
 }
 
 // answer needs s.mu.
-func (s *Service) answer(v *live.View, zoom float64) Answer {
+func (s *Service) answer(v *live.View, zoom float64, estimated bool) Answer {
 	a := Answer{Feeds: []LiveState{}, Vehicles: []Vehicle{}}
 	for _, id := range s.order {
 		f := s.feeds[id]
@@ -64,12 +65,12 @@ func (s *Service) answer(v *live.View, zoom float64) Answer {
 		}
 		st := LiveState{ID: id}
 		if f.now == nil {
-			a.Loading = true
+			a.Loading = a.Loading || !f.failed
 		} else {
 			t := f.now.at.UTC()
 			st.UpdatedAt = &t
 			for _, x := range f.now.vehicles {
-				if zoom+0.01 >= float64(gtfs.FromZoom(x.Kind)) && x.Lat >= v.Box.MinLat && x.Lat <= v.Box.MaxLat && x.Lon >= v.Box.MinLon && x.Lon <= v.Box.MaxLon {
+				if (estimated || !x.Estimated) && zoom+0.01 >= float64(gtfs.FromZoom(x.Kind)) && x.Lat >= v.Box.MinLat && x.Lat <= v.Box.MaxLat && x.Lon >= v.Box.MinLon && x.Lon <= v.Box.MaxLon {
 					x.Feed = id
 					a.Vehicles = append(a.Vehicles, x)
 				}
@@ -113,7 +114,7 @@ type Departure struct {
 	Platform string  `json:"platform,omitempty"`
 	Planned  string  `json:"planned"`         // RFC 3339, in the stop's time zone; "" for a run that is not in the timetable
 	Expected *string `json:"expected"`        // null: no live data
-	Delay    *int    `json:"delay"`           // seconds
+	Delay    *int    `json:"delay"`           // seconds; null also when it isn't known which planned run this is
 	Status   string  `json:"status"`          // scheduled, live, cancelled, skipped, or added
 	Loose    bool    `json:"loose,omitempty"` // about then: it runs every so many minutes
 	at       time.Time
@@ -236,7 +237,10 @@ func departures(feed string, planned []gtfs.Departure, lv *liveNow, now time.Tim
 		d := Departure{Route: routeOf(feed, p.Route), Headsign: p.Headsign, Trip: p.ID, Date: p.Date, Start: p.Start, Number: number(p.Route, p.Name), Platform: p.Stop.Platform,
 			Planned: stamp(p.Depart, p.Zone), Status: "scheduled", Loose: p.Loose, at: p.Depart}
 		if u := lv.find(&p.Trip, p.Depart.Sub(now).Abs() < 12*time.Hour); u != nil {
-			if u.Status == gtfs.TripCancelled || u.Status == gtfs.TripDeleted {
+			if u.Status == gtfs.TripDeleted { // not to be shown, as the specification has it
+				continue
+			}
+			if u.Status == gtfs.TripCancelled {
 				d.Status = "cancelled"
 			} else {
 				calls := u.Apply(append(slices.Clone(p.Before), p.Call))
@@ -248,6 +252,9 @@ func departures(feed string, planned []gtfs.Departure, lv *liveNow, now time.Tim
 				case e.Live:
 					when, late := stamp(e.DepartAt, p.Zone), int(e.DepartAt.Sub(p.Depart).Seconds())
 					d.Status, d.Expected, d.Delay, d.at = "live", &when, &late, e.DepartAt
+					if u.ByTime {
+						d.Delay = nil
+					}
 				}
 			}
 		}
@@ -432,6 +439,9 @@ func (s *Service) Trip(ctx context.Context, feedID, id, date, start string, now 
 		if e.Live && !e.Skipped {
 			w, d := stamp(when, zone), int(when.Sub(planned).Seconds())
 			c.Expected, c.Delay = &w, &d
+			if u.ByTime {
+				c.Delay = nil
+			}
 		}
 		out.Calls = append(out.Calls, c)
 	}

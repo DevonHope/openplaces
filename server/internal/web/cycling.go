@@ -35,10 +35,11 @@ func layerEvents[E any](views *live.Views[E], r *http.Request, user string) (<-c
 
 // view is what a client says it looks at.
 type view struct {
-	Client string
-	BBox   []float64
-	Zoom   float64
-	Feeds  []string // transit only
+	Client    string
+	BBox      []float64
+	Zoom      float64
+	Feeds     []string // transit only
+	Estimated bool     // transit only
 
 	box *store.BBox // nil: it stopped looking
 }

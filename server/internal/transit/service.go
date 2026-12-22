@@ -7,7 +7,6 @@ import (
 	"log"
 	"maps"
 	"math/rand/v2"
-	"net/http"
 	"sort"
 	"sync"
 	"time"
@@ -222,8 +221,9 @@ func sees(v *live.View, f *feed) bool {
 }
 
 // Watch sets what a client looks at, starts the live data it needs, and returns the vehicles there.
-// also names feeds to follow although they are elsewhere.
-func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox, zoom float64, also []string) (Answer, error) {
+// also names feeds to follow although they are elsewhere. Estimated positions are for those who ask for them,
+// so that nobody takes them for measured ones.
+func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox, zoom float64, also []string, estimated bool) (Answer, error) {
 	if err := s.current(ctx); err != nil {
 		return Answer{}, err
 	}
@@ -235,11 +235,11 @@ func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox
 	defer s.mu.Unlock()
 	for _, id := range s.order {
 		if f := s.feeds[id]; !f.running && len(f.conf.Realtime) > 0 && sees(v, f) {
-			f.running = true
+			f.running, f.failed = true, false
 			go s.run(id)
 		}
 	}
-	return s.answer(v, zoom), nil
+	return s.answer(v, zoom, estimated), nil
 }
 
 // turn tells those who wait that the live data changed. Needs s.mu.
@@ -302,7 +302,8 @@ func (s *Service) Updates(id string) (raw []byte, round int64, turned <-chan str
 
 // address is one of a feed's live addresses, and when to ask it next.
 type address struct {
-	url            string
+	Address
+	named          gtfs.Named
 	next           time.Time
 	pace           time.Duration
 	etag, modified string
@@ -337,7 +338,7 @@ func (s *Service) run(id string) {
 		if all == nil || known != conf.Version {
 			all, known = nil, conf.Version
 			for _, u := range conf.Realtime {
-				all = append(all, &address{url: u, pace: 30 * time.Second})
+				all = append(all, &address{Address: ParseAddress(u), pace: 30 * time.Second})
 			}
 		}
 
@@ -350,7 +351,7 @@ func (s *Service) run(id string) {
 			}
 			wg.Go(func() {
 				got, err := s.ask(a)
-				if err != nil && a.failures == 1 && s.ctx.Err() == nil {
+				if err != nil && a.failures == 1 && s.ctx.Err() == nil && !errors.Is(err, errNoKey) { // "transit list" tells about keys
 					log.Printf("transit: %s: live data: %v", id, err)
 				}
 				mu.Lock()
@@ -404,31 +405,21 @@ func (s *Service) ask(a *address) (bool, error) {
 		if errors.As(err, &se) && se.Wait > wait {
 			wait = se.Wait
 		}
+		if errors.Is(err, errNoKey) { // this asked nobody, and an admin may enter it any moment
+			wait = maxPoll
+		}
 		a.next = time.Now().Add(wait + rand.N(wait/4))
 		return false, err
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
-	head := map[string]string{"If-None-Match": a.etag, "If-Modified-Since": a.modified}
-	res, err := s.fetch.Request(ctx, a.url, head)
+	msg, header, err := a.get(ctx, s.fetch, s.st.Setting, map[string]string{"If-None-Match": a.etag, "If-Modified-Since": a.modified})
 	if err != nil {
 		return fail(err)
 	}
-	defer res.Body.Close()
-	same := res.StatusCode == http.StatusNotModified
-	var msg *gtfs.Realtime
-	if !same {
-		b, err := fetch.ReadAll(res.Body, liveLimit)
-		if err != nil {
-			return fail(err)
-		}
-		if msg, err = gtfs.ParseRealtime(b); err != nil {
-			return fail(err)
-		}
-		if msg.At.IsZero() || time.Until(msg.At) > time.Minute {
-			msg.At = time.Now()
-		}
-		same = a.last != nil && msg.At.Equal(a.last.At)
+	same := msg == nil || a.last != nil && msg.At.Equal(a.last.At)
+	if a.ByTime && msg != nil && a.last != nil && len(msg.Trips) == 0 && len(a.last.Trips) > 0 && time.Since(a.last.At) < stale {
+		same = true // a line doesn't empty at once: a lapse of theirs, and what they said before still holds
 	}
 	a.failures = 0
 	switch {
@@ -443,7 +434,7 @@ func (s *Service) ask(a *address) (bool, error) {
 		if len(msg.Trips) == 0 && len(msg.Vehicles) == 0 {
 			a.pace = max(a.pace, alertsPoll)
 		}
-		a.etag, a.modified = res.Header.Get("ETag"), res.Header.Get("Last-Modified")
+		a.etag, a.modified = header.Get("ETag"), header.Get("Last-Modified")
 		if !same {
 			a.last = msg
 		}
@@ -457,6 +448,7 @@ func tripKey(id, date, start string) string { return id + "\x00" + date + "\x00"
 // gather joins what a feed's addresses said last.
 func (s *Service) gather(data *gtfs.Feed, all []*address) *liveNow {
 	now := &liveNow{trips: map[string]*gtfs.TripUpdate{}, byID: map[string]*gtfs.TripUpdate{}}
+	var seen []gtfs.VehicleAt
 	for _, a := range all {
 		if a.last == nil || a.failures > 0 && time.Since(a.last.At) > stale {
 			continue
@@ -465,11 +457,25 @@ func (s *Service) gather(data *gtfs.Feed, all []*address) *liveNow {
 			now.at = a.last.At
 		}
 		now.alerts = append(now.alerts, a.last.Alerts...)
-		if len(a.last.Trips) > 0 { // two messages in a row are one with both contents
-			now.raw = append(now.raw, data.EncodeTrips(s.ctx, a.last.At, a.last.Trips, time.Now())...)
+		trips := a.last.Trips
+		if a.ByTime {
+			var guessed []gtfs.VehicleAt
+			var err error
+			if trips, guessed, a.named, err = data.ByTime(s.ctx, a.last.At, trips, a.named, time.Now()); err != nil {
+				if s.ctx.Err() == nil {
+					log.Printf("transit: %v", err)
+				}
+				continue
+			}
+			if time.Since(a.last.At) < stale {
+				seen = append(seen, guessed...)
+			}
 		}
-		for i := range a.last.Trips {
-			t := &a.last.Trips[i]
+		if len(trips) > 0 { // two messages in a row are one with both contents
+			now.raw = append(now.raw, data.EncodeTrips(s.ctx, a.last.At, trips, time.Now())...)
+		}
+		for i := range trips {
+			t := &trips[i]
 			switch t.Status {
 			case gtfs.TripAdded, gtfs.TripNew, gtfs.TripUnscheduled:
 				now.extra = append(now.extra, t)
@@ -491,36 +497,39 @@ func (s *Service) gather(data *gtfs.Feed, all []*address) *liveNow {
 			if v.At.IsZero() {
 				v.At = a.last.At
 			}
-			if time.Since(v.At) > stale {
-				continue
-			}
-			route, headsign, ok := data.TripRoute(s.ctx, v.TripRef.ID)
-			if !ok { // a trip the timetable doesn't know can still name its route
-				if route, ok = data.Route(v.Route); !ok {
-					continue // not in service, or not a route of ours
-				}
-			}
-			x := Vehicle{ID: v.ID, Label: v.Label, Trip: v.TripRef.ID, Date: v.Date, Start: v.Start, Route: route.ID, Line: route.Label(), Kind: route.Kind, Color: route.Color, TextColor: route.TextColor,
-				Headsign: headsign, Lat: v.Lat, Lon: v.Lon, At: v.At.UTC()}
-			if x.ID == "" {
-				x.ID = x.Label
-			}
-			if x.ID == "" {
-				x.ID = x.Trip
-			}
-			if v.Bearing >= 0 {
-				b := int(v.Bearing+0.5) % 360
-				x.Bearing = &b
-			}
-			if v.Occupancy >= 0 && v.Occupancy <= 6 {
-				o := v.Occupancy
-				x.Occupancy = &o
-			}
-			if t := now.byID[x.Trip]; t != nil {
-				x.Delay = delayNow(s.ctx, data, t, time.Now())
-			}
-			now.vehicles = append(now.vehicles, x)
+			seen = append(seen, v)
 		}
+	}
+	for _, v := range seen {
+		if time.Since(v.At) > stale {
+			continue
+		}
+		route, headsign, ok := data.TripRoute(s.ctx, v.TripRef.ID)
+		if !ok { // a trip the timetable doesn't know can still name its route
+			if route, ok = data.Route(v.Route); !ok {
+				continue // not in service, or not a route of ours
+			}
+		}
+		x := Vehicle{ID: v.ID, Label: v.Label, Trip: v.TripRef.ID, Date: v.Date, Start: v.Start, Route: route.ID, Line: route.Label(), Kind: route.Kind, Color: route.Color, TextColor: route.TextColor,
+			Headsign: headsign, Lat: v.Lat, Lon: v.Lon, Estimated: v.Estimated, At: v.At.UTC()}
+		if x.ID == "" {
+			x.ID = x.Label
+		}
+		if x.ID == "" {
+			x.ID = x.Trip
+		}
+		if v.Bearing >= 0 {
+			b := int(v.Bearing+0.5) % 360
+			x.Bearing = &b
+		}
+		if v.Occupancy >= 0 && v.Occupancy <= 6 {
+			o := v.Occupancy
+			x.Occupancy = &o
+		}
+		if t := now.byID[x.Trip]; t != nil {
+			x.Delay = delayNow(s.ctx, data, t, time.Now())
+		}
+		now.vehicles = append(now.vehicles, x)
 	}
 	sort.Slice(now.vehicles, func(i, j int) bool { return now.vehicles[i].ID < now.vehicles[j].ID })
 	return now
@@ -528,6 +537,9 @@ func (s *Service) gather(data *gtfs.Feed, all []*address) *liveNow {
 
 // delayNow is how late a trip is at its next stop.
 func delayNow(ctx context.Context, data *gtfs.Feed, t *gtfs.TripUpdate, now time.Time) *int {
+	if t.ByTime {
+		return nil
+	}
 	if t.HasDelay {
 		return &t.Delay
 	}

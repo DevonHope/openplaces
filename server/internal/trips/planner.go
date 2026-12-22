@@ -548,6 +548,12 @@ func (p *Planner) ride(l leg, zone *time.Location) *Ride {
 	for _, s := range l.Stops {
 		r.Between = append(r.Between, p.call(s, zone, false))
 	}
+	if p.transit.OnlyByTime(feed, r.Trip) {
+		r.From.Delay, r.To.Delay = nil, nil
+		for i := range r.Between {
+			r.Between[i].Delay = nil
+		}
+	}
 	_, a := split(l.From.StopID)
 	_, b := split(l.To.StopID)
 	r.Alerts = p.transit.Notices(feed, routeID, r.Trip, []string{a, b}, l.StartTime)

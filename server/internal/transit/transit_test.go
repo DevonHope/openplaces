@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"openplaces/internal/fetch"
+	"openplaces/internal/gtfs"
 	"openplaces/internal/mvt"
 	"openplaces/internal/store"
 )
@@ -84,6 +85,23 @@ func (a *agency) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		update := field(field(nil, 1, trip), 2, field(num(nil, 1, 1), 3, num(nil, 1, uint64(a.late))))
 		m := field(nil, 1, num(nil, 3, uint64(time.Now().Unix())))
 		w.Write(field(m, 2, field(nil, 3, update)))
+	case r.URL.Path == "/metro": // says when, but under a wrong name; only with a key
+		if r.URL.Query().Get("key") != "s&cret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		m := field(nil, 1, num(nil, 3, uint64(time.Now().Unix())))
+		if a.calls["with the key"]++; a.calls["with the key"] == 1 { // later it has lapses
+			t := field(field(nil, 1, []byte("x0000")), 5, []byte("R"))
+			update := field(nil, 1, t)
+			for i, stop := range []string{"A", "B"} {
+				due := time.Now().UTC().Truncate(10 * time.Minute).Add(time.Duration(11+5*i) * time.Minute)
+				update = field(update, 2, field(field(nil, 2, num(nil, 2, uint64(due.Unix()))), 4, []byte(stop)))
+			}
+			update = field(update, 3, field(nil, 2, []byte("Bus 1")))
+			m = field(m, 2, field(nil, 3, update))
+		}
+		w.Write(m)
 	default:
 		http.NotFound(w, r)
 	}
@@ -204,11 +222,11 @@ func TestFollowsLiveDataWhileWatched(t *testing.T) {
 	news, stop := s.Views().Subscribe("alice", "client-1")
 	defer stop()
 	here, away := store.BBox{MinLon: -0.2, MinLat: 51.4, MaxLon: 0, MaxLat: 51.6}, store.BBox{MinLon: 10, MinLat: 40, MaxLon: 11, MaxLat: 41}
-	if x, err := s.Watch(ctx, "alice", "client-1", away, 14, nil); err != nil || x.Loading || len(x.Feeds) != 0 {
+	if x, err := s.Watch(ctx, "alice", "client-1", away, 14, nil, false); err != nil || x.Loading || len(x.Feeds) != 0 {
 		t.Errorf("elsewhere: %+v %v", x, err)
 	}
 	for _, u := range []string{"alice", "bob"} {
-		if x, err := s.Watch(ctx, u, "client-1", here, 14, nil); err != nil || !x.Loading && x.Feeds[0].UpdatedAt == nil {
+		if x, err := s.Watch(ctx, u, "client-1", here, 14, nil, false); err != nil || !x.Loading && x.Feeds[0].UpdatedAt == nil {
 			t.Errorf("%+v %v", x, err)
 		}
 	}
@@ -250,7 +268,8 @@ func TestCatalogue(t *testing.T) {
 		"old,gtfs,GB,Springfield,,,https://example.org/old.zip,0,,,51.4,51.6,-0.2,0,deprecated,near\n" +
 		"zero,gtfs,GB,Oops,,,https://example.org/z.zip,0,,,0,60,-5,0,active,\n" +
 		"live,gtfs_rt,GB,Springfield,,near|far,http://example.org/live,0,,,,,,,active,\n" +
-		"key,gtfs_rt,GB,Springfield,,far,https://example.org/key,1,,,,,,,active,\n"
+		"key,gtfs_rt,GB,Springfield,,far,https://example.org/key,1,,,,,,,active,\n" +
+		"bad,gtfs_rt,GB,Springfield,,near,https://example.org/?x={here_api_key},0,,,,,,,active,\n" // nobody but the owner gets keys
 	all, err := parseCatalogue([]byte(csv))
 	if err != nil || len(all) != 3 {
 		t.Fatalf("%+v %v", all, err)
@@ -261,5 +280,76 @@ func TestCatalogue(t *testing.T) {
 	}
 	if len(got[0].Realtime) != 1 || got[0].Realtime[0] != "https://example.org/live" || !got[1].RealtimeKeys {
 		t.Errorf("live data: %+v", got)
+	}
+}
+
+func TestLiveDataByTimeWithAKey(t *testing.T) {
+	_, k, s, url := start(t)
+	live := url + "/metro?key={spring_key}#by-time"
+	if err := ParseAddress(live).Check(); err != nil {
+		t.Error(err)
+	}
+	for _, bad := range []string{"ftp://example.org", "https://example.org/#fast", "https://example.org/{Key}", "/file"} {
+		if ParseAddress(bad).Check() == nil {
+			t.Errorf("%s passes", bad)
+		}
+	}
+	if err := k.Update(ctx, []store.TransitFeed{{ID: "spring", Name: "Springfield", Source: url + "/gtfs.zip", Realtime: []string{live}}}, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := k.Open(k.feeds(t)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+	a := ParseAddress(live)
+	if _, err := a.Try(ctx, k.Fetch, data, k.Store.Setting); err == nil || !strings.Contains(err.Error(), "spring_key") {
+		t.Errorf("without a key: %v", err)
+	}
+	if _, err := a.Try(ctx, k.Fetch, data, func(context.Context, string) (string, error) { return "wrong", nil }); err == nil || strings.Contains(err.Error(), "wrong") {
+		t.Errorf("with a wrong key: %v", err)
+	}
+	down := ParseAddress("https://127.0.0.1:1/?key={spring_key}")
+	if _, err := down.Try(ctx, k.Fetch, data, func(context.Context, string) (string, error) { return "s&cret", nil }); err == nil || strings.Contains(err.Error(), "cret") {
+		t.Errorf("an error shows the key: %v", err)
+	}
+	if err := k.Store.SetSetting(ctx, "spring_key", "s&cret", "alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	trip := next()
+	here := store.BBox{MinLon: -0.2, MinLat: 51.4, MaxLon: 0, MaxLat: 51.6}
+	if _, err := s.Want(ctx, here); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Stop(ctx, "spring", "A", 10, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trip != next() {
+		t.Skip("the next bus left meanwhile")
+	}
+	for _, x := range d.Departures {
+		if x.Trip == trip && (x.Status != "live" || x.Expected == nil || x.Delay != nil) || x.Trip == "x0000" && x.Status == "live" && trip != "x0000" {
+			t.Errorf("departure: %+v", x)
+		}
+	}
+	if y, err := s.Trip(ctx, "spring", trip, "", "", time.Now()); err != nil || y.Status != "live" || y.Calls[1].Expected == nil || y.Calls[1].Delay != nil {
+		t.Errorf("trip: %+v %v", y, err)
+	}
+	if !s.OnlyByTime("spring", trip) || s.OnlyByTime("spring", "x0001") {
+		t.Error("it isn't told that the trip was only guessed")
+	}
+	if x, err := s.Watch(ctx, "alice", "client-1", here, 14, nil, true); err != nil || len(x.Vehicles) != 1 || !x.Vehicles[0].Estimated || x.Vehicles[0].Label != "Bus 1" || x.Vehicles[0].Trip != trip || x.Vehicles[0].Delay != nil {
+		t.Errorf("vehicles: %+v %v", x, err)
+	}
+	if x, err := s.Watch(ctx, "alice", "client-1", here, 14, nil, false); err != nil || len(x.Vehicles) != 0 {
+		t.Errorf("an estimate given to one who doesn't know of them: %+v %v", x, err)
+	}
+
+	// A lapse: the next answer is empty, and what was known stays.
+	own := &address{Address: a, last: &gtfs.Realtime{At: time.Now().Add(-time.Minute), Trips: make([]gtfs.TripUpdate, 3)}}
+	if news, err := s.ask(own); err != nil || news || len(own.last.Trips) != 3 {
+		t.Errorf("%v %v", news, err)
 	}
 }

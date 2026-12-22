@@ -103,6 +103,12 @@ func (s *Service) open(id string) *feed {
 	return nil
 }
 
+// OnlyByTime tells whether a run was matched to its trip by the times, so that nobody knows how late it is.
+func (s *Service) OnlyByTime(feed, trip string) bool {
+	f := s.open(feed)
+	return f != nil && f.now != nil && f.now.byID[trip] != nil && f.now.byID[trip].ByTime
+}
+
 // Notices lists what the agency says about a ride: its trip, its route, and the stops where one gets on and off.
 func (s *Service) Notices(feed, route, trip string, stops []string, at time.Time) []Alert {
 	f := s.open(feed)

@@ -43,6 +43,7 @@ type TripUpdate struct {
 	Delay    int    // seconds, when HasDelay
 	HasDelay bool
 	Stops    []StopUpdate
+	ByTime   bool // the trip was found by the times (see Feed.ByTime): how late it is means nothing
 }
 
 type StopUpdate struct {
@@ -69,6 +70,8 @@ type VehicleAt struct {
 	At        time.Time
 	Stop      string
 	Occupancy int // -1 when unknown
+	Estimated bool
+	due       time.Time // at the next stop, when estimated
 }
 
 type Alert struct {
@@ -406,6 +409,9 @@ func (u *StopUpdate) fits(c *Call) bool {
 // reached much sooner than one could get there from the stop before.
 func (t *TripUpdate) left(calls []Call) int {
 	for i := range calls {
+		if t.ByTime && len(t.Stops) > 0 && t.Stops[0].fits(&calls[i]) {
+			return i
+		}
 		for j := range t.Stops {
 			u := &t.Stops[j]
 			if !u.fits(&calls[i]) || u.NoData || u.Skipped {

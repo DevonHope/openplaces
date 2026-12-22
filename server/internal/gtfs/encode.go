@@ -29,7 +29,11 @@ func (f *Feed) EncodeTrips(ctx context.Context, at time.Time, all []TripUpdate, 
 		if date != "" {
 			ref = field(ref, 3, []byte(date))
 		}
-		ref = number(ref, 4, uint64(t.Status))
+		status := t.Status
+		if status == TripDeleted { // the difference is only whether people are told
+			status = TripCancelled
+		}
+		ref = number(ref, 4, uint64(status))
 		if t.Route != "" {
 			ref = field(ref, 5, []byte(t.Route))
 		}

@@ -21,7 +21,7 @@ device.
 | Terrain | hillshade and contours from open elevation tiles: Mapterhorn, or the AWS Terrarium set as the alternative | attribution |
 | Satellite | to decide: free global imagery is coarse (Sentinel-2) or non-commercial; sharp imagery needs a key the server owner supplies | per provider |
 | Transit lines and stops | GTFS feeds agencies publish, found through the Mobility Database catalogue (CC0) | per agency, linked under the layer's switch and in the details |
-| Live vehicles, delays, notices | GTFS-Realtime feeds that need no key | per agency |
+| Live vehicles, delays, notices | GTFS-Realtime feeds; a key where the agency wants one ([TRANSIT.md](TRANSIT.md#live-data)) | per agency |
 | Meshtastic nodes | [MeshMap.net](https://meshmap.net/)'s node list, built from Meshtastic's public MQTT server | no data licence stated; credited on the map; see below |
 | Bike lanes | OSM cycleway tags and signed routes, read from the same extract as the places | ODbL |
 | Shared bikes and scooters | operators' GBFS feeds, found through MobilityData's `systems.csv` | per operator, linked in its details |

@@ -48,6 +48,7 @@ func NewFor(allowed func(netip.Addr) bool) *Fetcher {
 			if len(via) > 3 {
 				return errors.New("too many redirects")
 			}
+			r.Header.Del("Referer") // the address before can hold a key
 			return nil
 		},
 	}}

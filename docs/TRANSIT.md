@@ -25,9 +25,37 @@ The running server shows them at once, after a reload of the map. No restart.
 | `-routes 1,2,4` | only these routes, by number or id. For agencies that publish one timetable with everything and another, with live data, for a part |
 | `-routes=-99,-X` | all but these |
 | `-gtfs URL|FILE -name NAME ID` | one that is not in the catalogue, or that you got after signing up. Put a file into the data folder and give its path in the container, such as `/data/feed.zip`. ID is a short name of your own |
-| `-realtime URL,URL` | its GTFS-Realtime addresses. From the catalogue they come by themselves |
+| `-realtime URL,URL ID` | its GTFS-Realtime addresses, instead of those the catalogue knows. Name all you want: trips, vehicles and notices often have one each, and two sources of notices go together |
 
-Adding a feed again changes its options. `transit remove ID` deletes it. Feeds that need a key can't be added.
+Adding a feed again changes its options. `transit remove ID` deletes it. Timetables that need a key can't be added.
+
+## Live data
+
+The catalogue misses some live data. Look on the agency's or the city's open data pages, and give what you find with
+`-realtime`. Then see what it is good for:
+
+```bash
+docker compose exec openplaces openplaces transit check mdb-123
+```
+
+This asks every live address once. "300 trips, 298 of them in the timetable" is good. "0 of them" means that the live data
+belongs to another timetable of the agency, or that the timetable here has ended.
+
+**With a key.** Write `{name}` where the key goes, as in `https://example.org/trips?key={example_key}`. The
+server puts in the setting of that name (table `settings`) each time it asks, so the key is in no command and no log. Without the
+key the times are the planned ones; `transit list` says which key is missing.
+
+**Right times under wrong names.** Some metros tell well when each train reaches which platform, but not which planned
+trip it makes: `transit check` finds few trips, or trains seem hours early. Put `#by-time` at the end of
+that address. The server then
+
+- gives each train the planned trip it is closest to, keeping their order, at most 20 minutes away;
+- drops planned trips that no train makes, and adds trains that no trip explains;
+- shows the expected times, but not how late a train is, because nobody knows;
+- ignores times that have passed, and bridges answers without any trains for up to five minutes;
+- estimates where each train is between two stops, from when it is due. Such signs are dashed on the map.
+
+The trip planner gets the same.
 
 ## Keep fresh
 
@@ -55,7 +83,6 @@ from the zips. `trips/` belongs to the trip planner: `input/` says which zips an
 
 - Flexible and on-demand services have no fixed stops and are left out.
 - `stop_headsign`, transfers and fares are not read.
-- Agencies that offer live data only with a key show planned times.
 - Live vehicles whose trip and route the timetable doesn't know are not shown.
 - Courses are laid along streets to within some 15 to 20 m, so at the highest zooms a line can run beside its road.
 

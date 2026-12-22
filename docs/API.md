@@ -290,6 +290,7 @@ Draw kinds in the order above, `rail` on top.
 What moves in the visible area, and the wish to hear about it. It works like the view of shared bikes:
 send it when the camera stops, when the stream (re)opens and when a `transit` event says `"changed": true`, never
 on a timer; `"bbox": null` stops. Body: `{"client": "<id>", "bbox": […], "zoom": 14.2, "feeds": ["mdb-123"]}`. The box may have any size.
+`"estimated": true` (optional) also asks for vehicles whose place is an estimate; ask only if the app shows them as such.
 `feeds` (optional, at most 10) are followed even when they are elsewhere: name the feed whose
 stop, route or trip is open on the screen.
 
@@ -303,6 +304,8 @@ stop, route or trip is open on the screen.
 `loading`: the first live data is on its way; an event follows. `feeds` has those with live data here. Vehicles come from the zoom at which their kind's
 lines show. `bearing` (degrees from north), `delay` (seconds, negative is early) and `occupancy` (GTFS-Realtime's `OccupancyStatus`, 0 empty to 6
 not taking anybody) can be `null`; `label`, `headsign`, `trip`, `date` and `start` can be absent.
+`"estimated": true`: the vehicle doesn't report its place. It is worked out from when it is due at the next stop, and can be off by a
+stop. Draw it differently, and don't say "seen at".
 
 #### Event `transit`
 
@@ -326,6 +329,7 @@ A stop or station with its next departures (`limit` 1-100, default 20, up to 24 
 ```
 
 - `planned` and `expected` carry the stop's own offset, so their digits are the local time to show. `expected` and `delay` are `null` without live data.
+  `delay` alone is `null` when a vehicle is expected but nobody knows which planned run it is: show the time as live, without "late" or "on time".
 - `status`: `scheduled`, `live`, `cancelled`, `skipped` (doesn't stop here today) or `added` (not in the timetable; `planned` is then empty).
 - `loose: true`: runs every so many minutes; the time is a guess. `number`: a train's number.
 - Departures are sorted by `expected`, or else `planned`. `code`, `platform`, `number`, `short`, `long`, `text` and `url` can be absent;

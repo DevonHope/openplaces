@@ -39,6 +39,11 @@ type Keeper struct {
 	Log   func(format string, args ...any)
 }
 
+// Open opens the timetable in use.
+func (k *Keeper) Open(f store.TransitFeed) (*gtfs.Feed, error) {
+	return gtfs.Open(feedFile(k.Dir, f.ID, f.Version))
+}
+
 func (k *Keeper) folder(id string) string { return filepath.Join(k.Dir, id) }
 
 func feedFile(dir, id string, version int64) string {

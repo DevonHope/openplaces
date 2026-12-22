@@ -32,11 +32,12 @@ const FONT = "system-ui, Roboto, sans-serif";
 const measure = document.createElement("canvas").getContext("2d");
 const widthOf = (text, font) => { measure.font = font; return measure.measureText(text).width; };
 
-function sign(color, ink, text, size) { // a route's number on its colour
+function sign(color, ink, text, size, dashed) { // a route's number on its colour; dashed: only about there
   const font = `bold ${size}px ${FONT}`, w = Math.max(widthOf(text, font) + size * 0.9, size * 1.7), h = size * 1.55;
   return canvas(w + 2, h + 2, (g) => {
     g.beginPath(); g.roundRect(0, 0, w + 2, h + 2, h / 2.8); g.fillStyle = "#fff"; g.fill();
     g.beginPath(); g.roundRect(1.2, 1.2, w - 0.4, h - 0.4, h / 3.2); g.fillStyle = color; g.fill();
+    if (dashed) { g.setLineDash([3, 3]); g.lineCap = "butt"; g.lineWidth = 2; g.strokeStyle = "#fff"; g.stroke(); }
     g.fillStyle = ink; g.font = font; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, w / 2 + 1, h / 2 + 1.5);
   });
 }
@@ -79,8 +80,8 @@ function paint(id) {
 }
 
 function vehicleImage(v) {
-  const text = [...v.line].length > 12 ? [...v.line].slice(0, 11).join("") + "…" : v.line, id = `transit-vehicle|${v.color}|${v.textColor}|${text}`;
-  if (!map.hasImage(id)) map.addImage(id, sign(v.color, v.textColor, text, 12), { pixelRatio: 2 });
+  const text = [...v.line].length > 12 ? [...v.line].slice(0, 11).join("") + "…" : v.line, id = `transit-vehicle|${v.color}|${v.textColor}|${text}|${v.estimated ? "about" : ""}`;
+  if (!map.hasImage(id)) map.addImage(id, sign(v.color, v.textColor, text, 12, v.estimated), { pixelRatio: 2 });
   return id;
 }
 
@@ -164,7 +165,7 @@ async function look() {
   const b = map.getBounds(), within = (x, most) => Math.max(-most, Math.min(most, x));
   watching = true;
   try {
-    const answer = await ctx.post("/transit/view", { client: ctx.client, zoom: map.getZoom(), feeds: open ? [open.feed] : [],
+    const answer = await ctx.post("/transit/view", { client: ctx.client, zoom: map.getZoom(), estimated: true, feeds: open ? [open.feed] : [],
       bbox: [within(b.getWest(), 180), within(b.getSouth(), 90), within(b.getEast(), 180), within(b.getNorth(), 90)] }, mine.signal);
     if (!on) return;
     data = answer;
@@ -185,8 +186,8 @@ const say = (t) => { if (status) status.textContent = t; };
 function draw() {
   map.getSource("transit-vehicles")?.setData(vehicles());
   if (!data) return say("");
-  const n = data.vehicles.filter((v) => !hidden.has(v.kind)).length;
-  say(data.loading ? "Fetching live positions…" : data.feeds.length ? `${n} on the move here${map.getZoom() < 13 ? "; zoom in for buses" : ""}` : "No live positions here.");
+  const shown = data.vehicles.filter((v) => !hidden.has(v.kind)), n = shown.length, about = shown.some((v) => v.estimated);
+  say(data.loading ? "Fetching live positions…" : data.feeds.length ? `${n} on the move here${map.getZoom() < 13 ? "; zoom in for buses" : ""}${about ? ". Dashed signs: estimated positions" : ""}` : "No live positions here.");
 }
 
 function drawLegend() {
@@ -362,7 +363,7 @@ function renderStop(mine) {
     const other = when.slice(0, 10) !== day ? new Intl.DateTimeFormat([], { weekday: "short", timeZone: timezone }).format(new Date(when)) + " " : "";
     const gone = d.status === "cancelled" || d.status === "skipped";
     const time = el("span", { class: "when" + (d.expected ? " live" : "") + (gone ? " gone" : "") }, el("strong", { text: gone ? clock(d.planned) : min < 60 ? (min < 1 ? "now" : `${min} min`) : other + clock(when) }),
-      el("small", { text: d.status === "cancelled" ? "cancelled" : d.status === "skipped" ? "doesn't stop here" : d.status === "added" ? "extra run" : d.expected ? (Math.abs(d.delay) < 45 ? `${clock(when)} on time` : `${clock(when)} · ${late(d.delay)}`) : min < 60 ? (d.loose ? "about " : "") + clock(when) : d.loose ? "about" : "planned" }));
+      el("small", { text: d.status === "cancelled" ? "cancelled" : d.status === "skipped" ? "doesn't stop here" : d.status === "added" ? "extra run" : d.expected ? (d.delay === null ? clock(when) : Math.abs(d.delay) < 45 ? `${clock(when)} on time` : `${clock(when)} · ${late(d.delay)}`) : min < 60 ? (d.loose ? "about " : "") + clock(when) : d.loose ? "about" : "planned" }));
     const row = el("li", { tabindex: "0" }, signOf(d.route), el("span", { class: "to" }, d.headsign || "", d.platform || d.number ? el("small", { text: [d.number ? "No. " + d.number : null, d.platform].filter(Boolean).join(" · ") }) : null), time);
     const go = () => show({ type: "trip", feed: d.route.feed, id: d.trip, date: d.date, start: d.start });
     row.addEventListener("click", go);
@@ -405,10 +406,11 @@ function renderTrip(mine) {
     facts.push(VEHICLE[v.kind] + (v.label ? " " + v.label : ""));
     if (v.delay !== null) facts.push(late(v.delay));
     if (v.occupancy !== null) facts.push(FULL[v.occupancy]);
-    facts.push("seen " + new Date(v.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    if (!v.estimated) facts.push("seen " + new Date(v.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
   } else if (d?.number) facts.push("No. " + d.number);
   if (d?.status === "cancelled") facts.push("cancelled");
   out.push(el("div", { class: "sub", text: facts.join(" · ") }));
+  if (v?.estimated) out.push(el("p", { class: "sub", text: "Where it is on the map is an estimate, from when it is due at the next stops. This line's vehicles don't report their positions." }));
   if (!d) return [...out, el("p", { class: "sub", text: "The timetable here doesn't know this run, so its stops can't be listed." })];
   out.push(alerts(d.alerts), zoneNote(d.timezone));
   const list = el("ol", { class: "course times" }), passed = d.calls.filter((c) => c.passed), item = (c) => {

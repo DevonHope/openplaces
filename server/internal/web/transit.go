@@ -109,7 +109,7 @@ func (s *Server) apiTransitView(w http.ResponseWriter, r *http.Request, user str
 			return
 		}
 	}
-	a, err := s.transit.Watch(r.Context(), user, in.Client, *in.box, in.Zoom, in.Feeds)
+	a, err := s.transit.Watch(r.Context(), user, in.Client, *in.box, in.Zoom, in.Feeds, in.Estimated)
 	if errors.Is(err, live.ErrBusy) {
 		jsonError(w, http.StatusServiceUnavailable, err.Error())
 		return

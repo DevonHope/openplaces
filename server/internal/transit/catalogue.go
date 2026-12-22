@@ -113,7 +113,7 @@ func parseCatalogue(b []byte) ([]Listed, error) {
 		}
 		if l.key {
 			out[i].RealtimeKeys = true
-		} else if u, ok := fetch.URL(l.url); ok && !slices.Contains(out[i].Realtime, u) {
+		} else if u, ok := fetch.URL(l.url); ok && !strings.ContainsAny(u, "{#") && !slices.Contains(out[i].Realtime, u) {
 			out[i].Realtime = append(out[i].Realtime, u)
 		}
 	}
