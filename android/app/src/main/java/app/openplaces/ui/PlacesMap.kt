@@ -358,16 +358,18 @@ private fun dot(color: Int, density: Float): Bitmap {
     return bmp
 }
 
+internal fun tileSet(t: LookTiles) = TileSet("2.2.0", t.tiles).apply {
+    maxZoom = t.maxZoom.toFloat()
+    // As an array: in MapLibre 11 the variant with four numbers calls itself until the app dies.
+    t.bounds?.takeIf { it.size == 4 }?.let { b -> setBounds(b.map { it.toFloat() }.toTypedArray()) }
+}
+
 /**
  * A look's own pictures on its style: photos from above (later ones on top) below the first
  * layer with names, heights shaded below the first line layer. Each keeps to its bounds and
  * highest zoom.
  */
 private fun addLook(style: Style, look: Look) {
-    fun tileSet(t: LookTiles) = TileSet("2.2.0", t.tiles).apply {
-        maxZoom = t.maxZoom.toFloat()
-        t.bounds?.takeIf { it.size == 4 }?.let { b -> setBounds(b[0].toFloat(), b[1].toFloat(), b[2].toFloat(), b[3].toFloat()) }
-    }
     val firstName = style.layers.firstOrNull { it is SymbolLayer }?.id
     look.imagery.forEachIndexed { i, t ->
         if (style.getSource("look-imagery-$i") != null) return@forEachIndexed
