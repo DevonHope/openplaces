@@ -294,6 +294,8 @@ import { osmSection } from "/static/osm.js";
       if (stored.length || addresses?.first) { lastResults = stored; showResults(); if (!street && stored.length) fit(stored); }
       if (!live) { $("searching").textContent = ""; return; }
       $("searching").textContent = "Searching live…";
+      const slow = setTimeout(() => { if (searching === mine) $("searching").textContent = "Still searching. A place nobody here has looked for before can take 20 seconds."; }, 4000);
+      live.catch(() => {}).finally(() => clearTimeout(slow));
       const fresh = (await live).places;
       const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
       lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];

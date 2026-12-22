@@ -54,7 +54,8 @@ ships code only, never scraped data.
 The server decides what to fetch; the collector container only runs the scraper and hands
 back its output. It gets no database and no Docker access, just a socket on a shared volume.
 
-1. **Live search:** one quick request around the map centre, answered in seconds.
+1. **Live search:** one quick request around the map centre, answered in seconds. When it finds
+   nothing, the search may fit a single place, which only a browser is led to: a second, slower try.
 2. **The area on screen** (web map): collected while someone looks at it; what is left when they
    move on stays on the backlog.
 3. **Regions** users picked, optionally opening every place for its reviews.
@@ -62,7 +63,7 @@ back its output. It gets no database and no Docker access, just a socket on a sh
    when nothing above is waiting.
 5. **Background regions,** such as a whole city, in turns with the backlog, with long pauses.
 
-Areas are map tiles (zoom 13, about 3.5 km). Each of ~115 searches runs per tile, and one that
+Areas are map tiles (zoom 13, about 3.5 km). Each of ~180 searches runs per tile, and one that
 comes back full is repeated on the tile's quarters, down to zoom 16. What was searched where is
 kept for 30 days and shared by all of the above. Failed or empty runs back off, up to 2 hours.
 

@@ -104,7 +104,7 @@ source answered to the same search around there before comes first.
 
 ### `POST /api/v1/places/search/live`
 
-Searches the source right now (1-10 s), stores what it finds, and returns it in the
+Searches the source right now (1-10 s, or about 20 s for the name of a single place nobody has looked for before), stores what it finds, and returns it in the
 source's order. Show the stored results of `/places/search` first and replace or extend
 them when this answers. Repeating a search nearby within a day is answered from the store.
 

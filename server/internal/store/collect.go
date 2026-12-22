@@ -295,6 +295,52 @@ func (s *Store) AddRegion(ctx context.Context, r Region, tasks []Task) (int64, e
 	return id, tx.Commit()
 }
 
+// ExtendRegions adds tasks to every region that is still being collected; the backlog isn't
+// one of them. more gets the searches a region has already.
+func (s *Store) ExtendRegions(ctx context.Context, more func(r Region, has map[string]bool) []Task) error {
+	rs, err := s.regions(ctx, `WHERE status IN ('queued','collecting') AND user<>?`, backlogUser)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		has := map[string]bool{}
+		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT query FROM region_tasks WHERE region_id=?`, r.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var q string
+			if err := rows.Scan(&q); err != nil {
+				rows.Close()
+				return err
+			}
+			has[q] = true
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		tasks := more(r, has)
+		if len(tasks) == 0 {
+			continue
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for i, t := range tasks {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO region_tasks(region_id,z,x,y,query,seq)
+				VALUES (?,?,?,?,?,?)`, r.ID, t.Z, t.X, t.Y, t.Query, 1_000_000+i); err != nil { // after the first ones
+				tx.Rollback()
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) DeleteRegion(ctx context.Context, user string, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM regions WHERE id=? AND user=?`, id, user)
 	if err != nil {

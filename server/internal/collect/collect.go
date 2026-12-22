@@ -116,6 +116,9 @@ func wake(c chan struct{}) {
 
 // Start works through views and regions until ctx ends.
 func (c *Collector) Start(ctx context.Context) {
+	if err := addNewQueries(ctx, c.st); err != nil {
+		log.Printf("collect: %v", err)
+	}
 	go c.loop(ctx, c.wakeV, c.viewStep)
 	go c.loop(ctx, c.wakeR, c.regionStep)
 }
@@ -237,6 +240,14 @@ func (c *Collector) Live(ctx context.Context, text string, lat, lon float64) ([]
 		found, err := c.store(ctx, out, "search")
 		if err != nil {
 			return nil, err
+		}
+		if len(found) == 0 { // perhaps the name of just one place
+			if out, err = c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1, Browse: true}); err != nil {
+				return nil, err
+			}
+			if found, err = c.store(ctx, out, "search"); err != nil {
+				return nil, err
+			}
 		}
 		for _, f := range found {
 			ids = append(ids, f.ID)
@@ -451,6 +462,25 @@ func QueueRegion(ctx context.Context, st *store.Store, r store.Region) (int64, e
 		}
 	}
 	return st.AddRegion(ctx, r, tasks)
+}
+
+// addNewQueries gives regions still being collected the searches that joined Queries since
+// they were made.
+func addNewQueries(ctx context.Context, st *store.Store) error {
+	return st.ExtendRegions(ctx, func(r store.Region, has map[string]bool) []store.Task {
+		var tasks []store.Task
+		for _, q := range Queries {
+			if has[q] {
+				continue
+			}
+			for _, t := range tilesIn(r.Box(), minZoom) {
+				if touches(tileBBox(t), r.Box(), r.Outline) {
+					tasks = append(tasks, store.Task{Tile: t, Query: q})
+				}
+			}
+		}
+		return tasks
+	})
 }
 
 func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {

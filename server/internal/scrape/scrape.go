@@ -36,6 +36,9 @@ type Job struct {
 	Zoom     int      `json:"zoom"`
 	Pages    int      `json:"pages"` // ~20 results each
 	Hurry    bool     `json:"hurry"` // someone is waiting: a few requests at once
+	// Browse searches in a browser. A search that fits a single listing leads straight to it, and
+	// the quick way then finds nothing.
+	Browse bool `json:"browse"`
 }
 
 // CleanQuery makes user text safe as one line of scraper input: no line breaks,
@@ -189,6 +192,8 @@ func run(ctx context.Context, scraper string, j Job) ([]byte, error) {
 	limit := 3 * time.Minute
 	if j.Detailed {
 		limit = 6 * time.Minute
+	} else if j.Browse {
+		limit = 25 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -206,15 +211,19 @@ func run(ctx context.Context, scraper string, j Job) ([]byte, error) {
 		return nil, err
 	}
 	args := []string{"-input", file, "-json", "-lang", "en", "-exit-on-inactivity", "30s"}
-	if j.Detailed {
+	at := strconv.FormatFloat(j.Lat, 'f', 6, 64) + "," + strconv.FormatFloat(j.Lon, 'f', 6, 64)
+	switch {
+	case j.Detailed:
 		args = append(args, "-depth", "1", "-c", "2")
-	} else {
+	case j.Browse:
+		args = append(args, "-depth", "1", "-c", "2", "-zoom", strconv.Itoa(j.Zoom), "-geo", at)
+	default:
 		parallel := "1"
 		if j.Hurry {
 			parallel = "3"
 		}
 		args = append(args, "-fast-mode", "-c", parallel, "-depth", strconv.Itoa(j.Pages), "-zoom", strconv.Itoa(j.Zoom), "-radius", "50000",
-			"-geo", strconv.FormatFloat(j.Lat, 'f', 6, 64)+","+strconv.FormatFloat(j.Lon, 'f', 6, 64))
+			"-geo", at)
 	}
 	cmd := exec.CommandContext(ctx, scraper, args...)
 	cmd.Dir = dir

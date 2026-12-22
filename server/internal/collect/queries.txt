@@ -113,3 +113,66 @@ non-profit organizations
 corporate offices
 industrial suppliers
 wholesalers
+design agencies
+graphic designers
+marketing and advertising agencies
+web designers and software companies
+IT services
+3D printing services
+photographers and photo studios
+recording studios
+film and video production
+art studios
+interior designers
+architects
+engineering consultants
+construction companies
+home builders
+landscapers
+roofers
+painters
+heating and air conditioning
+appliance repair
+furniture makers and carpenters
+sign shops
+machine shops and manufacturers
+auto parts stores
+motorcycle shops
+towing services
+taxi and limousine services
+moving companies
+couriers and logistics
+staffing agencies
+business consultants
+notaries and immigration consultants
+travel agencies
+caterers
+party supplies and rentals
+music lessons and dance schools
+martial arts schools
+driving schools
+language schools
+psychologists and counselling
+chiropractors
+medical laboratories and imaging
+hearing and mobility aids
+retirement and nursing homes
+shelters and social services
+embassies and consulates
+apartment buildings
+vape shops
+pawn shops
+antiques and vintage
+musical instruments
+fabric and sewing
+office supplies
+garden centres
+pet grooming and boarding
+escape rooms and amusement centres
+bowling and arcades
+golf courses
+ice rinks
+beaches and marinas
+trails and conservation areas
+historic sites and monuments
+cemeteries

@@ -312,3 +312,42 @@ func TestBacklogAndCityTakeTurns(t *testing.T) {
 		t.Errorf("%d of %d runs for the city", city, f.n())
 	}
 }
+
+func TestNameOfASinglePlaceIsFoundInABrowser(t *testing.T) {
+	c, f, _ := setup(t, func(j scrape.Job, _ string) int {
+		if j.Browse {
+			return 1
+		}
+		return 0 // the quick way misses a search that leads straight to one listing
+	})
+	got, err := c.Live(context.Background(), "Example Design", 51.5, -0.12)
+	if err != nil || len(got) != 1 || f.n() != 2 {
+		t.Fatalf("%v %v after %d runs", got, err, f.n())
+	}
+	if got, _ = c.Live(context.Background(), "example design", 51.5, -0.12); len(got) != 1 || f.n() != 2 {
+		t.Error("asked again")
+	}
+}
+
+func TestNewQueriesReachRunningRegions(t *testing.T) {
+	ctx := context.Background()
+	_, _, st := setup(t, few)
+	all := Queries
+	Queries = all[:5]
+	defer func() { Queries = all }()
+	r := store.Region{User: "alice", Name: "City", BBox: [4]float64{small.MinLon, small.MinLat, small.MaxLon, small.MaxLat}, Background: true}
+	id, err := QueueRegion(ctx, st, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	Queries = all[:8]
+	for range 2 { // the second time there is nothing to add
+		if err := addNewQueries(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := st.Region(ctx, "alice", id)
+	if err != nil || got.SearchesTotal != 8*len(tilesIn(small, minZoom)) {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
