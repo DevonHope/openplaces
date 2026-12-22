@@ -22,6 +22,14 @@ GITLEAKS_IMAGE=ghcr.io/gitleaks/gitleaks:v8.30.1
 mode=${1:---staged}
 fail=0
 red() { printf '\033[31m%s\033[0m\n' "$*" >&2; }
+# What was found. Not on GitHub: the logs of a public repository are public.
+show() {
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    echo "  $(wc -l <<< "$1") found, not shown here. Run scripts/check-leaks.sh --all in your clone; if that finds nothing, it is in the merge commit GitHub made for a pull request, which carries the e-mail address of your account." >&2
+  else
+    head -5 <<< "$1" >&2
+  fi
+}
 
 # ---- what to scan: added lines (and, for history, author/committer identities)
 case "$mode" in
@@ -66,7 +74,7 @@ if [[ -f $patterns ]]; then
     pat=$(sed -E 's/(^|[[:space:]]+)#.*$//; s/[[:space:]]+$//' <<< "$pat")
     [[ -z "$pat" ]] && continue
     if hits=$(printf '%s\n' "$added" | grep -ainE -- "$pat"); then
-      red "Private pattern '$pat' found:"; printf '%s\n' "$hits" | head -5 >&2; fail=1
+      red "Private pattern '$pat' found:"; show "$hits"; fail=1
     fi
   done < "$patterns"
 elif [[ "$mode" != --all ]]; then
@@ -77,14 +85,14 @@ fi
 ip='(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}'
 # 10.0.2.2 is the Android emulator's fixed alias for its host machine, not a real address.
 if hits=$(printf '%s\n' "$added" | sed 's/10\.0\.2\.2//g' | grep -anE "(^|[^0-9.])$ip(\.?([^0-9./]|$)|/(3[0-2]|[^0-9]|$))"); then
-  red "Private or VPN IP address found (use 192.0.2.x / 198.51.100.x / 203.0.113.x in examples):"; printf '%s\n' "$hits" | head -5 >&2; fail=1
+  red "Private or VPN IP address found (use 192.0.2.x / 198.51.100.x / 203.0.113.x in examples):"; show "$hits"; fail=1
 fi
 if hits=$(printf '%s\n' "$added" | grep -anE '/home/[a-z_][a-z0-9_-]*' | grep -vE '/home/(user|you|yourname|runner|nonroot|example)\b'); then
-  red "Home directory path found:"; printf '%s\n' "$hits" | head -5 >&2; fail=1
+  red "Home directory path found:"; show "$hits"; fail=1
 fi
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
 if hits=$(printf '%s\n' "$added" | grep -anoE "$email" | grep -viE '@(([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com|anthropic\.com|localhost)$|:support@github\.com$|noreply@|@[^:]*\.(png|jpe?g|svg|webp)$|^[0-9]+:git@github\.com$'); then
-  red "E-mail address found (only example.* and noreply addresses may be committed):"; printf '%s\n' "$hits" | head -5 >&2; fail=1
+  red "E-mail address found (only example.* and noreply addresses may be committed):"; show "$hits"; fail=1
 fi
 
 # ---- identity of the commit being made
