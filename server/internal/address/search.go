@@ -207,9 +207,9 @@ const (
 	costDir       = 0.95
 	costNoDir     = 0.12
 	costExtraDir  = 0.4
-	costLeftOver  = 2.0 // a word that means nothing here
-	costMissing   = 1.0 // a word of the street that wasn't given
-	costNear      = 0.9
+	costLeftOver  = 2.0  // a word that means nothing here
+	costMissing   = 1.0  // a word of the street that wasn't given
+	costNear      = 0.55 // as much as some 70 km: beyond that, a near miss close by is likelier meant
 	costNoNumber  = 1.4
 	costSuffix    = 0.3
 	costOtherTown = 0.9 // near a town, but the lists put it in another
