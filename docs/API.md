@@ -65,12 +65,16 @@ What a client needs at start-up. Read it once per launch (no timers).
   "directions": {"modes": ["car", "bike", "walk", "transit"], "maxStops": 10},
   "closures": {"credits": ["Example Roads"]},
   "trafficColors": {"tiles": "/api/v1/traffic-colors/{z}/{x}/{y}", "tileSize": 512, "minZoom": 8, "maxZoom": 17,
-                    "attribution": "Traffic © 2026 HERE", "terms": "https://legal.here.com/…"}
+                    "attribution": "Traffic © 2026 HERE", "terms": "https://legal.here.com/…"},
+  "addresses": {"count": 4900000, "credits": [{"name": "City of Springfield", "credit": "© City of Springfield, open licence",
+                "url": "https://data.example.org/licence", "houses": 520000}]}
 }
 ```
 
 `directions`, `closures` and `trafficColors` are `null` when this server doesn't have them (or can't
 reach its router right now): hide what belongs to them. See [Directions](#directions).
+
+`addresses` is `null` when the server knows no street addresses. See [Addresses](#addresses).
 
 `app` is `null` when the server has no APK published. A client compares
 `versionCode` with its own to offer an update. `downloadPath` is always a path on the
@@ -437,6 +441,73 @@ malformed id, 404 when the node isn't there or wasn't heard for 8 hours, 503 as 
 - `links`: draw them for the selected node only. `via`: that node passed this one's packets on to
   the internet; `from`: this node passed that one's on. There may be several radio hops between
   them. At most 50 of each, newest first.
+
+## Addresses
+
+Only when `config.addresses` is not `null`; otherwise both answer 503.
+
+### `GET /api/v1/geocode`
+
+Finds house numbers, streets, crossings, postcodes, towns and neighbourhoods by text. Ask it next to
+`/places/search`, not instead of it.
+
+| Param | Required | Notes |
+|---|---|---|
+| `q` | yes | 1–200 chars, as typed. The last word may be unfinished; a space or comma at the end says that it is complete |
+| `lat`, `lon` | no | the middle of the map: nearer results first, and `distance` is from there |
+| `limit` | no | 1–20, default 5 |
+
+It is meant for every pause in typing: wait 200 ms after a key, cancel the request before, and start at 3
+characters.
+
+```json
+{"likely": true,
+ "results": [{
+   "match": "near", "accuracy": "between", "closest": ["86", "90"],
+   "name": "1204-88 Harbour St", "detail": "Oldtown, EX AB1 2CD", "label": "1204-88 Harbour St, Oldtown, EX AB1 2CD",
+   "number": "88", "unit": "1204", "street": "Harbour St", "locality": "Oldtown", "city": "Springfield",
+   "region": "EX", "postcode": "AB1 2CD",
+   "lat": 51.5034, "lon": -0.1276, "distance": 350, "source": "City of Springfield"
+ }]}
+```
+
+- **`likely`**: the text reads like an address. Then show these results above the places, and don't send the text to
+  `/places/search/live`: somebody's address is nobody else's business. Otherwise show the first one or two
+  below the places. With `likely`, Enter means the first result.
+- **`match`**, the best first:
+
+  | | |
+  |---|---|
+  | `exact` | this very house |
+  | `near` | that number is not in the lists. **Say so**: with two numbers in `closest` the position is between them, with one it is that house |
+  | `crossing` | of `street` and `crossStreet` |
+  | `street` | no number asked, or none like it there. Position: its middle; `bbox`: all of it |
+  | `postcode` | the middle of a postcode, or of all that begin like this. Has `bbox` |
+  | `area` | a town or neighbourhood |
+
+- **`accuracy`** of the position: `building`; `block` (say that the pin shows only the block); `between` two neighbours; `center` of a
+  street, postcode or area.
+- `name` is the first line, `detail` the second, `label` both in one, for copying.
+- `unit` is what was typed; nobody checked that it exists. `locality` is what people call the town, `city` the municipality.
+- `distance` in metres, `null` without `lat` and `lon`. All other fields except `match`, `accuracy`, `name`, `detail`,
+  `label`, `lat` and `lon` are absent when unknown.
+- Zoom to `bbox` when there is one, else to about 17 for houses and crossings and 13 for areas.
+
+### `GET /api/v1/reverse?lat=51.5034&lon=-0.1276`
+
+The address of a spot: for a long press on the map, "my location", and stops of a trip that are points.
+
+`{"result": {…}}` with a result as above, or `{"result": null}` when there is none within 3 km. `match` is `exact` when the spot
+is at the house (within 40 m), else `near`, without `closest`: write "Near 88 Harbour St" and use `distance`. The position is the
+house's; keep the spot's own for the pin and for directions.
+
+### Showing addresses
+
+- **Credit.** Show the `credit` of every entry in `config.addresses.credits`, linked to its `url`, on the page of an address, and their
+  `name`s under a list of addresses.
+- **Directions.** An address is a point: send its `lat` and `lon` to `/directions`, and show its `name`.
+- **Sharing.** `<server>/map?at=<lat>,<lon>#17/<lat>/<lon>` opens the web map with a pin there. The app can open such links too.
+- **Privacy.** Don't log searches or send them elsewhere, and keep recent ones, if at all, on the phone.
 
 ## Directions
 

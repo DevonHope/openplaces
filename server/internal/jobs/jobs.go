@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"openplaces/internal/address"
 	"openplaces/internal/store"
 )
 
@@ -71,6 +72,12 @@ func New(st *store.Store, dataDir string, changed func()) (*Keeper, error) {
 			{"osm", "OpenStreetMap places and bike lanes", "Fetches the latest extract and updates what changed.", 30 * day,
 				[]string{"osm-refresh"}, []string{"osm-refresh"},
 				func(ctx context.Context) (bool, error) { a, err := st.OSMAreas(ctx); return len(a) > 0, err }},
+			{"addresses", "Street addresses", "Asks each publisher for a newer address list.", 30 * day,
+				[]string{"addresses", "refresh"}, []string{"addresses", "refresh"},
+				func(context.Context) (bool, error) {
+					a, err := (&address.Keeper{Dir: filepath.Join(dataDir, "addresses")}).Sources()
+					return len(a) > 0, err
+				}},
 		},
 		builders: []Builder{
 			{"routing", "Roads for directions", "Checks monthly for new road data and rebuilds what changed.", filepath.Join(dataDir, "routing")},

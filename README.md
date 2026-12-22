@@ -87,7 +87,13 @@ docker compose up -d --build
    docker compose exec openplaces openplaces transit list
    docker compose exec openplaces openplaces transit add <id> <id>
    ```
-8. **The app.** Build and publish the APK to your portal with
+8. **Street addresses** (optional, recommended). For finding "88 Harbour St" or "Mill Lane and Harbour St",
+   and the address of any spot on the map. See [docs/ADDRESSES.md](docs/ADDRESSES.md):
+
+   ```bash
+   docker compose exec openplaces openplaces addresses add -osm https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf osm
+   ```
+9. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
@@ -132,6 +138,7 @@ Keep instances private (that is why sign-in is required) and don't publish scrap
 
 [GNU AGPL-3.0](LICENSE). If you run a modified server for other people, offer them its source
 (set `SOURCE_URL`). The scraper is a separate MIT-licensed project, run as its own container.
+Address lists come from the publishers you choose, each credited where it shows.
 Transit timetables come from the agencies, found through the [Mobility Database](https://mobilitydatabase.org/).
 Map data and places from OpenStreetMap © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
 available under the Open Database License; default tiles by [OpenFreeMap](https://openfreemap.org).

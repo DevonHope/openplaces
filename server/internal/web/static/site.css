@@ -91,6 +91,8 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .detail .bar i { display: block; height: 7px; background: var(--accent); border-radius: 4px; }
 .detail .actions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0; }
 .stars { color: #e3a008; letter-spacing: 1px; }
+.results .address { border-left: 3px solid #dc2626; padding-left: 0.6rem; }
+.credit { font-size: 0.8rem; cursor: default; }
 @media (max-width: 700px) {
   .mapshell { flex-direction: column-reverse; }
   .panel { width: 100%; height: 45vh; border-right: 0; border-top: 1px solid var(--line); }

@@ -2,6 +2,7 @@
 // textContent or checked http(s) URLs, never as HTML.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { layers as allLayers } from "/static/layers/index.js";
+import { createAddresses } from "/static/addresses.js";
 import { contributions } from "/static/contributions.js";
 import { createDirections } from "/static/directions.js";
 import { osmSection } from "/static/osm.js";
@@ -13,7 +14,7 @@ import { osmSection } from "/static/osm.js";
   // Names this page to the server, which sends news about its view to it alone.
   const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const pushed = []; // [event name, function] of layers that follow live data
-  let map, cfg, layers = [], directions = null, category = "", lastResults = [], moveTimer = 0, inflight = null;
+  let map, cfg, layers = [], directions = null, addresses = null, category = "", lastResults = [], moveTimer = 0, inflight = null;
 
   const get = async (path, signal) => {
     const r = await fetch(API + path, { signal, credentials: "same-origin" });
@@ -46,6 +47,7 @@ import { osmSection } from "/static/osm.js";
   async function start() {
     cfg = await get("/config");
     layers = allLayers.filter((l) => !l.needs || cfg[l.needs]);
+    if (cfg.addresses) addresses = createAddresses({ el, link, get, openPlace, directions: () => directions, panel: (nodes, closed) => panel(nodes, closed, true) }, cfg.addresses);
     if (cfg.directions) startDirections();
     map = new maplibregl.Map({
       container: "map", style: cfg.mapStyleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat],
@@ -53,7 +55,9 @@ import { osmSection } from "/static/osm.js";
       refreshExpiredTiles: false, // MapLibre would load tiles again on a timer
     });
     map.addControl(new maplibregl.NavigationControl(), "top-right");
-    map.addControl(new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } }), "top-right");
+    const me = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } });
+    map.addControl(me, "top-right");
+    me.on("geolocate", (e) => addresses?.at(e.coords.latitude, e.coords.longitude, true));
     map.on("style.load", decorate);
     map.on("load", () => {
       map.on("click", clicked);
@@ -61,6 +65,7 @@ import { osmSection } from "/static/osm.js";
       map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
       listen();
       viewChanged();
+      addresses?.start(map);
     });
     layerSwitches();
     loadCategories();
@@ -97,7 +102,9 @@ import { osmSection } from "/static/osm.js";
   }
 
   // Adds everything of ours to a freshly loaded base style.
+  let base = new Set(); // sources of the base map
   function decorate() {
+    base = new Set(Object.keys(map.getStyle().sources));
     const style = map.getStyle().layers;
     // Label with a font the style already uses: tile hosts only serve their own fonts.
     const fonts = style.map((l) => l.layout?.["text-font"]).filter((f) => Array.isArray(f) && typeof f[0] === "string");
@@ -143,8 +150,14 @@ import { osmSection } from "/static/osm.js";
     const ids = placesAt(e.point, 4);
     if (directions?.click(e, visible.find((p) => p.id === ids[0]))) return;
     if (ids.length === 1) return openPlace(ids[0]);
-    if (!ids.length) return;
+    if (!ids.length) {
+      // An empty spot has an address. A stop or a bike on it is for its layer.
+      const { x, y } = e.point, at = e.lngLat.wrap();
+      if (!map.queryRenderedFeatures([[x - 4, y - 4], [x + 4, y + 4]]).some((f) => !base.has(f.source))) addresses?.at(at.lat, at.lng);
+      return;
+    }
     // Several places on one spot, as in a mall: let the user pick.
+    addresses?.clear();
     lastResults = visible.filter((p) => ids.includes(p.id));
     showResults();
   }
@@ -153,7 +166,7 @@ import { osmSection } from "/static/osm.js";
   function startDirections() {
     const root = $("directions"), go = $("go"), rest = ["search", "chips", "hint", "collecting", "searching"].map($);
     go.hidden = false;
-    directions = createDirections({ el, link, get, post, root, opened: (open) => {
+    directions = createDirections({ el, link, get, post, root, addresses, opened: (open) => {
       go.textContent = directions?.trip ? "← Back to the directions" : "Directions";
       go.hidden = open;
       for (const n of rest) n.hidden = open;
@@ -181,11 +194,12 @@ import { osmSection } from "/static/osm.js";
   const leavePanel = () => { const f = panelClosed; panelClosed = null; f?.(); };
   const leaveDirections = () => { if (directions && !$("directions").hidden) directions.hide(); };
 
-  function panel(nodes, closed) {
+  function panel(nodes, closed, fromResults) {
     leavePanel(); leaveDirections();
     panelClosed = closed;
-    const back = el("button", { class: "back", type: "button", text: "← Close" });
-    back.addEventListener("click", () => { leavePanel(); detail.hidden = true; });
+    const listed = fromResults && (lastResults.length || addresses.items().length);
+    const back = el("button", { class: "back", type: "button", text: listed ? "← Results" : "← Close" });
+    back.addEventListener("click", () => { leavePanel(); listed ? showResults() : (detail.hidden = true); });
     selectedId = null; draw();
     results.hidden = true; detail.hidden = false;
     detail.replaceChildren(back, ...nodes);
@@ -266,14 +280,19 @@ import { osmSection } from "/static/osm.js";
     const q = $("q").value.trim();
     if (!q) return;
     searching?.abort();
+    clearTimeout(typed); guessing?.abort();
     const mine = (searching = new AbortController());
     const c = map.getCenter(), lat = +c.lat.toFixed(5), lon = +c.lng.toFixed(5);
-    const live = post("/places/search/live", { q, lat, lon }, mine.signal);
-    live.catch(() => {});
     let stored = [];
     try {
+      const street = await addresses?.search(q, mine.signal); // what the text looks like decides which comes first
+      if (street) { lastResults = []; showResults(); addresses.go(addresses.first); }
+      // An address is looked up here only; other searches also go to the source.
+      const live = street ? null : post("/places/search/live", { q, lat, lon }, mine.signal);
+      live?.catch(() => {});
       stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=60`, mine.signal)).places;
-      if (stored.length) { lastResults = stored; showResults(); fit(stored); }
+      if (stored.length || addresses?.first) { lastResults = stored; showResults(); if (!street && stored.length) fit(stored); }
+      if (!live) { $("searching").textContent = ""; return; }
       $("searching").textContent = "Searching live…";
       const fresh = (await live).places;
       const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
@@ -289,6 +308,20 @@ import { osmSection } from "/static/osm.js";
     }
   });
 
+  // Addresses are found while typing.
+  let typed = 0, guessing = null;
+  $("q").addEventListener("input", () => {
+    clearTimeout(typed);
+    guessing?.abort();
+    typed = setTimeout(async () => {
+      const q = $("q").value.trimStart();
+      if (!addresses || q.trim().length < 3) return;
+      searching?.abort();
+      const mine = (guessing = new AbortController());
+      try { if (await addresses.search(q, mine.signal)) { lastResults = []; showResults(); } } catch { /* typed on */ }
+    }, 200);
+  });
+
   function fit(places) {
     // Only the nearest few: far-away hits would zoom the map out over everything.
     const c = map.getCenter(), away = (p) => Math.hypot(p.lat - c.lat, (p.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180));
@@ -301,12 +334,13 @@ import { osmSection } from "/static/osm.js";
     queueMicrotask(draw);
     leavePanel(); leaveDirections();
     detail.hidden = true; results.hidden = false;
-    results.replaceChildren(...(lastResults.length ? lastResults.map((p) => {
+    const streets = addresses?.items(lastResults.length) || [], first = addresses?.likely;
+    results.replaceChildren(...(first ? streets : []), ...(lastResults.length ? lastResults.map((p) => {
       const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: subline(p) }));
       li.addEventListener("click", () => openPlace(p.id, true));
       li.addEventListener("keydown", (e) => { if (e.key === "Enter") openPlace(p.id, true); });
       return li;
-    }) : [el("li", { class: "sub", text: "No places found." })]));
+    }) : streets.length ? [] : [el("li", { class: "sub", text: "No places found." })]), ...(first ? [] : streets));
   }
 
   // ---------------------------------------------------------------- details

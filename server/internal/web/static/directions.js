@@ -89,6 +89,18 @@ export function createDirections(ctx, config) {
   const near = () => { const c = map.getCenter(); return { lat: +c.lat.toFixed(4), lon: +c.lng.toFixed(4) }; };
   const search = (q, signal) => { const c = near(); return get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat}&lon=${c.lon}&limit=6`, signal); };
   const asStop = (p) => ({ placeId: p.id, lat: p.lat, lon: p.lon, name: p.name });
+  // A point on the map is called by its address once that is known.
+  async function call(stop, name) {
+    if (!ctx.addresses) return;
+    let a = null;
+    try { a = await ctx.addresses.reverse(stop.lat, stop.lon); } catch { return; }
+    const i = stops.indexOf(stop);
+    if (!a || i < 0) return;
+    stop.name = name((a.match === "exact" ? "" : "Near ") + a.name);
+    const input = list.children[i]?.querySelector("input");
+    if (input && input !== document.activeElement) input.value = stop.name;
+  }
+  const spot = (lngLat) => { const p = lngLat.wrap(), s = { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` }; call(s, (a) => a); return s; };
 
   function tip(text, sub, fn) {
     const li = el("li", { tabindex: "0", role: "option" }, el("div", { class: "name", text }), sub ? el("div", { class: "sub", text: sub }) : null);
@@ -105,16 +117,17 @@ export function createDirections(ctx, config) {
     looking?.abort();
     const mine = (looking = new AbortController()), q = input.value.trim(), here = q === (stops[i]?.name || "");
     const fixed = [tip("◎ My location", null, () => locate(i))];
-    if (!q || here) fixed.push(el("li", { class: "sub", text: "or type a place, or click the map" }));
+    if (!q || here) fixed.push(el("li", { class: "sub", text: "or type a place or address, or click the map" }));
     tips.replaceChildren(...fixed);
     tips.hidden = false;
     if (!q || here) return;
     const at = pointOf(q);
     if (at) { tips.replaceChildren(tip(at.name, "Point on the map", () => set(i, at))); return; }
-    let found = [];
-    try { found = (await search(q, mine.signal)).places; } catch { return; }
+    let found = [], street = { results: [], likely: false };
+    try { [found, street] = await Promise.all([search(q, mine.signal).then((r) => r.places), ctx.addresses?.geocode(q, 4, mine.signal).catch(() => street) ?? street]); } catch { return; }
     if (mine.signal.aborted) return;
-    tips.replaceChildren(...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))),
+    const streets = street.results.slice(0, street.likely ? 4 : 1).map((a) => tip(a.name, a.detail, () => set(i, asStop(a))));
+    tips.replaceChildren(...(street.likely ? streets : []), ...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))), ...(street.likely ? [] : streets),
       tip(`Search live for “${q}”`, null, () => live(q, i)), ...fixed);
   }
 
@@ -134,6 +147,8 @@ export function createDirections(ctx, config) {
     if (!q) return;
     looking?.abort();
     try {
+      const street = await ctx.addresses?.geocode(q, 1).catch(() => null);
+      if (street?.likely) return set(i, asStop(street.results[0]));
       const { places } = await search(q);
       if (places.length) set(i, asStop(places[0])); else live(q, i);
     } catch (e) { note.textContent = e.message; }
@@ -142,7 +157,7 @@ export function createDirections(ctx, config) {
   function locate(i) {
     tips.hidden = true;
     note.textContent = "Finding where you are…";
-    navigator.geolocation.getCurrentPosition((p) => { note.textContent = ""; set(i, { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), name: "My location" }); },
+    navigator.geolocation.getCurrentPosition((p) => { note.textContent = ""; const s = { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), name: "My location" }; set(i, s); call(s, (a) => "My location, " + a); },
       () => { note.textContent = "Your browser didn't share your location."; }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   }
 
@@ -318,7 +333,7 @@ export function createDirections(ctx, config) {
     markers = root.hidden && !stops.every(Boolean) ? [] : stops.flatMap((s, i) => {
       if (!s) return [];
       const m = new maplibregl.Marker({ draggable: true, element: el("div", { class: "pin", text: letter(i), title: s.name }) }).setLngLat([s.lon, s.lat]).addTo(map);
-      m.on("dragend", () => { const p = m.getLngLat().wrap(); set(i, { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` }); });
+      m.on("dragend", () => set(i, spot(m.getLngLat())));
       return [m];
     });
   }
@@ -378,10 +393,11 @@ export function createDirections(ctx, config) {
       drawLines();
     },
 
-    // Opens the panel, to a place if one is given.
-    open(place) {
-      if (place) {
-        stops = [stops.at(0)?.placeId === place.id ? null : stops[0], asStop(place)];
+    // Opens the panel, to a place if one is given, or from it.
+    open(place, from) {
+      if (place && from) stops = [asStop(place), stops.at(-1)];
+      else if (place) {
+        stops = [place.id && stops.at(0)?.placeId === place.id ? null : stops[0], asStop(place)];
         if (!stops[0]) navigator.permissions?.query({ name: "geolocation" }).then((p) => { if (p.state === "granted" && !stops[0] && !root.hidden) locate(0); }).catch(() => {});
       }
       root.hidden = false;
@@ -409,8 +425,7 @@ export function createDirections(ctx, config) {
     // Takes a click on the map if it means something here. place is what lies there, if anything.
     click(e, place) {
       if (api.picking()) {
-        const p = e.lngLat.wrap();
-        set(active, place ? asStop(place) : { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` });
+        set(active, place ? asStop(place) : spot(e.lngLat));
         return true;
       }
       if (place || routes().length < 2) return false;

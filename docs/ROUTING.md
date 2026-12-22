@@ -53,8 +53,8 @@ The build uses at most 4 processors with the lowest priority, and is the first t
 - **Times are without traffic,** and the map says so. In rush hour, trips by car take much longer.
 - *Avoid tolls, highways, ferries* is a strong wish, not a rule: where there is no other way, the
   route uses them and says so.
-- Start and destination are places on this server, coordinates, or points on the map. There is no
-  search for street addresses.
+- Start and destination are places on this server, coordinates, or points on the map, and street
+  addresses once you have [imported some](ADDRESSES.md).
 - *Open in Google Maps* is an ordinary link. Google learns of a trip only when somebody clicks it.
 
 ## Trips by public transit

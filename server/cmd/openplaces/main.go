@@ -11,6 +11,8 @@
 //	openplaces osm-refresh           bring those areas up to date
 //	openplaces transit list|add|refresh|remove
 //	                                 timetables, lines and stops of public transit
+//	openplaces addresses add|list|refresh|remove
+//	                                 street addresses, for searching and for points on the map
 //	openplaces healthcheck           exit 0 if the local server answers /healthz
 package main
 
@@ -68,10 +70,12 @@ func main() {
 		err = osmRefresh()
 	case "transit":
 		err = transitCommand(os.Args[2:])
+	case "addresses":
+		err = addressCommand(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, osm-import, osm-refresh, transit, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)

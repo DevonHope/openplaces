@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"openplaces/internal/address"
 	"openplaces/internal/closures"
 	"openplaces/internal/collect"
 	"openplaces/internal/jobs"
@@ -130,6 +131,7 @@ type Server struct {
 	trips   *limiter // directions, per user
 	colours *trafficColours
 	jobs    *jobs.Keeper
+	addrs   *address.Service
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -141,7 +143,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	timetables := transit.New(st, filepath.Join(cfg.DataDir, "transit"))
 	planner := trips.New(filepath.Join(cfg.DataDir, "trips"), plannerHost, timetables)
 	out := &Server{router: router, planner: planner, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
-		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, addrs: address.New(filepath.Join(cfg.DataDir, "addresses")), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}
 	key, err := st.Setting(context.Background(), hereSetting)
 	if err != nil {
 		return nil, err
@@ -186,6 +188,7 @@ func (s *Server) Handler() http.Handler {
 		s.cyclingRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.directionRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.transitRoutes(mux, mount.prefix, mount.wrap, mount.post)
+		s.addressRoutes(mux, mount.prefix, mount.wrap)
 	}
 	mux.Handle("POST /web/api/v1/view", web(s.sameOrigin(s.apiView)))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { jsonError(w, http.StatusNotFound, "no such endpoint") })
@@ -469,6 +472,7 @@ func (s *Server) apiConfig(prefix string) handler {
 			"placeCount": st.Places, "attribution": s.cfg.Attribution, "defaultCenter": latLon{center[0], center[1]}, "app": nil,
 		}
 		s.directionConfig(r.Context(), prefix, out)
+		s.addressConfig(r.Context(), out)
 		if i := s.readAPKInfo(); i != nil {
 			out["app"] = app{*i, "/api/v1/app/apk"}
 		}
