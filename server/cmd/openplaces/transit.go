@@ -40,6 +40,13 @@ func transitCommand(args []string) error {
 	defer stop()
 	return withStore(func(st *store.Store) error {
 		k := &transit.Keeper{Store: st, Dir: filepath.Join(dataDir(), "transit"), Fetch: fetch.New(), Log: log.Printf}
+		if slices.Contains([]string{"add", "refresh", "remove"}, args[0]) {
+			unlock, err := k.Lock(ctx)
+			if err != nil {
+				return err
+			}
+			defer unlock()
+		}
 		feeds, err := st.TransitFeeds(ctx)
 		if err != nil {
 			return err

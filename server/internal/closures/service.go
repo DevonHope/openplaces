@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"math"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"openplaces/internal/fetch"
 	"openplaces/internal/routing"
 )
 
@@ -29,6 +29,8 @@ const (
 	forgetAfter  = 12 * time.Hour // a copy nobody could renew no longer counts
 	maxBackoff   = time.Hour
 	feedLimit    = 64 << 20
+	downloadMax  = time.Minute
+	matchAgain   = 5 * time.Minute // after the router could not answer for a closure
 	maxEvents    = 50000
 	longClosure  = 365 * 24 * time.Hour // such entries are often forgotten ones, so they only slow a road down
 	avoidSpeed   = 5                    // km/h
@@ -64,7 +66,8 @@ type item struct {
 	id    string
 	box   [4]float64
 	edges []routing.Edge
-	graph string // for which edges were looked up; "" when not yet
+	graph string    // for which edges were looked up; "" when not yet
+	tried time.Time // when that failed
 }
 
 type feedState struct {
@@ -80,7 +83,7 @@ type feedState struct {
 
 type Service struct {
 	router *routing.Router
-	http   *http.Client
+	fetch  *fetch.Fetcher
 	now    func() time.Time
 
 	work    sync.Mutex // held while matching and writing
@@ -88,22 +91,18 @@ type Service struct {
 	graph   string
 	written map[uint64]routing.Speed
 
-	mu    sync.Mutex
-	ctx   context.Context
-	feeds []*feedState
-	ready string            // the graph the traffic file was written for
-	shown map[string]string // state of what is current, to notice changes
-	subs  map[chan Event]bool
+	mu      sync.Mutex
+	ctx     context.Context
+	feeds   []*feedState
+	ready   string            // the graph the traffic file was written for
+	catchUp chan struct{}     // closed when writing it for new road data is done; nil when nobody is
+	shown   map[string]string // state of what is current, to notice changes
+	subs    map[chan Event]bool
 }
 
 func New(router *routing.Router, feeds []Feed) *Service {
 	s := &Service{router: router, now: time.Now, ctx: context.Background(), written: map[uint64]routing.Speed{}, shown: map[string]string{}, subs: map[chan Event]bool{},
-		http: &http.Client{Timeout: time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-			if r.URL.Scheme != "https" || len(via) > 3 {
-				return errors.New("unexpected redirect")
-			}
-			return nil
-		}}}
+		fetch: fetch.New()}
 	for _, f := range feeds {
 		s.feeds = append(s.feeds, &feedState{Feed: f})
 	}
@@ -174,11 +173,26 @@ func (s *Service) Need(ctx context.Context) {
 		}
 	}
 	s.mu.Lock()
-	behind := s.ready != s.router.Graph()
-	base := s.ctx
+	if s.catchUp == nil && s.ready != s.router.Graph() { // it has just moved to new road data, where nothing is closed yet
+		done := make(chan struct{})
+		s.catchUp = done
+		go func(ctx context.Context) {
+			s.apply(ctx)
+			s.mu.Lock()
+			s.catchUp = nil
+			s.mu.Unlock()
+			close(done)
+		}(s.ctx)
+	}
+	done := s.catchUp
 	s.mu.Unlock()
-	if behind { // the router has just moved to new road data, where nothing is closed yet
-		s.apply(base)
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-late.C:
+	case <-ctx.Done():
 	}
 }
 
@@ -209,25 +223,26 @@ func (s *Service) refresh(ctx context.Context, f *feedState) {
 
 // load downloads a feed. items is nil when nothing has changed.
 func (s *Service) load(ctx context.Context, f *feedState) (items []*item, etag, modified string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, f.URL, nil)
-	if err != nil {
-		return nil, "", "", err
-	}
-	req.Header.Set("User-Agent", "OpenPlaces/0.x (self-hosted map)")
+	ctx, cancel := context.WithTimeout(ctx, downloadMax)
+	defer cancel()
+	head := map[string]string{}
+	old := map[string]item{} // copies: apply may be looking up the roads of the ones in use
 	s.mu.Lock()
 	if f.items != nil {
 		if f.etag != "" {
-			req.Header.Set("If-None-Match", f.etag)
-		} else if f.modified != "" {
-			req.Header.Set("If-Modified-Since", f.modified)
+			head["If-None-Match"] = f.etag
+		} else {
+			head["If-Modified-Since"] = f.modified
 		}
 	}
-	old := map[string]*item{}
 	for _, i := range f.items {
-		old[i.key] = i
+		old[i.key] = item{edges: i.edges, graph: i.graph, tried: i.tried}
 	}
 	s.mu.Unlock()
-	res, err := s.http.Do(req)
+	res, err := s.fetch.Request(ctx, f.URL, head)
+	if status := (*fetch.StatusError)(nil); errors.As(err, &status) {
+		return nil, "", "", status
+	}
 	if err != nil {
 		return nil, "", "", errors.New("can't be reached") // the error itself would show the address, which may hold a key
 	}
@@ -235,11 +250,8 @@ func (s *Service) load(ctx context.Context, f *feedState) (items []*item, etag, 
 	if res.StatusCode == http.StatusNotModified {
 		return nil, f.etag, f.modified, nil
 	}
-	if res.StatusCode != http.StatusOK {
-		return nil, "", "", fmt.Errorf("answered %d", res.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, feedLimit+1))
-	if err != nil || len(b) > feedLimit {
+	b, err := fetch.ReadAll(res.Body, feedLimit)
+	if err != nil {
 		return nil, "", "", errors.New("the download broke off or is too large")
 	}
 	events, err := formats[f.Format](b, f.Zone)
@@ -260,8 +272,8 @@ func (s *Service) load(ctx context.Context, f *feedState) (items []*item, etag, 
 		sum := sha256.Sum256([]byte(strings.Join([]string{e.id, e.road, e.directions, fmt.Sprint(e.closed), string(line)}, "\x00")))
 		id := sha256.Sum256([]byte(f.URL + "\x00" + e.id))
 		i := &item{event: e, key: string(sum[:]), id: hex.EncodeToString(id[:8]), box: boxOf(e.line)}
-		if o := old[i.key]; o != nil { // the same place: no need to look its roads up again
-			i.edges, i.graph = o.edges, o.graph
+		if o, ok := old[i.key]; ok { // the same place: no need to look its roads up again
+			i.edges, i.graph, i.tried = o.edges, o.graph, o.tried
 		}
 		items = append(items, i)
 	}
@@ -347,17 +359,21 @@ func (s *Service) apply(ctx context.Context) {
 	if s.traffic != nil {
 		for _, i := range items {
 			s.mu.Lock()
-			known := i.graph == graph
+			skip := i.graph == graph || s.now().Sub(i.tried) < matchAgain
 			s.mu.Unlock()
-			if known {
+			if skip {
 				continue
 			}
 			edges, err := edgesOf(ctx, s.router, i.event)
-			if err != nil {
+			if err != nil && (ctx.Err() != nil || !s.router.Available(ctx)) {
 				break // the router is away; the next round tries again
 			}
 			s.mu.Lock()
-			i.edges, i.graph = edges, graph
+			if err == nil {
+				i.edges, i.graph = edges, graph
+			} else { // it is about this one closure, so the others go on
+				i.tried = s.now()
+			}
 			s.mu.Unlock()
 		}
 		if s.router.Graph() == graph {

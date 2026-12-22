@@ -156,7 +156,8 @@ areas are searched more closely.
 
 ### `GET /api/v1/events`
 
-Server-Sent Events. Keep it open only while a screen needs it; reconnect with a backoff.
+Server-Sent Events. Keep it open only while a screen needs it; reconnect with a backoff. One person can have
+20 streams open; one more closes the oldest. Revoking a device's token closes its streams.
 
 - `event: region`, data `Region`: progress of one of the user's regions.
 - `event: places`, data `{"bbox": [minLon,minLat,maxLon,maxLat]}`: new places were stored

@@ -25,7 +25,7 @@ import (
 const Night = 5
 
 const (
-	retry   = 3 * time.Hour // after a failure
+	retry   = 3 * time.Hour // after a failure; doubles each time, up to a day
 	limit   = 3 * time.Hour // for one run
 	keepLog = 6000          // bytes, from the end
 )
@@ -104,7 +104,7 @@ func (k *Keeper) next(ctx context.Context, j Job) (time.Time, error) {
 		return time.Time{}, err
 	}
 	if !last.OK && !last.Finished.IsZero() {
-		return last.Finished.Add(retry), nil
+		return last.Finished.Add(min(24*time.Hour, retry<<min(max(last.Failures-1, 0), 3))), nil
 	}
 	return due(last.Finished, j.Every, k.now()), nil
 }

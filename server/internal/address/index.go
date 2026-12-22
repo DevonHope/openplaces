@@ -374,7 +374,7 @@ func edits(a, b string, most int) int {
 		return most + 1
 	}
 	if a[0] != b[0] {
-		if most = min(most, 1); len(a) != len(b) && a[1:] != b && b[1:] != a || len(a) == len(b) && a[1:] != b[1:] {
+		if len(a) != len(b) && a[1:] != b && b[1:] != a || len(a) == len(b) && a[1:] != b[1:] {
 			return 3
 		}
 		return 1

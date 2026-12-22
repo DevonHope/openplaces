@@ -39,6 +39,8 @@ type Job struct {
 	// Browse searches in a browser. A search that fits a single listing leads straight to it, and
 	// the quick way then finds nothing.
 	Browse bool `json:"browse"`
+	// Private marks what somebody typed. The scraper's messages can repeat it, so they are dropped.
+	Private bool `json:"private"`
 }
 
 // CleanQuery makes user text safe as one line of scraper input: no line breaks,
@@ -234,6 +236,9 @@ func run(ctx context.Context, scraper string, j Job) ([]byte, error) {
 	var out, errOut bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	if err := cmd.Run(); err != nil {
+		if j.Private {
+			return nil, err
+		}
 		tail := errOut.String()
 		return nil, fmt.Errorf("%w: %s", err, tail[max(0, len(tail)-200):])
 	}

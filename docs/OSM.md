@@ -47,6 +47,9 @@ changed. An area imported before there were bike lanes gets them at the next ref
 is plenty, and the server does it by itself; the *Admin* page can start it at once. New listed places are compared with OSM the moment they
 are collected, no refresh needed.
 
+Only one import or refresh works at a time; a second one waits. An area that fails keeps what it had, the others
+go on, and the command ends with an error.
+
 If a new extract has less than half the places of the last import, it is taken for damaged and
 nothing changes. An interrupted import is completed by running it again.
 

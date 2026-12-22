@@ -651,26 +651,30 @@ func (s *settler) show(id int64) error {
 		return err
 	}
 	own := !f.placeID.Valid && !near.Valid
-	if shown && !own {
-		// What people added to it goes to the place that takes over.
-		next := f.placeID.Int64
+	if !own {
+		// What people added to it goes to the place that takes over. An edited feature has lost
+		// its place before it gets here, which emptied place_id: those are found by the key.
+		next, key := f.placeID.Int64, "osm:"+f.String()
 		if !f.placeID.Valid {
 			next = near.Int64
 		}
 		for _, table := range []string{"place_notes", "place_media", "media_uploads"} {
 			if _, err := s.tx.Exec(`UPDATE `+table+` SET (place_id, place_key, place_name) =
-				(SELECT id, place_key, name FROM places WHERE id=?) WHERE place_id=?`, next, id); err != nil {
+				(SELECT id, place_key, name FROM places WHERE id=?) WHERE place_id=? OR place_id IS NULL AND place_key=?`, next, id, key); err != nil {
 				return err
 			}
 		}
 		// Where both were on a list, this one stays as a point, with its note.
 		if _, err := s.tx.Exec(`UPDATE OR IGNORE list_items SET (place_id, place_key, place_name) =
-			(SELECT id, place_key, name FROM places WHERE id=?) WHERE place_id=?`, next, id); err != nil {
+			(SELECT id, place_key, name FROM places WHERE id=?) WHERE place_id=? OR place_id IS NULL AND place_key=?`, next, id, key); err != nil {
 			return err
 		}
-		return dropPlace(s.tx, id)
+		if shown {
+			return dropPlace(s.tx, id)
+		}
+		return nil
 	}
-	if own && !shown {
+	if !shown {
 		p := osmPlace(f)
 		if _, err := s.tx.Exec(`INSERT INTO places (id, place_key, name, category, address, lat, lon, detail, raw, source, updated_at, osm_id, prominence)
 			VALUES (?,?,?,?,?,?,?,'{}','{}','osm',?,?,?)`, id, "osm:"+f.String(), p.Name, p.Category, p.Address, p.Lat, p.Lon, p.UpdatedAt, id, f.Kind.Weight); err != nil {

@@ -15,10 +15,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"openplaces/internal/fetch"
+	"openplaces/internal/lock"
 	"openplaces/internal/osm"
 )
 
@@ -77,46 +77,27 @@ func (k *Keeper) save(list []Source) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(os.WriteFile(k.file()+".part", b, 0o644), os.Rename(k.file()+".part", k.file()))
+	part := k.file() + ".part"
+	f, err := os.Create(part)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(part)
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil { // such as a full disk: the old list stays
+		return err
+	}
+	return os.Rename(part, k.file())
 }
 
 // Lock keeps two commands from working at the same time. It waits for the other one, which
 // may be the server's own monthly refresh.
 func (k *Keeper) Lock(ctx context.Context) (func(), error) {
-	if err := os.MkdirAll(k.Dir, 0o755); err != nil {
-		return nil, err
+	unlock, err := lock.Folder(ctx, k.Dir, func() { k.Log("waiting for another addresses command to finish") })
+	if err == nil {
+		lock.Clean(k.Dir, "download-*", "build-*", "*.part")
 	}
-	f, err := os.OpenFile(filepath.Join(k.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	for told := false; ; told = true {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			f.Close()
-			return nil, err
-		}
-		if !told {
-			k.Log("waiting for another addresses command to finish")
-		}
-		select {
-		case <-time.After(time.Second):
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		}
-	}
-	// What a command that was killed left behind.
-	for _, p := range []string{"download-*", "build-*", "*.part"} {
-		old, _ := filepath.Glob(filepath.Join(k.Dir, p))
-		for _, o := range old {
-			os.RemoveAll(o)
-		}
-	}
-	return func() { f.Close() }, nil
+	return unlock, err
 }
 
 // Add puts s in, or replaces the source with its id, and builds.

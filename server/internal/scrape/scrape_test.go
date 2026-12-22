@@ -46,3 +46,16 @@ func TestWorkerOverSocket(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateJobsLeaveNoTrace(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fake")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\ncat \"$2\" >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []bool{true, false} {
+		_, err := run(context.Background(), bin, Job{Inputs: []string{"secret wish"}, Zoom: 14, Pages: 1, Private: private})
+		if err == nil || strings.Contains(err.Error(), "secret wish") == private {
+			t.Errorf("private %v: %v", private, err)
+		}
+	}
+}

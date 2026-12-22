@@ -64,7 +64,8 @@ in `.env`). The *Admin* page shows how it went and can start it at once; so can
 `docker compose exec openplaces openplaces transit refresh`. The trip planner follows by itself.
 
 It asks each publisher at most once a day, and downloads only what changed. A feed that fails stays as it
-was, and the command ends with an error. When a publisher's file is gone, the Mobility
+was, and the command ends with an error; the server tries again after 3 hours, then after 6, 12 and 24. Commands that
+change timetables wait for each other. When a publisher's file is gone, the Mobility
 Database's copy is used. When a timetable has ended and no new one is out, its lines stay on the map and
 its stops say so.
 

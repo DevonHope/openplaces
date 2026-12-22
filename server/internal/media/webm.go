@@ -154,6 +154,8 @@ func (c *cluster) add(b []byte) {
 	c.size += int64(len(b))
 }
 
+var errTooLong = Refused("this WebM video is too long; cut it into parts")
+
 type webm struct {
 	f        io.ReaderAt
 	info     []byte
@@ -167,13 +169,13 @@ type webm struct {
 }
 
 const (
-	maxElements = 5_000_000
-	maxHeader   = 1 << 20 // Info and Tracks
+	maxElements = 1_000_000 // some three hours of video; each can take 100 bytes of memory
+	maxHeader   = 1 << 20   // Info and Tracks
 )
 
 func (w *webm) next(pos, end int64) (element, error) {
 	if w.budget--; w.budget < 0 {
-		return element{}, errDamaged
+		return element{}, errTooLong
 	}
 	return readElement(w.f, pos, end)
 }

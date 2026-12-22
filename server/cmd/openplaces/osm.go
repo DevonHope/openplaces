@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"openplaces/internal/collect"
+	"openplaces/internal/lock"
 	"openplaces/internal/osm"
 	"openplaces/internal/store"
 )
@@ -26,6 +27,8 @@ const (
 	maxExtract  = 8 << 30 // bytes; larger than most countries
 	maxDownload = 4 * time.Hour
 	maxOwnBox   = 3.0 // degrees; a larger extract needs -bbox or -area
+
+	unfinished = "download-*.part" // in data/osm, where the owner may keep extracts too
 )
 
 // osmImport reads OpenStreetMap places and bike lanes for one area, and remembers it for osm-refresh.
@@ -74,41 +77,54 @@ func osmImport(args []string) error {
 			}
 		}
 	}
-	return withStore(func(st *store.Store) error { return osmUpdate(st, []store.OSMArea{a}) })
+	return osmUpdate(func(context.Context, *store.Store) ([]store.OSMArea, error) { return []store.OSMArea{a}, nil })
 }
 
 // osmRefresh brings every imported area up to date.
 func osmRefresh() error {
-	return withStore(func(st *store.Store) error {
-		areas, err := st.OSMAreas(context.Background())
-		if err != nil {
-			return err
+	return osmUpdate(func(ctx context.Context, st *store.Store) ([]store.OSMArea, error) {
+		areas, err := st.OSMAreas(ctx)
+		if err == nil && len(areas) == 0 {
+			err = errors.New("nothing to refresh; start with osm-import")
 		}
-		if len(areas) == 0 {
-			return errors.New("nothing to refresh; start with osm-import")
-		}
-		return osmUpdate(st, areas)
+		return areas, err
 	})
 }
 
-// osmUpdate imports areas, which are sorted by extract, so that each is downloaded once.
-func osmUpdate(st *store.Store, areas []store.OSMArea) error {
+// osmUpdate imports the areas that list returns, sorted by extract, so that each is downloaded once.
+// Only one such command works at a time, so list is called when it is this one's turn.
+func osmUpdate(list func(context.Context, *store.Store) ([]store.OSMArea, error)) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	dir := filepath.Join(dataDir(), "osm")
-	for i := 0; i < len(areas); {
-		n := i + 1
-		for n < len(areas) && areas[n].Extract == areas[i].Extract {
-			n++
-		}
-		if err := osmExtract(ctx, st, dir, areas[i:n]); err != nil {
+	return withStore(func(st *store.Store) error {
+		dir := filepath.Join(dataDir(), "osm")
+		unlock, err := lock.Folder(ctx, dir, func() { log.Print("waiting for another OpenStreetMap import to finish") })
+		if err != nil {
 			return err
 		}
-		i = n
-	}
-	return nil
+		defer unlock()
+		lock.Clean(dir, unfinished)
+		areas, err := list(ctx, st)
+		if err != nil {
+			return err
+		}
+		var failed []error
+		for i := 0; i < len(areas) && ctx.Err() == nil; {
+			n := i + 1
+			for n < len(areas) && areas[n].Extract == areas[i].Extract {
+				n++
+			}
+			failed = append(failed, osmExtract(ctx, st, dir, areas[i:n]))
+			i = n
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.Join(failed...)
+	})
 }
 
+// osmExtract imports the areas of one extract. One area's trouble doesn't keep the others from being refreshed.
 func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.OSMArea) error {
 	path, modified := areas[0].Extract, ""
 	if strings.Contains(path, "://") {
@@ -120,7 +136,9 @@ func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.
 		}
 		var err error
 		if path, modified, err = download(ctx, areas[0].Extract, dir, known); err != nil {
-			return fmt.Errorf("download the extract: %w", err)
+			err = fmt.Errorf("%s: download the extract: %w", areas[0].Name, err)
+			log.Printf("%v; what was there stays", err)
+			return err
 		}
 		if path == "" {
 			log.Print("the extract has not changed; nothing to do")
@@ -128,52 +146,59 @@ func osmExtract(ctx context.Context, st *store.Store, dir string, areas []store.
 		}
 		defer os.Remove(path) // the next refresh needs a newer one anyway
 	}
+	var failed []error
 	for _, a := range areas {
-		start := time.Now()
-		if a.Area.Box == (osm.Box{}) {
-			box, err := osm.ExtractBox(path)
-			if err != nil {
-				return err
+		if err := osmArea(ctx, st, a, path, modified); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-			if box.MaxLon-box.MinLon > maxOwnBox || box.MaxLat-box.MinLat > maxOwnBox {
-				return errors.New("this extract covers a large area; say which part you want with -bbox or -area")
-			}
-			a.Area.Box = box
-		}
-		log.Printf("%s: reading the extract", a.Name)
-		features, lanes, head, err := osm.Read(path, a.Area)
-		if err != nil {
-			return err
-		}
-		if a.Modified != "" && a.Modified == modified {
-			// The places are from this very extract; only the bike lanes were never read.
-			if err := bikeLanes(ctx, st, a.Name, lanes); err != nil {
-				return err
-			}
-			continue
-		}
-		a.Modified = modified
-		if !head.Time.IsZero() {
-			a.DataAt = head.Time.Format(time.RFC3339)
-		}
-		log.Printf("%s: %d places, read in %s; matching", a.Name, len(features), time.Since(start).Round(time.Second))
-		last := time.Now()
-		res, err := st.ReplaceOSM(ctx, a, features, func(done, total int) {
-			if time.Since(last) > 15*time.Second {
-				last = time.Now()
-				log.Printf("%s: %d of %d", a.Name, done, total)
-			}
-		})
-		if err != nil {
-			return err
-		}
-		log.Printf("%s: done in %s. %d places in OpenStreetMap: %d confirm a listed place, %d are new, %d look like a listed place but not surely (not shown), %d removed",
-			a.Name, time.Since(start).Round(time.Second), res.Total, res.Matched, res.Own, res.Held, res.Removed)
-		if err := bikeLanes(ctx, st, a.Name, lanes); err != nil {
-			return err
+			err = fmt.Errorf("%s: %w", a.Name, err)
+			log.Printf("%v; what was there stays", err)
+			failed = append(failed, err)
 		}
 	}
-	return nil
+	return errors.Join(failed...)
+}
+
+func osmArea(ctx context.Context, st *store.Store, a store.OSMArea, path, modified string) error {
+	start := time.Now()
+	if a.Area.Box == (osm.Box{}) {
+		box, err := osm.ExtractBox(path)
+		if err != nil {
+			return err
+		}
+		if box.MaxLon-box.MinLon > maxOwnBox || box.MaxLat-box.MinLat > maxOwnBox {
+			return errors.New("this extract covers a large area; say which part you want with -bbox or -area")
+		}
+		a.Area.Box = box
+	}
+	log.Printf("%s: reading the extract", a.Name)
+	features, lanes, head, err := osm.Read(path, a.Area)
+	if err != nil {
+		return err
+	}
+	if a.Modified != "" && a.Modified == modified {
+		// The places are from this very extract; only the bike lanes were never read.
+		return bikeLanes(ctx, st, a.Name, lanes)
+	}
+	a.Modified = modified
+	if !head.Time.IsZero() {
+		a.DataAt = head.Time.Format(time.RFC3339)
+	}
+	log.Printf("%s: %d places, read in %s; matching", a.Name, len(features), time.Since(start).Round(time.Second))
+	last := time.Now()
+	res, err := st.ReplaceOSM(ctx, a, features, func(done, total int) {
+		if time.Since(last) > 15*time.Second {
+			last = time.Now()
+			log.Printf("%s: %d of %d", a.Name, done, total)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	log.Printf("%s: done in %s. %d places in OpenStreetMap: %d confirm a listed place, %d are new, %d look like a listed place but not surely (not shown), %d removed",
+		a.Name, time.Since(start).Round(time.Second), res.Total, res.Matched, res.Own, res.Held, res.Removed)
+	return bikeLanes(ctx, st, a.Name, lanes)
 }
 
 func bikeLanes(ctx context.Context, st *store.Store, area string, lanes []osm.Lane) error {
@@ -217,7 +242,7 @@ func download(ctx context.Context, from, dir, modified string) (path, lastModifi
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", "", err
 	}
-	f, err := os.CreateTemp(dir, "extract-*.osm.pbf")
+	f, err := os.CreateTemp(dir, unfinished)
 	if err != nil {
 		return "", "", err
 	}

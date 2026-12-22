@@ -92,3 +92,27 @@ func TestBuildersAreShownAndAsked(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 }
+
+func TestFailuresWaitLonger(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	k, err := New(st, dir, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.jobs[1].Wanted = func(context.Context) (bool, error) { return true, nil }
+	at := time.Unix(1797000000, 0)
+	for _, want := range []time.Duration{3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
+		if err := st.SetJobRun(context.Background(), k.jobs[1].Name, store.JobRun{Started: at, Finished: at}); err != nil {
+			t.Fatal(err)
+		}
+		l, err := k.List(context.Background())
+		if err != nil || len(l) != 1 || !l[0].Next.Equal(at.Add(want)) {
+			t.Errorf("want %s: %+v %v", want, l, err)
+		}
+	}
+}

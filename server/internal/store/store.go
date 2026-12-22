@@ -222,13 +222,6 @@ func deref(s *string) string {
 	return *s
 }
 
-// ImportedBefore reports whether a file with this path, size and mtime was imported already.
-func (s *Store) ImportedBefore(path string, size, mtime int64) bool {
-	var n int
-	s.db.QueryRow(`SELECT count(*) FROM imports WHERE path=? AND size=? AND mtime=?`, path, size, mtime).Scan(&n)
-	return n > 0
-}
-
 func (s *Store) RecordImport(path string, size, mtime int64, places int) error {
 	_, err := s.db.Exec(`INSERT INTO imports(path,size,mtime,places,imported_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(path) DO UPDATE SET size=excluded.size, mtime=excluded.mtime, places=excluded.places, imported_at=excluded.imported_at`,

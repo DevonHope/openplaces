@@ -16,6 +16,7 @@ import (
 
 	"openplaces/internal/fetch"
 	"openplaces/internal/gtfs"
+	"openplaces/internal/lock"
 	"openplaces/internal/store"
 )
 
@@ -52,6 +53,16 @@ func feedFile(dir, id string, version int64) string {
 
 func mapFile(dir string, version int64) string {
 	return filepath.Join(dir, fmt.Sprintf("map-%d.db", version))
+}
+
+// Lock keeps two commands that change timetables from working at the same time. It waits for the
+// other one, which may be the server's own nightly refresh. Read the feeds after it.
+func (k *Keeper) Lock(ctx context.Context) (func(), error) {
+	unlock, err := lock.Folder(ctx, k.Dir, func() { k.Log("waiting for another transit command to finish") })
+	if err == nil {
+		lock.Clean(k.Dir, "*/new-*.zip", "*/feed-*.db.part*", "map-*.db.part*")
+	}
+	return unlock, err
 }
 
 // Update brings feeds up to date and redraws the map if any changed. With force it asks

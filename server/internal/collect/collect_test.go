@@ -396,3 +396,18 @@ func TestHugeAreasCostNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestWhatCannotBeStoredBacksOff(t *testing.T) {
+	ctx := context.Background()
+	c, _, st := setup(t, few)
+	tasks := []store.Task{{Tile: store.Tile{X: 1, Y: 1, Z: 14}, Query: "cafe"}}
+	st.Close() // as good as a full disk
+	for range 2 {
+		if _, err := c.search(ctx, tasks, false); err == nil {
+			t.Fatal("failure not reported")
+		}
+	}
+	if wait := time.Until(c.blocked); c.failures != 2 || wait < 90*time.Second {
+		t.Fatalf("%d failures, waits %s", c.failures, wait)
+	}
+}

@@ -5,7 +5,6 @@ package gtfs
 
 import (
 	"archive/zip"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"openplaces/internal/csvrows"
 )
 
 // Limits keep a broken or hostile file from filling the disk or memory. The largest city
@@ -99,7 +100,7 @@ func (a *archive) read(name string, limit int, prepare func(col func(string) int
 		return err
 	}
 	defer in.Close()
-	c := csv.NewReader(io.LimitReader(in, maxFile))
+	c := csvrows.New(io.LimitReader(in, maxFile))
 	c.ReuseRecord, c.LazyQuotes, c.FieldsPerRecord, c.TrimLeadingSpace = true, true, -1, true
 	head, err := c.Read()
 	if err == io.EOF {

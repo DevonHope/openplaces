@@ -137,6 +137,8 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request, user string
 	if err := s.st.RevokeToken(r.Context(), user, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 		serverError(w, err)
 		return
+	} else if err == nil {
+		s.streams.revoked(id)
 	}
 	http.Redirect(w, r, "/#phones", http.StatusSeeOther)
 }

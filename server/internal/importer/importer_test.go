@@ -3,6 +3,7 @@ package importer
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"openplaces/internal/store"
@@ -98,26 +99,6 @@ func TestCleanURL(t *testing.T) {
 	}
 }
 
-func TestImportDirSkipsUnchanged(t *testing.T) {
-	ctx := context.Background()
-	st := openStore(t)
-	var logs []string
-	logf := func(s string) { logs = append(logs, s) }
-	if err := ImportDir(ctx, st, "testdata", logf); err != nil {
-		t.Fatal(err)
-	}
-	if len(logs) != 2 {
-		t.Fatalf("first run imported %d files, want 2: %v", len(logs), logs)
-	}
-	logs = nil
-	if err := ImportDir(ctx, st, "testdata", logf); err != nil {
-		t.Fatal(err)
-	}
-	if len(logs) != 0 {
-		t.Fatalf("second run re-imported: %v", logs)
-	}
-}
-
 func TestBareAddressesAreNotPlaces(t *testing.T) {
 	r := rawPlace{Title: "2967 Example St W #26", PlaceID: "x", Latitude: 51.5, Longtitude: -0.1, Address: "Springfield"}
 	if _, _, ok := Normalize(r); ok {
@@ -129,5 +110,14 @@ func TestBareAddressesAreNotPlaces(t *testing.T) {
 		if _, _, ok := Normalize(x); !ok {
 			t.Errorf("left out: %+v", x)
 		}
+	}
+}
+
+func TestOneOddRecordKeepsNoOtherOut(t *testing.T) {
+	good := `{"title":"Springfield Cafe","place_id":"%s","latitude":51.5,"longitude":-0.12}`
+	in := strings.Replace(good, "%s", "a", 1) + "\n" + `{"title":["odd"],"place_id":"b","latitude":51.5,"longitude":-0.12}` + "\n" + strings.Replace(good, "%s", "c", 1)
+	res, err := Import(context.Background(), openStore(t), strings.NewReader(in), "collect")
+	if err != nil || res.Places != 2 || res.Skipped != 1 {
+		t.Errorf("%+v %v", res, err)
 	}
 }

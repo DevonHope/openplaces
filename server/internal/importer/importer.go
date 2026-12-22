@@ -90,7 +90,7 @@ type rawPlace struct {
 // Result counts what one file produced.
 type Result struct {
 	Places  int // stored (new or updated)
-	Skipped int // records without a name, a stable id or a valid position, or that are only an address
+	Skipped int // records that can't be read, without a name, a stable id or a valid position, or that are only an address
 	Found   []Found
 }
 
@@ -137,8 +137,9 @@ func Import(ctx context.Context, st *store.Store, r io.Reader, source string) (R
 		}
 		for _, rec := range records {
 			var rp rawPlace
-			if err := json.Unmarshal(rec, &rp); err != nil {
-				return res, fmt.Errorf("%s line %d: %w", source, line, err)
+			if json.Unmarshal(rec, &rp) != nil { // one odd record must not keep the others out
+				res.Skipped++
+				continue
 			}
 			key, p, ok := Normalize(rp)
 			if !ok {
@@ -369,41 +370,4 @@ func images(raw json.RawMessage) []store.Image {
 		}
 	}
 	return out
-}
-
-// ImportDir imports every *.json / *.jsonl file in dir that changed since it
-// was last imported, oldest first, and reports per file.
-func ImportDir(ctx context.Context, st *store.Store, dir string, log func(string)) error {
-	var files []string
-	for _, pat := range []string{"*.json", "*.jsonl"} {
-		m, _ := filepath.Glob(filepath.Join(dir, pat))
-		files = append(files, m...)
-	}
-	type fi struct {
-		path        string
-		size, mtime int64
-	}
-	var list []fi
-	for _, f := range files {
-		info, err := os.Stat(f)
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		list = append(list, fi{f, info.Size(), info.ModTime().Unix()})
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].mtime < list[j].mtime })
-	for _, f := range list {
-		if st.ImportedBefore(f.path, f.size, f.mtime) {
-			continue
-		}
-		res, err := ImportFile(ctx, st, f.path)
-		if err != nil {
-			return err
-		}
-		if err := st.RecordImport(f.path, f.size, f.mtime, res.Places); err != nil {
-			return err
-		}
-		log(fmt.Sprintf("%s: %d places (%d skipped)", filepath.Base(f.path), res.Places, res.Skipped))
-	}
-	return nil
 }

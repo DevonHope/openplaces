@@ -2,14 +2,17 @@ package web
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -196,9 +199,64 @@ func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user st
 	}
 }
 
+// maxStreams is for one person's phones and open pages together.
+const maxStreams = 20
+
+// streams knows the open event streams, the oldest first.
+type streams struct {
+	mu  sync.Mutex
+	all []*stream
+}
+
+type stream struct {
+	user  string
+	token int64 // 0 for web pages
+	end   context.CancelFunc
+}
+
+// open notes a stream, whose context ends when it has to close. A person with too many
+// loses the oldest.
+func (s *streams) open(ctx context.Context, user string, token int64) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	x := &stream{user, token, cancel}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.all = append(s.all, x)
+	n := 0
+	for _, o := range slices.Backward(s.all) {
+		if o.user != user {
+			continue
+		}
+		if n++; n > maxStreams {
+			o.end()
+		}
+	}
+	return ctx, func() {
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.all = slices.DeleteFunc(s.all, func(o *stream) bool { return o == x })
+	}
+}
+
+// revoked closes the streams of a phone that may no longer listen.
+func (s *streams) revoked(token int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.all {
+		if o.token == token {
+			o.end()
+		}
+	}
+}
+
 // events streams what the collector finds and news of live layers and closed roads (Server-Sent Events).
 func (s *Server) events(web bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, user string) {
+		token, _ := r.Context().Value(tokenKey{}).(store.Token)
+		ctx, closed := s.streams.open(r.Context(), user, token.ID)
+		defer closed()
+		r = r.WithContext(ctx)
 		rc := longResponse(w, 0)
 		ch, cancel := s.col.Subscribe(user, web)
 		defer cancel()

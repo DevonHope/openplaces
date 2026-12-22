@@ -242,3 +242,49 @@ func TestOSMRefreshRemovesAndChanges(t *testing.T) {
 		t.Errorf("%+v %v", areas, err)
 	}
 }
+
+func TestWhatPeopleAddedFollowsAnEditedPlace(t *testing.T) {
+	st := empty(t)
+	old := features()
+	old[0].Name, old[0].Tags["name"] = "Old Name Diner", "Old Name Diner"
+	delete(old[0].Tags, "phone")
+	importOSM(t, st, old)
+	to := upsert(t, st, "pid:a", cafe())
+	from := osm.IDOf('n', 1)
+	if get(t, st, from).Name != "Old Name Diner" {
+		t.Fatal("not a place of its own")
+	}
+	if _, err := st.AddNote(ctx, "alice", from, "Nice", false); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := st.Lists(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddItem(ctx, "alice", lists[0].ID, ListItem{PlaceID: &from}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if c, err := st.PlaceContributions(ctx, "alice", to); err != nil || len(c.Notes) != 1 {
+			t.Errorf("%s: %d notes, %v", when, len(c.Notes), err)
+		}
+		var n int
+		if err := st.db.QueryRow(`SELECT count(*) FROM list_items WHERE place_id=? AND place_key='pid:a'`, to).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s: %d list items, %v", when, n, err)
+		}
+	}
+	edited := features() // now it is clearly the listed one
+	edited[0].Edited = time.Unix(1700009999, 0).UTC()
+	importOSM(t, st, edited)
+	check("edited")
+
+	// What an older version left loose is found again.
+	for _, table := range []string{"place_notes", "list_items"} {
+		if _, err := st.db.Exec(`UPDATE ` + table + ` SET place_id=NULL, place_key='osm:node/1'`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	importOSM(t, st, edited)
+	check("repaired")
+}

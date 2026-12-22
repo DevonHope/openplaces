@@ -165,7 +165,7 @@ func (c *Collector) loop(ctx context.Context, wakeup chan struct{}, step func(co
 
 // ---------------------------------------------------------------- running searches
 
-// result of a failed or empty run: slow everything down, longer each time.
+// failed is for a run that failed, was empty or could not be stored: slow everything down, longer each time.
 func (c *Collector) failed(err error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -194,15 +194,12 @@ func (c *Collector) search(ctx context.Context, tasks []store.Task, hurry bool) 
 	}
 	found, err := c.store(ctx, out, "collect")
 	if err != nil {
-		return nil, err
+		return nil, c.failed(err)
 	}
 	// The source always offers something, however far away, unless it is blocking us.
 	if len(found) == 0 {
 		return nil, c.failed(errors.New("empty answer"))
 	}
-	c.mu.Lock()
-	c.failures = 0
-	c.mu.Unlock()
 	total, here := make([]int, len(tasks)), make([]int, len(tasks))
 	for _, f := range found {
 		i, err := strconv.Atoi(f.Input)
@@ -218,9 +215,12 @@ func (c *Collector) search(ctx context.Context, tasks []store.Task, hurry bool) 
 	for i, t := range tasks {
 		split[i] = total[i] >= fullAnswer && here[i] >= busyTile && t.Z < maxZoom
 		if err := c.st.SetCovered(ctx, t, split[i]); err != nil {
-			return nil, err
+			return nil, c.failed(err)
 		}
 	}
+	c.mu.Lock()
+	c.failures = 0
+	c.mu.Unlock()
 	c.publish(Event{"places", map[string]any{"bbox": [4]float64{box.MinLon, box.MinLat, box.MaxLon, box.MaxLat}}}, "")
 	return split, nil
 }
@@ -281,7 +281,7 @@ func (c *Collector) askSource(ctx context.Context, key, text string, lat, lon fl
 		return ids, nil
 	}
 	for _, browse := range []bool{false, true} { // the name of just one place needs the browser
-		out, err := c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1, Browse: browse})
+		out, err := c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1, Browse: browse, Private: true})
 		if err != nil {
 			return nil, err
 		}
@@ -631,7 +631,7 @@ func (c *Collector) detailStep(ctx context.Context, r *store.Region) (time.Durat
 		}
 		found, err := c.store(ctx, out, "details")
 		if err != nil {
-			return 0, err
+			return 0, c.failed(err)
 		}
 		if len(found) == 0 {
 			return 0, c.failed(errors.New("empty answer"))
@@ -642,19 +642,21 @@ func (c *Collector) detailStep(ctx context.Context, r *store.Region) (time.Durat
 				opened = append(opened, f.ID)
 			}
 		}
-		c.mu.Lock()
-		c.failures = 0
-		c.mu.Unlock()
 	}
 	if err := c.st.MarkDetailed(ctx, opened, time.Now()); err != nil {
-		return 0, err
+		return 0, c.failed(err)
 	}
 	// The rest didn't open. Set them aside for a week, or they would block the others.
 	if len(missed) > 0 {
 		log.Printf("collect: %d of %d places did not open", len(missed), len(todo))
 	}
 	if err := c.st.MarkDetailed(ctx, slices.Collect(maps.Keys(missed)), time.Now().Add(7*24*time.Hour-freshDetail)); err != nil {
-		return 0, err
+		return 0, c.failed(err)
+	}
+	if len(job.Inputs) > 0 {
+		c.mu.Lock()
+		c.failures = 0
+		c.mu.Unlock()
 	}
 	c.regionChanged(ctx, r)
 	return c.pause(r.Background), nil

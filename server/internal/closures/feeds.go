@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"openplaces/internal/fetch"
 	"openplaces/internal/routing"
 )
 
@@ -36,9 +36,8 @@ func ParseFeeds(s string) ([]Feed, error) {
 		for i := range p {
 			p[i] = strings.TrimSpace(p[i])
 		}
-		u, err := url.Parse(p[1])
-		if err != nil || u.Scheme != "https" || u.Host == "" {
-			return nil, fmt.Errorf("%q is not an https address", p[1])
+		if _, ok := fetch.URL(p[1]); !ok || !strings.HasPrefix(p[1], "https://") {
+			return nil, fmt.Errorf("the feed of %q has no proper https address", p[2]) // which may hold a key
 		}
 		if formats[p[0]] == nil {
 			return nil, fmt.Errorf("unknown format %q (known: restrictions-v3, wzdx)", p[0])

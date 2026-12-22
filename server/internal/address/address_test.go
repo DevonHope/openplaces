@@ -293,3 +293,22 @@ func TestKeeper(t *testing.T) {
 		}
 	}
 }
+
+func TestFullDiskKeepsTheSources(t *testing.T) {
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skip(err)
+	}
+	k := &Keeper{Dir: t.TempDir(), Log: t.Logf}
+	if err := k.save([]Source{{ID: "a"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", k.file()+".part"); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.save([]Source{{ID: "b"}}); err == nil {
+		t.Error("the failure went unnoticed")
+	}
+	if l, err := k.Sources(); err != nil || len(l) != 1 || l[0].ID != "a" {
+		t.Errorf("%+v %v", l, err)
+	}
+}

@@ -2,12 +2,18 @@ package closures
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"openplaces/internal/fetch"
 	"openplaces/internal/routing"
 )
 
@@ -143,6 +149,13 @@ func TestParseFeeds(t *testing.T) {
 	}
 }
 
+// local may ask srv, which is on this machine.
+func local(srv *httptest.Server) *fetch.Fetcher {
+	f := fetch.NewFor(func(netip.Addr) bool { return true })
+	f.Client.Transport.(*http.Transport).TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig
+	return f
+}
+
 func TestService(t *testing.T) {
 	asked, broken := 0, false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -160,7 +173,7 @@ func TestService(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := New(routing.New(t.TempDir(), "x"), []Feed{{"restrictions-v3", srv.URL, "Town", london(t)}})
-	s.http.Transport = srv.Client().Transport
+	s.fetch = local(srv)
 	now, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z") // a Monday
 	s.now = func() time.Time { return now }
 	events, cancel := s.Subscribe()
@@ -218,5 +231,109 @@ func TestTidy(t *testing.T) {
 		if e := (event{line: []routing.Point{p}}); e.tidy() {
 			t.Errorf("%v was accepted", p)
 		}
+	}
+}
+
+// For the race detector.
+func TestLoadWhileRoadsAreLookedUp(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(sample)) }))
+	defer srv.Close()
+	s := New(routing.New(t.TempDir(), "x"), []Feed{{"restrictions-v3", srv.URL, "Town", london(t)}})
+	s.fetch = local(srv)
+	now, _ := time.Parse(time.RFC3339, "2026-12-21T12:00:00Z")
+	s.now = func() time.Time { return now }
+	f := s.feeds[0]
+	var err error
+	if f.items, _, _, err = s.load(context.Background(), f); err != nil || len(f.items) != 3 {
+		t.Fatal(len(f.items), err)
+	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() { // as apply does
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for _, i := range f.items {
+				s.mu.Lock()
+				i.edges, i.graph = []routing.Edge{{ID: 1}}, "g"
+				s.mu.Unlock()
+			}
+		}
+	}()
+	for range 5 {
+		if _, _, _, err := s.load(context.Background(), f); err != nil {
+			t.Error(err)
+		}
+	}
+	close(stop)
+	<-stopped
+	if items, _, _, _ := s.load(context.Background(), f); len(items) != 3 || items[0].graph != "g" || len(items[0].edges) != 1 {
+		t.Error("the roads were not kept")
+	}
+}
+
+func TestOneClosureTheRouterCannotDo(t *testing.T) {
+	asked := map[bool]int{} // by whether it is the bad one
+	var mu sync.Mutex
+	hang := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/status" {
+			w.Write([]byte("{}"))
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		bad := strings.Contains(string(b), "51.7")
+		mu.Lock()
+		asked[bad]++
+		mu.Unlock()
+		if bad {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+		w.Write([]byte(`{"error_code":171}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	_, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
+	if err := os.WriteFile(filepath.Join(dir, "active.json"), []byte(`{"graph":"g","port":`+port+`}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := New(routing.New(dir, "127.0.0.1"), []Feed{{Credit: "Town"}})
+	s.graph, s.traffic = "g", new(routing.Traffic) // no road is found, so nothing is written
+	bad := &item{event: event{id: "bad", closed: true, directions: along, line: []routing.Point{{-0.1, 51.7}, {-0.1, 51.701}}}}
+	good := &item{event: event{id: "good", closed: true, directions: along, line: []routing.Point{{-0.1, 51.5}, {-0.1, 51.501}}}}
+	s.feeds[0].items, s.feeds[0].fetched = []*item{bad, good}, time.Now()
+
+	// Nobody waits for a slow router longer than they want to.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	s.Need(ctx)
+	s.Need(ctx)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("waited %s", d)
+	}
+	close(hang)
+	s.Need(context.Background())
+	s.mu.Lock()
+	if good.graph != "g" || bad.graph != "" || bad.tried.IsZero() {
+		t.Errorf("good %q, bad %q", good.graph, bad.graph)
+	}
+	s.mu.Unlock()
+	s.apply(context.Background()) // not at once again
+	now := time.Now().Add(matchAgain + time.Second)
+	s.now = func() time.Time { return now }
+	s.apply(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if asked[true] != 2 || asked[false] != 1 {
+		t.Errorf("asked %v", asked)
 	}
 }

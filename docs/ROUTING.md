@@ -120,6 +120,8 @@ Name the open feeds of your road authorities in `ROAD_CLOSURE_FEEDS`, separated 
 ROAD_CLOSURE_FEEDS=format | https address | who publishes it | time zone
 ```
 
+The address must be a public one, not in your own network.
+
 | Format | What it is |
 |---|---|
 | `wzdx` | [Work Zone Data Exchange](https://github.com/usdot-jpo-ode/wzdx) 4, GeoJSON, used by many US states. [List of feeds](https://datahub.transportation.gov/d/69qe-yiui) |

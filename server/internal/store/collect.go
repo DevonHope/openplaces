@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -96,7 +97,14 @@ func (s *Store) CachedSearch(ctx context.Context, key string, since time.Time) (
 	return out, json.Unmarshal([]byte(ids), &out) == nil
 }
 
+// keepSearches is how long an answer may still help: its places are shown along with newer ones.
+const keepSearches = 180 * 24 * time.Hour
+
+// CacheSearch keeps an answer, and forgets the old ones: they say what people looked for.
 func (s *Store) CacheSearch(ctx context.Context, key string, ids []int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM live_searches WHERE at < ?`, time.Now().Add(-keepSearches).Unix()); err != nil {
+		return err
+	}
 	b, _ := json.Marshal(ids)
 	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO live_searches(key,ids,at) VALUES (?,?,?)`, key, string(b), time.Now().Unix())
 	return err
@@ -441,21 +449,56 @@ func (s *Store) MarkDetailed(ctx context.Context, ids []int64, at time.Time) err
 	return err
 }
 
-// EachInBBox calls f with every place in b, in full.
+// EachInBBox calls f with every place in b, in full. f may be slow, as a phone on a bad line is, so
+// no query stays open meanwhile: that would keep the database's log from being cleared.
 func (s *Store) EachInBBox(ctx context.Context, b BBox, f func(Place) error) error {
-	rows, err := s.db.QueryContext(ctx, placeQuery+`WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
+	all, err := s.idsInBBox(ctx, b)
 	if err != nil {
 		return err
+	}
+	for part := range slices.Chunk(all, 200) {
+		places, err := s.places(ctx, part)
+		if err != nil {
+			return err
+		}
+		for _, p := range places {
+			if err := f(p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) idsInBBox(ctx context.Context, b BBox) (out []any, err error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// places reads whole places; ones that are gone are left out.
+func (s *Store) places(ctx context.Context, ids []any) (out []Place, err error) {
+	rows, err := s.db.QueryContext(ctx, placeQuery+`WHERE p.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, ids...)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		p, err := placeOf(rows)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if err := f(p); err != nil {
-			return err
-		}
+		out = append(out, p)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }

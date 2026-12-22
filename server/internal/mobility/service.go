@@ -309,6 +309,15 @@ func (s *Service) run(m *system) {
 	}
 }
 
+// pace makes the time between two looks as long as a feed's ttl asks, within reason. The limit comes
+// before the conversion: a huge number doesn't fit in a Duration.
+func pace(least time.Duration, ttl float64) time.Duration {
+	if !(ttl > least.Seconds()) { // also when it isn't a number
+		return least
+	}
+	return time.Duration(min(ttl, maxPoll.Seconds()) * float64(time.Second))
+}
+
 // download waits for the host's turn. Hosts that serve many systems often allow only a few
 // requests a second, and say so: then all requests to it wait and slow down.
 func (s *Service) download(address string) ([]byte, error) {
@@ -400,9 +409,7 @@ func (s *Service) load(m *system) error {
 		if t := e.LastUpdated.Time; t.Year() > 2000 && t.Before(next.at) {
 			next.at = t
 		}
-		if e.TTL.v > next.ttl.Seconds() {
-			next.ttl = min(time.Duration(e.TTL.v*float64(time.Second)), maxPoll)
-		}
+		next.ttl = pace(next.ttl, e.TTL.v)
 	}
 	if u := next.feeds["station_status"]; u != "" && len(next.stations) > 0 {
 		b, err := s.download(u)

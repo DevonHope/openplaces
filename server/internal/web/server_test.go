@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"openplaces/internal/collect"
 	"openplaces/internal/importer"
@@ -307,5 +309,81 @@ func TestEventStream(t *testing.T) {
 	b := make([]byte, 9)
 	if _, err := io.ReadFull(resp.Body, b); err != nil || string(b) != ": hello\n\n" || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("%q %v", b, err)
+	}
+}
+
+func TestEventStreamsEnd(t *testing.T) {
+	s, h := setup(t)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close) // after the streams, for which it would wait
+	open := func(token string) io.ReadCloser {
+		t.Helper()
+		r, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		if _, err := io.ReadFull(resp.Body, make([]byte, 9)); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Body
+	}
+	ended := func(b io.Reader) bool {
+		done := make(chan struct{})
+		go func() { io.Copy(io.Discard, b); close(done) }()
+		select {
+		case <-done:
+			return true
+		case <-time.After(300 * time.Millisecond):
+			return false
+		}
+	}
+	lost, kept, other := newToken(t, s, "alice"), newToken(t, s, "alice"), newToken(t, s, "bob")
+	a, b, c := open(lost), open(kept), open(other)
+	tokens, err := s.st.ListTokens(context.Background(), "alice")
+	if err != nil || len(tokens) != 2 {
+		t.Fatal(tokens, err)
+	}
+	r := asUser(httptest.NewRequest("POST", "/tokens/"+strconv.FormatInt(tokens[1].ID, 10)+"/revoke", nil), "alice")
+	r.Header.Set("Origin", "https://maps.example.org")
+	if w := do(h, r); w.Code != http.StatusSeeOther {
+		t.Fatalf("revoke: %d %s", w.Code, w.Body)
+	}
+	if !ended(a) {
+		t.Error("a revoked phone still listens")
+	}
+	if ended(b) || ended(c) {
+		t.Error("another phone was cut off")
+	}
+	var second io.Reader
+	for i := range maxStreams { // with b one too many
+		x := open(kept)
+		if i == 0 {
+			second = x
+		}
+	}
+	if !ended(b) || ended(second) || ended(c) {
+		t.Error("only the oldest should end")
+	}
+}
+
+func TestProxyAddressesAreLookedUpAgain(t *testing.T) {
+	p := newProxyAllowList([]string{"auth"})
+	now := "192.0.2.1"
+	p.lookup = func(context.Context, string) ([]string, error) { return []string{now}, nil }
+	if !p.allowed("192.0.2.1:1") || p.allowed("192.0.2.2:1") {
+		t.Fatal("first look")
+	}
+	now = "192.0.2.2" // the proxy restarted, and another container got its address
+	p.at = p.at.Add(-6 * time.Second)
+	if !p.allowed("192.0.2.2:1") || p.allowed("192.0.2.1:1") {
+		t.Error("the new address")
+	}
+	now = "192.0.2.3"
+	p.at = p.at.Add(-2 * time.Minute)
+	if p.allowed("192.0.2.2:1") {
+		t.Error("an old address is trusted for ever")
 	}
 }

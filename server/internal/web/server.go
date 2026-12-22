@@ -124,6 +124,7 @@ type Server struct {
 	transit *transit.Service
 	proxies *proxyAllowList
 	limiter *limiter
+	streams streams
 	pages   *pages
 	contrib *contrib
 	router  *routing.Router
@@ -202,7 +203,6 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /tokens", s.sessionAuth(s.sameOrigin(s.createToken)))
 	mux.Handle("POST /tokens/{id}/revoke", s.sessionAuth(s.sameOrigin(s.revokeToken)))
 	mux.Handle("GET /download/openplaces.apk", s.sessionAuth(func(w http.ResponseWriter, r *http.Request, _ string) { s.serveAPK(w, r) }))
-	mux.Handle("GET /download/info.json", s.sessionAuth(s.downloadInfo))
 	static, _ := fs.Sub(assets, "static")
 	mux.Handle("GET /static/", s.sessionAuth(func(w http.ResponseWriter, r *http.Request, _ string) {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
@@ -299,15 +299,16 @@ func (s *Server) sameOrigin(h handler) handler {
 }
 
 type proxyAllowList struct {
-	nets  []*net.IPNet
-	hosts []string
-	mu    sync.Mutex
-	ips   map[string]bool
-	at    time.Time
+	nets   []*net.IPNet
+	hosts  []string
+	lookup func(ctx context.Context, host string) ([]string, error)
+	mu     sync.Mutex
+	ips    map[string]bool
+	at     time.Time
 }
 
 func newProxyAllowList(entries []string) *proxyAllowList {
-	p := &proxyAllowList{}
+	p := &proxyAllowList{lookup: net.DefaultResolver.LookupHost}
 	for _, e := range entries {
 		if _, n, err := net.ParseCIDR(e); err == nil {
 			p.nets = append(p.nets, n)
@@ -343,16 +344,18 @@ func (p *proxyAllowList) allowed(remoteAddr string) bool {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// Container IPs change when the proxy restarts: re-resolve on a miss, at most every 5 s.
-	if p.ips[ip.String()] {
-		return true
-	}
-	if time.Since(p.at) > 5*time.Second {
+	// Container IPs change when the proxy restarts, and another container can get the old one: look
+	// again after a minute, and on a miss after 5 s.
+	if age := time.Since(p.at); age > time.Minute || age > 5*time.Second && !p.ips[ip.String()] {
 		p.ips = map[string]bool{}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
 		for _, h := range p.hosts {
-			addrs, _ := net.LookupIP(h)
+			addrs, _ := p.lookup(ctx, h)
 			for _, a := range addrs {
-				p.ips[a.String()] = true
+				if x := net.ParseIP(a); x != nil {
+					p.ips[x.String()] = true
+				}
 			}
 		}
 		p.at = time.Now()
@@ -502,15 +505,6 @@ func (s *Server) serveAPK(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	http.ServeContent(w, r, name, info.ModTime(), f)
-}
-
-func (s *Server) downloadInfo(w http.ResponseWriter, r *http.Request, _ string) {
-	i := s.readAPKInfo()
-	if i == nil {
-		jsonError(w, http.StatusNotFound, "no app published yet")
-		return
-	}
-	writeJSON(w, i)
 }
 
 func intParam(r *http.Request, name string, def, min, max int) (int, error) {

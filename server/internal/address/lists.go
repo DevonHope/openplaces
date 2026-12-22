@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"openplaces/internal/csvrows"
 )
 
 // Reading official address lists.
@@ -165,7 +167,7 @@ func readCSV(in io.Reader, l Layout, emit func(*Record)) (int, error) {
 	case "openaddresses":
 		columns = openColumns
 	}
-	r := csv.NewReader(in)
+	r := csvrows.New(in)
 	r.ReuseRecord, r.LazyQuotes, r.FieldsPerRecord = true, true, -1
 	first, err := r.Read()
 	if err != nil {

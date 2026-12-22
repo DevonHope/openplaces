@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -254,6 +255,14 @@ func TestSlowsDownWhenAskedTo(t *testing.T) {
 	for _, h := range s.hosts {
 		if h.gap <= hostGap {
 			t.Error("the next requests come as fast as before")
+		}
+	}
+}
+
+func TestPace(t *testing.T) {
+	for ttl, want := range map[float64]time.Duration{0: 30 * time.Second, -5: 30 * time.Second, 60: time.Minute, 1e10: maxPoll, 1e300: maxPoll, math.NaN(): 30 * time.Second} {
+		if got := pace(30*time.Second, ttl); got != want {
+			t.Errorf("%g: %s", ttl, got)
 		}
 	}
 }

@@ -2,7 +2,6 @@
 //
 //	openplaces serve                 run the web portal and API
 //	openplaces import FILE...        import google-maps-scraper JSON/JSONL files
-//	openplaces import-dir [DIR]      import new or changed files in DIR (default $DATA_DIR/scrapes)
 //	openplaces collector             run the scrape worker (in the collector container)
 //	openplaces add-region -user U -name N -area FILE.geojson [-details] [-background]
 //	                                 queue a whole outline; restart the server afterwards
@@ -50,14 +49,6 @@ func main() {
 		err = serve()
 	case "import":
 		err = importFiles(os.Args[2:])
-	case "import-dir":
-		dir := filepath.Join(dataDir(), "scrapes")
-		if len(os.Args) > 2 {
-			dir = os.Args[2]
-		}
-		err = withStore(func(st *store.Store) error {
-			return importer.ImportDir(context.Background(), st, dir, func(s string) { log.Print(s) })
-		})
 	case "collector":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -75,7 +66,7 @@ func main() {
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, import-dir, collector, add-region, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, collector, add-region, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)
