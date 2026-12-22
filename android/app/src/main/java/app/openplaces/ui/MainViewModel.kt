@@ -29,6 +29,7 @@ import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.SearchMerge
+import app.openplaces.data.TransitLine
 import app.openplaces.data.AddressResult
 import app.openplaces.data.AddressSheet
 import app.openplaces.data.AddressText
@@ -87,6 +88,8 @@ sealed interface Connection {
 sealed interface CameraCommand {
     data class FlyTo(val lat: Double, val lon: Double, val zoom: Double?) : CameraCommand
     data class JumpTo(val lat: Double, val lon: Double, val zoom: Double) : CameraCommand
+    /** Show the point in the upper part of the map, above a sheet (after flying to [zoom] if given). */
+    data class Reveal(val lat: Double, val lon: Double, val zoom: Double?) : CameraCommand
     /** Show the box [bbox] (minLon, minLat, maxLon, maxLat), with room around it. */
     data class Fit(val bbox: Bbox) : CameraCommand
 }
@@ -294,7 +297,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What the map draws: the loaded places plus the open one, if it came from elsewhere. */
-    val shownPlaces get() = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
+    val shownPlaces: List<PlaceSummary>
+        get() {
+            val all = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
+            return if (effectiveOverlays[TransitOverlay.ID] == true) PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id) else all
+        }
 
     /** Search results get their own (red) marker while the results list shows. */
     val foundIds: Set<Long> get() = searchResults.orEmpty().mapTo(HashSet()) { it.id }
@@ -541,11 +548,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         searchJob = viewModelScope.launch {
             // What the text looks like decides which comes first; an address is never sent to
             // the source (somebody's address is nobody else's business).
-            val likely = if (addressesOn) lookUpAddresses(client, q, near) else false
-            if (likely) AddressText.view(addressResults.first()).let(::showView)
+            val streetAsked = if (addressesOn) async { lookUpAddresses(client, q, near) } else null
+            val linesAsked = async { lookUpLines(client, q, near) }
+            val street = streetAsked?.await() == true
+            val line = linesAsked.await()
+            if (street && !line) AddressText.view(addressResults.first()).let(::showView)
+            // Neither an address nor a line is sent to the source.
+            val likely = street || line
             val live = near?.takeIf { !likely }?.let { center ->
                 liveSearching = true
                 async { liveSearch(client, q, center) }
+            }
+            if (live != null) launch {
+                kotlinx.coroutines.delay(4_000)
+                if (liveSearching && liveNote == null) liveNote = "Still searching. A place nobody here has looked for before can take 20 seconds."
             }
             var stored: List<PlaceSummary> = emptyList()
             try {
@@ -559,7 +575,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (live != null) {
                 val found = live.await()
                 liveSearching = false
-                if (found != null) searchResults = PlaceMarkers.dropReplaced(SearchMerge.merge(found, stored))
+                if (found != null) {
+                    searchResults = PlaceMarkers.dropReplaced(SearchMerge.merge(found, stored))
+                    liveNote = null
+                }
                 else if (searchResults == null) searchResults = stored
             }
         }
@@ -584,18 +603,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onQueryChange(text: String) {
         query = text
         if (searching || liveSearching) cancelSearch()
-        // Addresses as you type: after a 200 ms pause, from 3 characters, the older request cancelled.
+        // Addresses (from 3 characters) and transit lines (from the first) as you type: after a
+        // 200 ms pause, the older requests cancelled.
         typingJob?.cancel()
         val client = api
-        if (!addressesOn || client == null || !AddressText.worthAsking(text)) {
-            if (!AddressText.worthAsking(text)) { addressResults = emptyList(); addressLikely = false }
-            return
-        }
+        if (!AddressText.worthAsking(text)) { addressResults = emptyList(); addressLikely = false }
+        if (text.isBlank()) { lineResults = emptyList(); lineLikely = false }
+        if (client == null || text.isBlank()) return
         val near = lastViewport?.center
         typingJob = viewModelScope.launch {
             kotlinx.coroutines.delay(200)
-            lookUpAddresses(client, text, near)
+            val a = if (addressesOn && AddressText.worthAsking(text)) async { lookUpAddresses(client, text, near) } else null
+            val l = async { lookUpLines(client, text, near) }
+            a?.await(); l.await()
         }
+    }
+
+    // ---- transit lines in the search (only when the server has timetables)
+
+    var lineResults by mutableStateOf<List<TransitLine>>(emptyList()); private set
+    var lineLikely by mutableStateOf(false); private set
+
+    /** Asks /transit/search; true when a line is probably meant. Nothing is asked without feeds. */
+    private suspend fun lookUpLines(client: ApiClient, q: String, near: LatLon?): Boolean {
+        if (!transitOverlay.hasFeeds()) {
+            lineResults = emptyList(); lineLikely = false
+            return false
+        }
+        return try {
+            val r = client.transitSearch(q, near)
+            lineResults = r.results
+            lineLikely = r.likely && r.results.isNotEmpty()
+            lineLikely
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            lineResults = emptyList(); lineLikely = false
+            false
+        }
+    }
+
+    /** A line chosen: the transit layer comes on and its route sheet opens; closing it returns to the results. */
+    fun openLine(l: TransitLine) {
+        if (overlaysOn[TransitOverlay.ID] != true) setOverlay(TransitOverlay.ID, true)
+        transitOverlay.openRoute(l.feed, l.id)
     }
 
     // ---- addresses (only when config.addresses; nothing looked up is kept)
@@ -628,7 +679,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun showView(v: AddressText.View) {
         when (v) {
             is AddressText.View.Box -> cameraChannel.trySend(CameraCommand.Fit(v.bbox))
-            is AddressText.View.At -> cameraChannel.trySend(CameraCommand.FlyTo(v.lat, v.lon, maxOf(v.zoom, lastViewport?.zoom ?: 0.0)))
+            is AddressText.View.At -> cameraChannel.trySend(CameraCommand.Reveal(v.lat, v.lon, maxOf(v.zoom, lastViewport?.zoom ?: 0.0)))
         }
     }
 
@@ -645,6 +696,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val client = api ?: return
         if (!addressesOn) return
         reverseJob?.cancel()
+        cameraChannel.trySend(CameraCommand.Reveal(lat, lon, null)) // the pin stays visible above the sheet
         addressSheet = AddressText.spotSheet(lat, lon, null, me).copy(title = String.format(java.util.Locale.ROOT, "%.5f, %.5f", lat, lon), detail = "Looking up the address\u2026", loading = true)
         directionsLayer.draw()
         reverseJob = viewModelScope.launch {
@@ -668,7 +720,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A tap on nothing: closes the search list, or shows the address of the spot. */
     fun onEmptyTap(lat: Double, lon: Double): Boolean {
-        if (searchResults != null || addressLikely) {
+        if (searchResults != null || addressLikely || lineLikely) {
             closeResults()
             return true
         }
@@ -698,21 +750,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         addressResults = emptyList()
         addressLikely = false
         addressNote = null
+        lineResults = emptyList()
+        lineLikely = false
     }
 
     fun closeResults() {
         searchResults = null
         addressLikely = false
         addressResults = emptyList()
+        lineLikely = false
+        lineResults = emptyList()
     }
 
     // ---- place details
 
     fun openPlace(summary: PlaceSummary, flyTo: Boolean) {
-        if (flyTo) {
-            val zoom = (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0)
-            cameraChannel.trySend(CameraCommand.FlyTo(summary.lat, summary.lon, zoom))
-        }
+        // The place stays visible above its sheet.
+        val zoom = if (flyTo) (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0) else null
+        cameraChannel.trySend(CameraCommand.Reveal(summary.lat, summary.lon, zoom))
         searchResults = null
         sheet = PlaceSheet(summary)
         loadDetails(summary)

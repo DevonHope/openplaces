@@ -242,6 +242,28 @@ fun PlacesMap(
                     CameraUpdateFactory.newLatLngZoom(LatLng(cmd.lat, cmd.lon), cmd.zoom ?: m.cameraPosition.zoom), 900,
                 )
                 is CameraCommand.JumpTo -> m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(cmd.lat, cmd.lon), cmd.zoom))
+                is CameraCommand.Reveal -> {
+                    val target = LatLng(cmd.lat, cmd.lon)
+                    // The point at about 28% of the height: above a sheet covering the lower half.
+                    fun lift() {
+                        val w = mapView.width.toFloat()
+                        val h = mapView.height.toFloat()
+                        if (w <= 0f || h <= 0f) return
+                        val p = m.projection.toScreenLocation(target)
+                        if (cmd.zoom == null && p.y in (h * 0.12f)..(h * 0.42f) && p.x in (w * 0.1f)..(w * 0.9f)) return
+                        val center = m.projection.fromScreenLocation(android.graphics.PointF(p.x, p.y + h * 0.22f))
+                        m.animateCamera(CameraUpdateFactory.newLatLng(center), 450)
+                    }
+                    val zoom = cmd.zoom
+                    if (zoom != null) {
+                        m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, zoom), 700, object : MapLibreMap.CancelableCallback {
+                            override fun onCancel() = Unit
+                            override fun onFinish() = lift()
+                        })
+                    } else {
+                        lift()
+                    }
+                }
                 is CameraCommand.Fit -> {
                     val b = cmd.bbox
                     val pad = (56 * density.density).toInt()

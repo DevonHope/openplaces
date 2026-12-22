@@ -460,6 +460,25 @@ class TransitOverlay(
         return true
     }
 
+    /** Whether this server has timetables (asked once; the search asks nothing without them). */
+    suspend fun hasFeeds(): Boolean {
+        val client = api() ?: return false
+        if (info != null && infoFor === client) return info!!.feeds.isNotEmpty()
+        return try {
+            val i = client.transitInfo()
+            info = i
+            infoFor = client
+            i.feeds.isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            false
+        }
+    }
+
+    /** A route's sheet and course, from the search. */
+    fun openRoute(feed: String, route: String) = open(Panel.Route(feed, route), first = true)
+
     /** A stop's sheet, from elsewhere (e.g. a transit trip in directions). */
     fun openStop(feed: String, stop: String) = open(Panel.Stop(feed, stop), first = true)
 

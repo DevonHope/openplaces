@@ -59,6 +59,27 @@ data class TransitLiveFeed(val id: String, val updatedAt: String? = null)
 @Serializable
 data class TransitView(val loading: Boolean = false, val feeds: List<TransitLiveFeed> = emptyList(), val vehicles: List<TransitVehicle> = emptyList())
 
+/** A line found by `/transit/search`. */
+@Serializable
+data class TransitLine(
+    val feed: String,
+    val id: String,
+    val short: String? = null,
+    val long: String? = null,
+    val kind: String = "bus",
+    val color: String = "#0F766E",
+    val textColor: String = "#FFFFFF",
+    val agency: String? = null,
+    /** Metres to its nearest stop; null without a position. */
+    val distance: Double? = null,
+    val vehicles: Int? = null,
+) {
+    val route get() = TransitRoute(feed, id, short, long, kind, color, textColor)
+}
+
+@Serializable
+data class TransitSearchResponse(val likely: Boolean = false, val results: List<TransitLine> = emptyList())
+
 @Serializable
 data class TransitNews(val changed: Boolean = false, val feeds: Map<String, String>? = null)
 
@@ -291,6 +312,20 @@ object TransitText {
             else name to (f.licence ?: f.url)?.takeIf { PlaceLinksText.isWebUrl(it) }
         }
     }
+
+    /** A found line's name: its long name, else its kind and number. */
+    fun lineName(l: TransitLine): String = l.long?.takeIf { it.isNotBlank() } ?: "${kind(l.kind).vehicle} ${l.short ?: l.id}"
+
+    /** "Bus · Example Transit · 5 on the road · 4.2 km away" (the distance only over 3 km). */
+    fun lineSub(l: TransitLine, miles: Boolean = false): String = listOfNotNull(
+        kind(l.kind).vehicle,
+        l.agency?.takeIf { it.isNotBlank() },
+        l.vehicles?.takeIf { it > 0 }?.let { "$it on the road" },
+        l.distance?.takeIf { it > 3000 }?.let { DirectionsText.distance(it, miles) + " away" },
+    ).joinToString(" · ")
+
+    /** How many found lines to list: all (up to 8) when a line is likely meant, else the first two. */
+    fun linesToList(likely: Boolean, lines: List<TransitLine>) = lines.take(if (likely) 8 else 2)
 
     const val ESTIMATED_NOTE = "Where it is on the map is an estimate, from when it is due at the next stops. This line's vehicles don't report their positions."
 

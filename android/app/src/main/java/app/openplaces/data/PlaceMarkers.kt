@@ -57,6 +57,12 @@ object PlaceMarkers {
         return if (replaced.isEmpty()) places else places.filter { it.id !in replaced }
     }
 
+    private val TRANSIT_STOP = Regex("\\b(bus|tram|streetcar|trolleybus|light rail|transit|subway|metro|ferry) stop\\b|\\bplatform\\b", RegexOption.IGNORE_CASE)
+
+    /** With the transit layer on, its stops show the stop: a place that is only a stop would be there twice. */
+    fun withoutTransitStops(places: List<PlaceSummary>, keep: Long?): List<PlaceSummary> =
+        places.filter { it.id == keep || !TRANSIT_STOP.containsMatchIn(it.category.orEmpty()) }
+
     /** GeoJSON for the places source; each point carries `id`, `name`, `kind` and `rank`. */
     fun geoJson(places: List<PlaceSummary>, found: Set<Long> = emptySet()): String = buildJsonObject {
         put("type", "FeatureCollection")

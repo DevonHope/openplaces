@@ -88,6 +88,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.PlaceSummary
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.graphics.Brush
+import app.openplaces.data.TransitText
+import app.openplaces.data.TransitLine
 import app.openplaces.data.BaseMaps
 import app.openplaces.data.AddressResult
 import app.openplaces.data.AddressText
@@ -172,6 +179,14 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         )
 
         val darkMap = BaseMaps.isDark(vm.styleUrl)
+        // A soft scrim in the map's tone, so status bar icons stay readable over map labels.
+        val tone = if (darkMap) Color.Black else Color.White
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 14.dp)
+                .background(Brush.verticalGradient(listOf(tone.copy(alpha = 0.82f), tone.copy(alpha = 0.55f), tone.copy(alpha = 0f)))),
+        )
         if (d.following != null) {
             FollowView(vm)
         } else MapChromeTheme(darkMap) { Column(
@@ -196,8 +211,14 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             )
             if (directionsShown) {
                 if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
-            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty())) {
+            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely) {
                 SearchResults(
+                    lines = TransitText.linesToList(vm.lineLikely, vm.lineResults),
+                    miles = vm.directions.miles,
+                    onPickLine = {
+                        focus.clearFocus()
+                        vm.openLine(it)
+                    },
                     results = vm.searchResults,
                     searching = vm.searching,
                     liveSearching = vm.liveSearching,
@@ -533,6 +554,9 @@ private fun CategoryChips(vm: MainViewModel) {
 
 @Composable
 private fun SearchResults(
+    lines: List<TransitLine>,
+    miles: Boolean,
+    onPickLine: (TransitLine) -> Unit,
     results: List<PlaceSummary>?,
     searching: Boolean,
     liveSearching: Boolean,
@@ -550,14 +574,19 @@ private fun SearchResults(
             if (liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             val places = results.orEmpty()
             when {
-                searching && results == null && addresses.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                searching && results == null && addresses.isEmpty() && lines.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(28.dp))
                 }
-                places.isEmpty() && addresses.isEmpty() -> Text(
+                places.isEmpty() && addresses.isEmpty() && lines.isEmpty() -> Text(
                     if (liveSearching) "Searching more widely…" else if (searching) "Searching…" else "No places match.",
                     Modifier.padding(20.dp),
                 )
                 else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    // Lines first (all of them when one is likely meant, else two).
+                    items(lines, key = { "line-${it.feed}-${it.id}" }) { l ->
+                        LineRow(l, miles) { onPickLine(l) }
+                        HorizontalDivider()
+                    }
                     // Addresses first when the text reads like one; else one or two after the places.
                     if (addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
                     items(places, key = { it.id }) { p ->
@@ -579,6 +608,22 @@ private fun SearchResults(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+        }
+    }
+}
+
+/** A transit line in the results: its coloured sign, name, and kind · agency · on the road · how far. */
+@Composable
+private fun LineRow(l: TransitLine, miles: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.widthIn(min = 44.dp), contentAlignment = Alignment.Center) { LineSign(l.route) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(TransitText.lineName(l), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(TransitText.lineSub(l, miles), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

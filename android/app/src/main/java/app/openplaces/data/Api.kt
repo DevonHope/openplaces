@@ -102,7 +102,7 @@ class ApiClient(
         get<CategoriesResponse>(url("categories").newBuilder().addQueryParameter("limit", limit.toString()).build()).categories
 
     /**
-     * Asks the server to search the source right now (1-10 s). Uses its own 30 s read timeout;
+     * Asks the server to search the source right now (1-20 s). Uses its own 45 s read timeout;
      * 503 means "no collector / source unreachable": callers keep the stored results.
      */
     suspend fun searchLive(query: String, near: LatLon): List<PlaceSummary> {
@@ -254,6 +254,13 @@ class ApiClient(
         return fetch(url("transit", "view"), "POST", body)
     }
 
+    /** Lines that fit a text (a number, a name, an agency with either). */
+    suspend fun transitSearch(q: String, near: LatLon?, limit: Int = 8): TransitSearchResponse = get(
+        url("transit", "search").newBuilder().addQueryParameter("q", q.trim().take(200)).addQueryParameter("limit", limit.toString()).apply {
+            near?.let { addQueryParameter("lat", String.format(Locale.ROOT, "%.4f", it.lat)); addQueryParameter("lon", String.format(Locale.ROOT, "%.4f", it.lon)) }
+        }.build(),
+    )
+
     suspend fun transitStop(feed: String, stop: String, limit: Int = 30): StopDetails = get(
         url("transit", "stop").newBuilder().addQueryParameter("feed", feed).addQueryParameter("stop", stop).addQueryParameter("limit", limit.toString()).build(),
     )
@@ -360,7 +367,8 @@ class ApiClient(
 
     private val directionsClient by lazy { http.newBuilder().readTimeout(40, TimeUnit.SECONDS).build() }
     private val uploadClient by lazy { http.newBuilder().readTimeout(120, TimeUnit.SECONDS).writeTimeout(120, TimeUnit.SECONDS).build() }
-    private val liveClient by lazy { http.newBuilder().readTimeout(30, TimeUnit.SECONDS).build() }
+    /** A place nobody here looked for before can take about 20 s. */
+    private val liveClient by lazy { http.newBuilder().readTimeout(45, TimeUnit.SECONDS).build() }
     private val eventsClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
     private val streamClient by lazy { http.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
 

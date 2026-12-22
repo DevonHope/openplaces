@@ -14,7 +14,10 @@ they or a friend run.
   MapLibre's own ⓘ and logo are off (MapLibre is credited in the sheet). Transit agencies
   appear once each, without feed descriptions. Status and navigation bar icons, the search
   bar, the chips and the map buttons follow the base map on the map screen (light over a
-  light map, dark over a dark one); sheets and other screens follow the phone's theme.
+  light map, dark over a dark one), with a soft scrim in the map's tone under the status
+  bar; sheets and other screens follow the phone's theme. A place or address opened in a
+  sheet moves up so its pin stays visible above the sheet. With transit on, places that are
+  only a transit stop are left off the map (the stop itself shows).
 - Places in view load when the camera stops moving (debounced, never on a timer), at any
   zoom: the server answers with the best-known 1,000 in view (a view across the
   antimeridian is asked as two boxes and merged). When there are more, a quiet "Zoom in to
@@ -153,7 +156,13 @@ they or a friend run.
   quiet note. Typing a new query cancels the search still running.
 - Category chips from the server (everyday kinds such as "Hotels" or "Shopping malls");
   picking one filters the markers. Search asks for 60 results, and while the list shows
-  they get their own red marker on the map.
+  they get their own red marker on the map. Transit lines are searched too, from the first
+  character typed (only when the server has timetables): rows with the line's coloured
+  sign, name, kind · agency · how many on the road · how far (over 3 km). When a line is
+  probably meant, lines come first and nothing goes to live search; otherwise the first two
+  sit above the places. Choosing one switches the transit layer on and opens the route with
+  its course; closing it returns to the results. Live search can take about 20 s for a
+  place nobody here looked for before; after 4 s the list says so.
 - Place details sheet: rating and review count, address, status line, description, hours,
   phone (opens the dialer), website, menu / reservation / ordering links, amenities, rating
   histogram, reviews, photos. **Directions** hands a `geo:` link to whatever maps or
