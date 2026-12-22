@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"openplaces/internal/store"
 )
 
 func TestAdminPageAndKey(t *testing.T) {
@@ -63,7 +65,7 @@ func TestAdminPageAndKey(t *testing.T) {
 		t.Error("the layer isn't on, or the key is given away")
 	}
 	page := call("GET", "/admin?done=key-saved", "keepers", site, nil).Body.String()
-	if !strings.Contains(page, "ends in WXYZ") || strings.Contains(page, good) || !strings.Contains(page, "The key works") {
+	if !strings.Contains(page, "(…WXYZ)") || strings.Contains(page, good) || !strings.Contains(page, "The key works") {
 		t.Error("admin page:", page)
 	}
 	if v, _ := s.st.Setting(context.Background(), hereSetting); v != good {
@@ -74,5 +76,51 @@ func TestAdminPageAndKey(t *testing.T) {
 	}
 	if w := call("POST", "/admin/jobs/rm", "keepers", site, nil); w.Code != http.StatusNotFound {
 		t.Errorf("unknown job: %d", w.Code)
+	}
+}
+
+func TestKeysForLiveTransitData(t *testing.T) {
+	s, _ := setup(t)
+	s.contrib.admins = []string{"keepers"}
+	h, ctx := s.Handler(), context.Background()
+	call := func(method, path, groups string, form url.Values) *httptest.ResponseRecorder {
+		r := asUser(httptest.NewRequest(method, path, strings.NewReader(form.Encode())), "carol")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("X-Forwarded-Groups", groups)
+		r.Header.Set("Origin", "https://maps.example.org")
+		return do(h, r)
+	}
+	if strings.Contains(call("GET", "/admin", "keepers", nil).Body.String(), "Live data:") {
+		t.Error("a key is asked for that nobody needs")
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := s.st.PutTransitFeed(ctx, store.TransitFeed{ID: id, Name: "Example Trains " + id, Realtime: []string{"https://live.example.org/" + id + "?key={example_key}", "https://live.example.org/open"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if page := call("GET", "/admin", "keepers", nil).Body.String(); !strings.Contains(page, "Live data: Example Trains a, Example Trains b") || !strings.Contains(page, "/admin/keys/transit/example_key") {
+		t.Error("the key is not asked for:", page)
+	}
+	key := url.Values{"key": {"secret-value-12345"}}
+	for path, want := range map[string]int{"/admin/keys/transit/example_key": 422, "/admin/keys/transit/here_api_key": 404, "/admin/keys/transit/other": 404} {
+		if w := call("POST", path, "keepers", key); w.Code != want || strings.Contains(w.Body.String(), "secret-value") {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	if w := call("POST", "/admin/keys/transit/example_key", "users", key); w.Code != http.StatusForbidden {
+		t.Errorf("not an admin: %d", w.Code)
+	}
+	if v, _ := s.st.Setting(ctx, "example_key"); v != "" {
+		t.Error("an untried key was saved")
+	}
+	s.st.SetSetting(ctx, "example_key", "secret-value-12345", "carol")
+	if page := call("GET", "/admin", "keepers", nil).Body.String(); !strings.Contains(page, "(…2345)") || strings.Contains(page, "secret-value") {
+		t.Error("the page gives the key away or hides that there is one")
+	}
+	if w := call("POST", "/admin/keys/transit/example_key", "keepers", url.Values{"remove": {"1"}}); w.Code != http.StatusSeeOther {
+		t.Errorf("remove: %d", w.Code)
+	}
+	if v, _ := s.st.Setting(ctx, "example_key"); v != "" {
+		t.Error("not removed")
 	}
 }

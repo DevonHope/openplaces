@@ -30,7 +30,7 @@
   <section class="card" id="keys">
     <h2>Traffic colours</h2>
     <p>With a key from HERE, the map can colour roads by live traffic. The free Base Plan is enough.</p>
-    {{if .HereHint}}<p class="state ok">A key is set (it ends in {{.HereHint}}). {{.HereUsed}} of {{.HereMonthly}} pictures used this month.</p>{{else}}<p class="state never">No key yet, so the Traffic layer is hidden.</p>{{end}}
+    {{if .HereHint}}<p class="state ok">A key is set ({{.HereHint}}). {{.HereUsed}} of {{.HereMonthly}} pictures used this month.</p>{{else}}<p class="state never">No key yet, so the Traffic layer is hidden.</p>{{end}}
     <form method="post" action="/admin/keys/here" class="inline">
       <label for="key">{{if .HereHint}}New key{{else}}HERE API key{{end}}</label>
       <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" maxlength="100" required>
@@ -46,6 +46,19 @@
       <p>The key stays on this server. It is kept in the database, so treat backups of it as secret.</p>
     </details>
   </section>
+  {{range .LiveKeys}}
+  <section class="card">
+    <h2>Live data: {{.Agencies}}</h2>
+    <p>These agencies give live times and vehicles only with a key of your own.</p>
+    {{if .Hint}}<p class="state ok">A key is set ({{.Hint}}).</p>{{else}}<p class="state never">No key yet, so only planned times show.</p>{{end}}
+    <form method="post" action="/admin/keys/transit/{{.Name}}" class="inline">
+      <label for="{{.Name}}">{{if .Hint}}New key{{else}}Key{{end}}</label>
+      <input id="{{.Name}}" name="key" type="password" autocomplete="off" spellcheck="false" maxlength="200" required>
+      <button class="btn primary" type="submit">Test and save</button>
+    </form>
+    {{if .Hint}}<form method="post" action="/admin/keys/transit/{{.Name}}"><button class="btn small danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
+  </section>
+  {{end}}
 </main>
 <script type="module" src="/static/admin.js"></script>
 {{end}}

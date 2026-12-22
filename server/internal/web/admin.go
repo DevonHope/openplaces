@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"openplaces/internal/jobs"
+	"openplaces/internal/transit"
 )
 
 // The admin page: only for members of ADMIN_GROUPS, and only on the web, where the sign-in
@@ -27,12 +29,14 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /admin", admin(s.pageAdmin))
 	mux.Handle("POST /admin/jobs/{name}", admin(s.sameOrigin(s.askJob)))
 	mux.Handle("POST /admin/keys/here", admin(s.sameOrigin(s.setHereKey)))
+	mux.Handle("POST /admin/keys/transit/{name}", admin(s.sameOrigin(s.setTransitKey)))
 }
 
 // answers are the fixed sentences the admin page may show; a link can only pick one of them.
 var adminAnswers = map[string]string{
 	"key-saved":   "The key works and is saved. Reload the map to see the Traffic layer.",
 	"key-removed": "The key is removed.",
+	"live-key":    "The key works and is saved. Live times and vehicles show within a minute.",
 }
 
 func (s *Server) pageAdmin(w http.ResponseWriter, r *http.Request, user string) {
@@ -45,9 +49,31 @@ func (s *Server) showAdmin(w http.ResponseWriter, r *http.Request, user, done, p
 		serverError(w, err)
 		return
 	}
+	wanted, err := s.transit.KeysWanted(r.Context())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	type liveKey struct{ Name, Agencies, Hint string }
+	var live []liveKey
+	for _, k := range wanted {
+		v, err := s.st.Setting(r.Context(), k.Name)
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		l := liveKey{Name: k.Name, Hint: keyHint(v)}
+		for i, f := range k.Feeds {
+			if i > 0 {
+				l.Agencies += ", "
+			}
+			l.Agencies += f.Name
+		}
+		live = append(live, l)
+	}
 	hint := ""
 	if k := s.colours.key.Load(); k != nil {
-		hint = (*k)[len(*k)-4:]
+		hint = keyHint(*k)
 	}
 	used, err := s.st.Used(r.Context(), trafficService)
 	if err != nil {
@@ -58,7 +84,7 @@ func (s *Server) showAdmin(w http.ResponseWriter, r *http.Request, user, done, p
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	s.render(w, "admin", map[string]any{"User": user, "Admin": true, "Jobs": list, "Done": done, "Problem": problem,
-		"HereHint": hint, "HereUsed": used, "HereMonthly": s.colours.monthly})
+		"LiveKeys": live, "HereHint": hint, "HereUsed": used, "HereMonthly": s.colours.monthly})
 }
 
 func (s *Server) askJob(w http.ResponseWriter, r *http.Request, _ string) {
@@ -91,4 +117,42 @@ func (s *Server) setHereKey(w http.ResponseWriter, r *http.Request, user string)
 		done = "key-removed"
 	}
 	http.Redirect(w, r, "/admin?done="+url.QueryEscape(done), http.StatusSeeOther)
+}
+
+// keyHint is enough of a key to tell which one it is.
+func keyHint(k string) string {
+	if k == "" {
+		return ""
+	}
+	return "…" + k[max(0, len(k)-min(4, len(k)/3)):]
+}
+
+// setTransitKey takes a key for the live data of agencies, once one of them accepts it.
+func (s *Server) setTransitKey(w http.ResponseWriter, r *http.Request, user string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	wanted, err := s.transit.KeysWanted(r.Context())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	i := slices.IndexFunc(wanted, func(k transit.KeyWanted) bool { return k.Name == r.PathValue("name") })
+	if i < 0 { // nothing but the keys in use can be set here
+		http.Error(w, "No agency here needs that key.", http.StatusNotFound)
+		return
+	}
+	key, done := strings.TrimSpace(r.PostFormValue("key")), "live-key"
+	if r.PostFormValue("remove") != "" {
+		key, done = "", "key-removed"
+	} else if key == "" || len(key) > 200 || strings.ContainsFunc(key, func(c rune) bool { return c <= ' ' || c > '~' }) {
+		s.showAdmin(w, r, user, "", "Not saved: that doesn't look like a key.", http.StatusUnprocessableEntity)
+		return
+	} else if err := s.transit.TryKey(r.Context(), wanted[i], key); err != nil {
+		s.showAdmin(w, r, user, "", "Not saved: the agency's server didn't accept it ("+err.Error()+").", http.StatusUnprocessableEntity)
+		return
+	}
+	if err := s.st.SetSetting(r.Context(), wanted[i].Name, key, user); err != nil {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/admin?done="+done, http.StatusSeeOther)
 }

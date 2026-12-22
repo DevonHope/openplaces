@@ -42,7 +42,7 @@ This asks every live address once. "300 trips, 298 of them in the timetable" is 
 belongs to another timetable of the agency, or that the timetable here has ended.
 
 **With a key.** Write `{name}` where the key goes, as in `https://example.org/trips?key={example_key}`. The
-server puts in the setting of that name (table `settings`) each time it asks, so the key is in no command and no log. Without the
+server puts in the key of that name, which an admin enters on the *Admin* page, each time it asks, so the key is in no command and no log. Without the
 key the times are the planned ones; `transit list` says which key is missing.
 
 **Right times under wrong names.** Some metros tell well when each train reaches which platform, but not which planned
