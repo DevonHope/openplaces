@@ -204,7 +204,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out?") },
-            text = { Text("This phone forgets the server address and token and deletes all saved regions.") },
+            text = { Text("This phone forgets the server address and token, and deletes all saved regions and any photos and videos still waiting to be sent.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false

@@ -223,6 +223,7 @@ class RegionsModel(
         autoSave.clear()
         withContext(Dispatchers.IO) { store.clear() }
         tiles.deleteAllExcept(emptySet())
+        tiles.forgetSeen()
         serverRegions = emptyList()
         saveErrors.clear()
         reloadSaved()

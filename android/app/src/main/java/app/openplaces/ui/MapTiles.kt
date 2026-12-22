@@ -116,6 +116,16 @@ class MapTiles(context: Context) {
         list().filter { it.id !in keep }.forEach { deleteQuietly(it) }
     }
 
+    /** Forgets every map tile seen while browsing: some come from the server and show its address. */
+    suspend fun forgetSeen() = withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { cont ->
+            manager.clearAmbientCache(object : OfflineManager.FileSourceCallback {
+                override fun onSuccess() = cont.resume(Unit)
+                override fun onError(message: String) = cont.resume(Unit)
+            })
+        }
+    }
+
     private suspend fun list(): List<OfflineRegion> = suspendCancellableCoroutine { cont ->
         manager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) = cont.resume(offlineRegions?.toList().orEmpty())
