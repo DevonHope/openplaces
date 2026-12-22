@@ -1,0 +1,36 @@
+{"mode": "transit", "timezone": "Europe/London", "liveAt": null, "best": 1, "notes": [],
+ "earlier": "EARLIER|1797899580", "later": "LATER|1797901440", "credits": ["© OpenStreetMap contributors", "Timetable: Springfield Transit"],
+ "points": [{"lat": 51.5034, "lon": -0.1276, "name": "Example Café"}, {"lat": 51.51, "lon": -0.1}], "language": "en-US",
+ "routes": [
+  {"departs": "2026-12-21T17:30:00Z", "arrives": "2026-12-21T18:20:00Z", "duration": 3000, "distance": 3600, "changes": 0, "walking": 3600,
+   "bbox": [-0.1276, 51.5034, -0.1, 51.51], "has": {}, "traffic": "none", "avoidedClosures": [], "crossedClosures": [], "elevation": null,
+   "legs": [{"mode": "walk", "distance": 3600, "duration": 3000, "departs": "2026-12-21T17:30:00Z", "arrives": "2026-12-21T18:20:00Z", "line": "oqofaB~exFwgD_aM", "steps": []}]},
+  {"departs": "2026-12-21T17:32:00Z", "arrives": "2026-12-21T18:01:00Z", "duration": 1740, "distance": 8240, "changes": 0, "walking": 420,
+   "bbox": [-0.1276, 51.5034, -0.09, 51.52], "has": {}, "traffic": "none", "avoidedClosures": [], "crossedClosures": [], "elevation": null,
+   "legs": [
+     {"mode": "walk", "distance": 280, "duration": 240, "departs": "2026-12-21T17:32:00Z", "arrives": "2026-12-21T17:36:00Z", "line": "oqofaB~exF",
+      "steps": [{"kind": "start", "text": "Walk east.", "distance": 280, "duration": 240, "at": 0, "lat": 51.5034, "lon": -0.1276}]},
+     {"mode": "transit", "distance": 7820, "duration": 1320, "departs": "2026-12-21T17:36:00Z", "arrives": "2026-12-21T17:58:00Z", "line": "oqofaB~exFwgD_aM", "steps": [],
+      "ride": {
+        "route": {"feed": "mdb-123", "id": "12", "short": "12", "long": "Harbour line", "kind": "tram", "color": "#b91c1c", "textColor": "#ffffff"},
+        "agency": "Springfield Transit", "headsign": "Harbour", "trip": "t81", "date": "20261221", "start": "17:05:00", "live": false,
+        "from": {"stop": {"feed": "mdb-123", "id": "S1", "name": "Central", "lat": 51.5034, "lon": -0.1276}, "platform": "2", "planned": "2026-12-21T17:34:00Z", "expected": "2026-12-21T17:36:00Z", "delay": 120},
+        "to": {"stop": {"feed": "mdb-123", "id": "S3", "name": "Harbour", "lat": 51.51, "lon": -0.1}, "planned": "2026-12-21T17:58:00Z", "expected": null, "delay": null},
+        "between": [{"stop": {"feed": "mdb-123", "id": "S2", "name": "Market", "lat": 51.506, "lon": -0.12}, "planned": "2026-12-21T17:45:00Z", "expected": null, "delay": null}],
+        "alerts": [{"title": "Works at the harbour", "text": "…", "url": "https://example.org/a", "until": null}]}},
+     {"mode": "walk", "distance": 160, "duration": 180, "line": "wgD_aMwrF_zf@", "steps": []}]},
+  {"departs": "2026-12-21T17:40:00Z", "arrives": "2026-12-21T18:10:00Z", "duration": 1800, "distance": 9000, "changes": 1, "walking": 30,
+   "bbox": [-0.1276, 51.5034, -0.09, 51.52], "has": {}, "traffic": "none", "avoidedClosures": [], "crossedClosures": [], "elevation": null,
+   "legs": [
+     {"mode": "transit", "distance": 4000, "duration": 900, "line": "oqofaB~exF", "steps": [],
+      "ride": {"route": {"feed": "mdb-123", "id": "7", "short": "7", "kind": "bus", "color": "#0f766e", "textColor": "#ffffff"}, "headsign": "Mill", "trip": "t7", "live": true,
+        "from": {"stop": {"id": "S1", "name": "Central"}, "planned": "2026-12-21T17:40:00Z", "expected": "2026-12-21T17:40:00Z", "delay": 0},
+        "to": {"stop": {"id": "S5", "name": "Mill"}, "planned": "2026-12-21T17:55:00Z"}}},
+     {"mode": "walk", "distance": 8, "duration": 30, "line": "oqofaB~exF", "steps": []},
+     {"mode": "transit", "distance": 4000, "duration": 600, "line": "oqofaB~exF", "steps": [],
+      "ride": {"route": {"feed": "mdb-123", "id": "9", "short": "9", "kind": "bus", "color": "#1d4ed8", "textColor": "#ffffff"}, "headsign": "Harbour", "trip": "t9",
+        "from": {"stop": {"id": "S5", "name": "Mill"}, "planned": "2026-12-21T17:58:00Z"}, "to": {"stop": {"id": "S3", "name": "Harbour"}, "planned": "2026-12-21T18:08:00Z"}}},
+     {"mode": "transit", "distance": 1000, "duration": 120, "line": "oqofaB~exF", "steps": [],
+      "ride": {"route": {"feed": "mdb-123", "id": "9b", "short": "9", "kind": "bus"}, "stay": true,
+        "from": {"stop": {"id": "S3", "name": "Harbour"}, "planned": "2026-12-21T18:08:00Z"}, "to": {"stop": {"id": "S6", "name": "Pier"}, "planned": "2026-12-21T18:10:00Z"}}}]}
+ ]}

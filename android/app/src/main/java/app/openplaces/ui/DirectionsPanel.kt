@@ -97,7 +97,11 @@ fun DirectionsPanel(vm: MainViewModel, onLocate: (Int) -> Unit, modifier: Modifi
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 val r = d.route
                 Text(
-                    if (d.collapsed && r != null) "${DirectionsText.duration(r.duration)} · ${DirectionsText.distance(r.distance, d.miles)}" else "Directions",
+                    when {
+                        !d.collapsed || r == null -> "Directions"
+                        d.mode == "transit" -> "${app.openplaces.data.TransitText.clock(r.departs)} – ${app.openplaces.data.TransitText.clock(r.arrives)} · ${DirectionsText.duration(r.duration)}"
+                        else -> "${DirectionsText.duration(r.duration)} · ${DirectionsText.distance(r.distance, d.miles)}"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
@@ -125,7 +129,7 @@ fun DirectionsPanel(vm: MainViewModel, onLocate: (Int) -> Unit, modifier: Modifi
                 item { ModeTabs(vm) }
                 item { Options(vm) }
                 item { Answer(vm) }
-                d.route?.let { r -> stepItems(vm, r) }
+                if (d.mode != "transit") d.route?.let { r -> stepItems(vm, r) }
                 item {
                     if (d.complete) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -236,6 +240,15 @@ private fun Options(vm: MainViewModel) {
     Column(Modifier.padding(horizontal = 12.dp)) {
         TextButton(onClick = { open = !open }) { Text(if (open) "Hide options" else "Options") }
         if (!open) return@Column
+        if (d.mode == "transit") {
+            TransitOptions(vm)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Distances in:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
+                FilterChip(selected = !d.miles, onClick = { d.chooseMiles(false) }, label = { Text("km") })
+                FilterChip(selected = d.miles, onClick = { d.chooseMiles(true) }, label = { Text("miles") })
+            }
+            return@Column
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DirectionsText.avoidable(d.mode).forEach { k ->
                 FilterChip(selected = k in d.avoid, onClick = { d.toggleAvoid(k) }, label = { Text("Avoid " + DirectionsText.AVOID.getValue(k).lowercase()) })
@@ -269,8 +282,11 @@ private fun Answer(vm: MainViewModel) {
         when (val r = d.current) {
             null -> Unit
             ModeResult.Asking -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            is ModeResult.Failed -> Text(r.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            is ModeResult.Routes -> {
+            is ModeResult.Failed -> {
+                Text(r.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                if (d.mode == "transit" && d.transit.whenKind == "now") TextButton(onClick = d::plan) { Text("Look again") }
+            }
+            is ModeResult.Routes -> if (d.mode == "transit") TransitAnswer(vm) else {
                 r.note?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 val routes = r.answer.routes
                 val t = routes.getOrNull(d.chosen) ?: return@Column

@@ -118,6 +118,8 @@ fun PlacesMap(
     styleUrl: String,
     initialCamera: CameraSpot?,
     places: List<PlaceSummary>,
+    /** Search results on the map: drawn with their own marker. */
+    found: Set<Long>,
     selectedId: Long?,
     overlays: List<MapOverlay>,
     overlaysOn: Map<String, Boolean>,
@@ -198,8 +200,8 @@ fun PlacesMap(
         }
     }
 
-    LaunchedEffect(style, places) {
-        style?.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(PlaceMarkers.geoJson(places))
+    LaunchedEffect(style, places, found) {
+        style?.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(PlaceMarkers.geoJson(places, found))
     }
 
     LaunchedEffect(style, selectedId) {

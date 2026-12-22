@@ -39,6 +39,17 @@ class SettingsStore(context: Context) {
         get() = if (prefs.contains(K_MILES)) prefs.getBoolean(K_MILES, false) else null
         set(v) = prefs.edit { if (v == null) remove(K_MILES) else putBoolean(K_MILES, v) }
 
+    /** Transit trip preferences (the time is never kept): prefer, step-free, bike to the first stop. */
+    var transitWishes: TransitWishes
+        get() = TransitWishes(
+            prefer = prefs.getString(K_TRANSIT_PREFER, "").orEmpty(),
+            wheelchair = prefs.getBoolean(K_TRANSIT_WHEELCHAIR, false),
+            bikeToStop = prefs.getBoolean(K_TRANSIT_BIKE, false),
+        )
+        set(v) = prefs.edit {
+            putString(K_TRANSIT_PREFER, v.prefer); putBoolean(K_TRANSIT_WHEELCHAIR, v.wheelchair); putBoolean(K_TRANSIT_BIKE, v.bikeToStop)
+        }
+
     /** Transit kinds switched off in the Layers sheet. */
     var transitHidden: Set<String>
         get() = prefs.getStringSet(K_TRANSIT_HIDDEN, emptySet()).orEmpty().toSet()
@@ -84,6 +95,9 @@ class SettingsStore(context: Context) {
         const val K_BASE_MAP = "base_map"
         const val K_MILES = "directions_miles"
         const val K_TRANSIT_HIDDEN = "transit_hidden"
+        const val K_TRANSIT_PREFER = "transit_prefer"
+        const val K_TRANSIT_WHEELCHAIR = "transit_wheelchair"
+        const val K_TRANSIT_BIKE = "transit_bike"
         const val K_OVERLAY = "overlay."
     }
 }

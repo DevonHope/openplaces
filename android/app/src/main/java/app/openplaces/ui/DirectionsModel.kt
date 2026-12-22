@@ -19,6 +19,8 @@ import app.openplaces.data.Route
 import app.openplaces.data.RouteGeometry
 import app.openplaces.data.RouteTracker
 import app.openplaces.data.Stop
+import app.openplaces.data.TransitWishes
+import app.openplaces.data.TripPages
 import app.openplaces.data.VoicePlanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -60,8 +62,13 @@ class DirectionsModel(
     private val placeById: (Long) -> PlaceSummary?,
     private val camera: (CameraCommand) -> Unit,
     private val milesStore: Pair<() -> Boolean?, (Boolean) -> Unit>,
+    private val transitStore: Pair<() -> TransitWishes, (TransitWishes) -> Unit>,
     private val changed: () -> Unit,
 ) {
+    /** Transit: when to go (not kept) and what to prefer (kept on the phone). */
+    var transit by mutableStateOf(transitStore.first()); private set
+    /** "Earlier" or "Later" is being asked for. */
+    var paging by mutableStateOf<String?>(null); private set
     var open by mutableStateOf(false); private set
     var collapsed by mutableStateOf(false)
     var stops by mutableStateOf<List<Stop?>>(listOf(null, null)); private set
@@ -245,7 +252,7 @@ class DirectionsModel(
 
     fun chooseMode(m: String) {
         mode = m
-        chosen = 0
+        chosen = (results[m] as? ModeResult.Routes)?.answer?.best ?: 0
         highlighted = null
         changed()
         fit()
@@ -266,6 +273,64 @@ class DirectionsModel(
         milesStore.second(m)
         plan()
     }
+
+    // ---- transit wishes
+
+    /** "now", "depart" or "arrive"; a time defaults to now on the clock where the trip starts. */
+    fun setWhen(kind: String, defaultTime: () -> String) {
+        transit = transit.copy(whenKind = kind, time = if (kind != "now") (transit.time ?: defaultTime()) else transit.time)
+        plan()
+    }
+
+    fun setTime(time: String) {
+        transit = transit.copy(time = time)
+        plan()
+    }
+
+    fun setPrefer(p: String) = keep(transit.copy(prefer = p))
+
+    /** Step-free and bike-to-stop exclude each other. */
+    fun setWheelchair(on: Boolean) = keep(transit.copy(wheelchair = on, bikeToStop = if (on) false else transit.bikeToStop))
+
+    fun setBikeToStop(on: Boolean) = keep(transit.copy(bikeToStop = on, wheelchair = if (on) false else transit.wheelchair))
+
+    private fun keep(w: TransitWishes) {
+        transit = w
+        transitStore.second(w)
+        plan()
+    }
+
+    /** More trips before or after those in view, added to them. */
+    fun more(which: String) {
+        val now = results["transit"] as? ModeResult.Routes ?: return
+        val token = if (which == "earlier") now.answer.earlier else now.answer.later
+        val client = api() ?: return
+        if (token == null || paging != null) return
+        val all = stops.filterNotNull()
+        paging = which
+        scope.launch {
+            try {
+                val more = client.directions(request(all, "transit").copy(page = token))
+                val current = results["transit"] as? ModeResult.Routes ?: return@launch
+                val joined = TripPages.join(current.answer, more, which == "earlier")
+                val added = joined.routes.size - current.answer.routes.size
+                results = results + ("transit" to ModeResult.Routes(joined, joined.routes.map { RouteGeometry(it) }))
+                if (which == "earlier" && mode == "transit") chosen += added
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                val current = results["transit"] as? ModeResult.Routes
+                if (current != null) results = results + ("transit" to current.copy(note = failure(e)))
+            } finally {
+                paging = null
+                changed()
+            }
+        }
+    }
+
+    private fun request(all: List<Stop>, m: String) = DirectionsRequest(
+        all, m, avoid.filter { it in DirectionsText.avoidable(m) }.toSet(), hills, miles, Locale.getDefault().toLanguageTag(), transit = transit,
+    )
 
     fun choose(i: Int) {
         if (i == chosen) return
@@ -304,6 +369,8 @@ class DirectionsModel(
             for (m in order) launch {
                 val r = ask(client, m, all, before[m])
                 results = results + (m to r)
+                // Transit trips come in order of departure: select the best.
+                if (m == mode && r is ModeResult.Routes) chosen = r.answer.best.coerceIn(0, r.answer.routes.size - 1)
                 changed()
                 if (m == mode && r is ModeResult.Routes) fit()
             }
@@ -311,8 +378,16 @@ class DirectionsModel(
     }
 
     private suspend fun ask(client: ApiClient, m: String, all: List<Stop>, previous: ModeResult?): ModeResult = try {
-        val answer = client.directions(DirectionsRequest(all, m, avoid.filter { it in DirectionsText.avoidable(m) }.toSet(), hills, miles, Locale.getDefault().toLanguageTag()))
-        if (answer.routes.isEmpty()) ModeResult.Failed("No route found.") else ModeResult.Routes(answer, answer.routes.map { RouteGeometry(it) })
+        if (m == "transit" && all.size != 2) {
+            ModeResult.Failed("By public transit, directions go between two places only. Remove the stops between to see trips.")
+        } else {
+            val answer = client.directions(request(all, m))
+            if (answer.routes.isEmpty()) {
+                ModeResult.Failed(answer.notes.firstOrNull() ?: if (m == "transit") "No trip found around that time." else "No route found.")
+            } else {
+                ModeResult.Routes(answer, answer.routes.map { RouteGeometry(it) })
+            }
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (e: ApiException) {
@@ -353,7 +428,11 @@ class DirectionsModel(
 
     // ---- following (early version: while the app is in front)
 
+    /** Follow mode is for car, bike and walk routes; not for transit trips. */
+    val canFollow get() = mode != "transit" && route != null
+
     fun startFollowing() {
+        if (mode == "transit") return
         val g = geometry ?: return
         tracker = RouteTracker(g)
         gate = OffRouteGate()

@@ -150,6 +150,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             styleUrl = vm.styleUrl,
             initialCamera = vm.initialCamera,
             places = vm.shownPlaces,
+            found = vm.foundIds,
             selectedId = vm.sheet?.summary?.id,
             overlays = vm.overlays,
             overlaysOn = shownLayers,

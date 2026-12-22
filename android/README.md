@@ -58,6 +58,18 @@ they or a friend run.
   decimals, and each leg's own mode is used (transit legs will mix modes). A request goes
   out only when something is chosen or changed; offline the panel says that directions need
   a connection, and a route already shown stays.
+- **Transit trips** (when the server offers the `transit` mode), between two places: leave
+  now, at a time, or arrive by a time (on the clock where the trip starts); prefer fewer
+  changes or less walking; step-free; bike to the first stop (the preferences are kept, the
+  time is not). Trips come as cards in order of departure with the best one selected:
+  departure–arrival, duration, line signs in their colours, changes, walking, live;
+  "Earlier" and "Later" add more. The chosen trip lists its legs: walks (with their steps),
+  rides with headsign, platform, the stops between, live times and notices, "stay on
+  board", and "get off"; a stop opens the transit stop sheet and a line the run's sheet. The
+  map draws each ride in its line's colour with its stops and the walks dotted. The answer's
+  notes and the reasons for no trip are shown; "Look again" asks once more (there is no
+  event for it); times are shown in the offset they come with; credits. Follow mode is not
+  offered for transit trips.
 - **Following a route (early version).** "Start" follows the phone's position while the app
   is in front (no background location, no new permission): the current step and the
   distance to the next manoeuvre on top, time and distance left below, the screen kept on.
@@ -119,7 +131,9 @@ they or a friend run.
   its places go first in its order, then the stored ones it didn't return. If it is
   unavailable (503), times out or the phone is offline, the stored results stay with a
   quiet note. Typing a new query cancels the search still running.
-- Category chips from the server; picking one filters the markers.
+- Category chips from the server (everyday kinds such as "Hotels" or "Shopping malls");
+  picking one filters the markers. Search asks for 60 results, and while the list shows
+  they get their own red marker on the map.
 - Place details sheet: rating and review count, address, status line, description, hours,
   phone (opens the dialer), website, menu / reservation / ordering links, amenities, rating
   histogram, reviews, photos. **Directions** hands a `geo:` link to whatever maps or
@@ -276,10 +290,12 @@ app/src/main/java/app/openplaces/
   ui/Contributions.kt     notes, photos and videos in the place details; viewer and player
   data/Bikes.kt           bike lane kinds and tile address, TileAuth, shared-bike markers
   data/Transit.kt         transit answers, departure and time wording, line widths
+  data/PlaceMix.kt        the server's "every kind takes turns" order, for saved regions
   data/Directions.kt      directions answer, polyline6, route words, Google Maps link, route
                           tracking, off-route gate, voice timing
   ui/DirectionsModel.kt   stops, modes, options, routes, following
   ui/DirectionsPanel.kt   the directions panel, follow view, climbs
+  ui/TransitTrips.kt      transit options, trip cards and legs
   ui/Location.kt          one position, or positions while in front
   ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
                           traffic, notes-and-photos rings, Meshtastic nodes, shared bikes,

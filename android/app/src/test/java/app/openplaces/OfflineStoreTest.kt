@@ -222,9 +222,24 @@ class OfflineStoreTest {
             place(2, "Big Park", 51.51, -0.11, listOf("Park"), reviews = 30).copy(prominence = 5000),
             place(3, "Small Shop", 51.505, -0.13, listOf("Shop"), reviews = 10),
         )
-        assertEquals(listOf(2L, 1L, 3L), store.inBbox(oldTown, null).places.map { it.id })
-        assertEquals(5000L, store.inBbox(oldTown, null).places.first().prominence)
-        assertEquals(listOf(2L, 1L, 3L), store.search("example street", near = null).map { it.id })
+        // Within a category, simply by prominence: the big park first.
+        save(2, riverside, place(4, "Small Garden", 51.51, -0.11, listOf("Park"), reviews = 800))
+        assertEquals(listOf(2L, 4L), store.inBbox(oldTown, "park").places.map { it.id })
+        assertEquals(5000L, store.inBbox(oldTown, "park").places.first().prominence)
+        assertEquals(listOf(2L, 1L, 4L, 3L), store.search("example street", near = null).map { it.id })
+    }
+
+    @Test fun aCrowdedViewMixesKindsAsTheServerDoes() {
+        // 30 well-known cafés and 5 lesser-known parks: the parks still get their turns.
+        val cafes = (1..30).map { place(it.toLong(), "Cafe $it", 51.50, -0.12, listOf("Cafe"), reviews = 1000 - it) }
+        val parks = (31..35).map { place(it.toLong(), "Park $it", 51.51, -0.11, listOf("Park"), reviews = 10 - (it - 31)) }
+        save(1, oldTown, *(cafes + parks).toTypedArray())
+        val view = store.inBbox(oldTown, null, limit = 10)
+        assertTrue(view.truncated)
+        val kinds = view.places.map { if (it.category == "Park") "park" else "cafe" }
+        assertTrue("parks shown: $kinds", kinds.count { it == "park" } >= 2)
+        assertEquals(1L, view.places.first().id) // the best known café still comes first
+        assertEquals(listOf(31L, 32L), view.places.filter { it.category == "Park" }.take(2).map { it.id }) // best known park first
     }
 
     @Test fun aListedPlaceReplacesItsOpenStreetMapOnlyCopy() {

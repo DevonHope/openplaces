@@ -209,15 +209,21 @@ class OfflineStore(private val db: SqlDb) {
 
     // ---- the API's read endpoints, answered from the phone
 
+    /**
+     * As the server: with a category simply by prominence; without one, the best known of every
+     * kind take turns (PlaceMix), chosen from the best-known 5 × limit.
+     */
     fun inBbox(bbox: Bbox, category: String?, limit: Int = 1000): PlacesResponse {
         val n = limit.coerceIn(1, 1000)
         val catFilter = if (category != null) " AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND c.name = ?)" else ""
         val args = listOfNotNull<Any>(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, category)
+        val pool = if (category != null) n + 1 else PlaceMix.pool(n)
         val rows = db.query(
-            "SELECT $SUMMARY FROM places p WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?$catFilter ORDER BY prominence DESC, id LIMIT ${n + 1}",
+            "SELECT $SUMMARY FROM places p WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?$catFilter ORDER BY prominence DESC, id LIMIT $pool",
             *args.toTypedArray(), row = ::summary,
         )
-        return PlacesResponse(rows.take(n), truncated = rows.size > n)
+        val places = if (category != null) rows.take(n) else PlaceMix.mix(rows, n)
+        return PlacesResponse(places, truncated = rows.size > n)
     }
 
     /** Every word must appear (accents and case ignored); nearest first when [near] is given. */

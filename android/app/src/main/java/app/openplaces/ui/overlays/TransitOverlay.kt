@@ -453,6 +453,12 @@ class TransitOverlay(
         return true
     }
 
+    /** A stop's sheet, from elsewhere (e.g. a transit trip in directions). */
+    fun openStop(feed: String, stop: String) = open(Panel.Stop(feed, stop), first = true)
+
+    /** A run's sheet, from elsewhere. */
+    fun openTrip(feed: String, trip: String?, date: String?, start: String?) = open(Panel.Trip(feed, trip, date, start), first = true)
+
     private fun open(p: Panel, first: Boolean) {
         val before = trail.lastOrNull()?.feed
         trail = if (first) listOf(p) else trail + p

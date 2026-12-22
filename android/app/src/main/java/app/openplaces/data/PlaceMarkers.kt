@@ -31,6 +31,8 @@ object PlaceMarkers {
         Kind("culture", "#7e22ce", re("museum|gallery|theat|cinema|library|attraction|venue|church|mosque|temple|synagogue|monument|art\\b")),
         Kind("travel", "#0369a1", re("station|airport|parking|hotel|hostel|bus\\b|transit|charging|gas|rental")),
         Kind("public", "#475569", re("government|office|school|college|university|police|fire|city hall|court|embassy|bank|atm|post")),
+        /** Search results, whatever they are (never matched by a category). */
+        Kind("found", "#dc2626", Regex("(?!)")),
         Kind("other", "#0f766e", re(".")),
     )
 
@@ -40,8 +42,11 @@ object PlaceMarkers {
      * The places to draw: [places] in the server's order (best known first), plus [selected]
      * at the end if it isn't among them (a search hit outside the loaded set).
      */
-    fun shown(places: List<PlaceSummary>, selected: PlaceSummary?): List<PlaceSummary> =
-        dropReplaced(if (selected == null || places.any { it.id == selected.id }) places else places + selected)
+    fun shown(places: List<PlaceSummary>, selected: PlaceSummary?, found: List<PlaceSummary> = emptyList()): List<PlaceSummary> {
+        val ids = found.mapTo(HashSet()) { it.id }
+        val all = found + places.filter { it.id !in ids }
+        return dropReplaced(if (selected == null || all.any { it.id == selected.id }) all else all + selected)
+    }
 
     /**
      * Without places another one replaces: a listed place whose `osmPlaceId` is the id of an
@@ -53,7 +58,7 @@ object PlaceMarkers {
     }
 
     /** GeoJSON for the places source; each point carries `id`, `name`, `kind` and `rank`. */
-    fun geoJson(places: List<PlaceSummary>): String = buildJsonObject {
+    fun geoJson(places: List<PlaceSummary>, found: Set<Long> = emptySet()): String = buildJsonObject {
         put("type", "FeatureCollection")
         putJsonArray("features") {
             places.forEachIndexed { rank, p ->
@@ -66,7 +71,7 @@ object PlaceMarkers {
                     putJsonObject("properties") {
                         put("id", p.id)
                         put("name", p.name)
-                        put("kind", kindOf(p.category).id)
+                        put("kind", if (p.id in found) "found" else kindOf(p.category).id)
                         put("rank", rank)
                     }
                 })

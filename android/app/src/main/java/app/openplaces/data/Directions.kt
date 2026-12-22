@@ -54,6 +54,39 @@ data class Leg(
     val duration: Double = 0.0,
     val line: String = "",
     val steps: List<Step> = emptyList(),
+    /** Transit: with the place's offset (its digits are the local time). */
+    val departs: String? = null,
+    val arrives: String? = null,
+    /** There when the leg's mode is "transit". */
+    val ride: Ride? = null,
+)
+
+/** A stop on a ride, with its times (the place's offset; `expected` and `delay` null without live data). */
+@Serializable
+data class RideCall(
+    val stop: TransitStop,
+    val platform: String? = null,
+    val planned: String? = null,
+    val expected: String? = null,
+    val delay: Int? = null,
+)
+
+/** One ride of a transit trip; `route`, stops and alerts are those of Public transit. */
+@Serializable
+data class Ride(
+    val route: TransitRoute,
+    val agency: String? = null,
+    val headsign: String? = null,
+    val trip: String? = null,
+    val date: String? = null,
+    val start: String? = null,
+    val live: Boolean = false,
+    /** No change: the vehicle goes on as this line. */
+    val stay: Boolean = false,
+    val from: RideCall,
+    val to: RideCall,
+    val between: List<RideCall> = emptyList(),
+    val alerts: List<TransitAlert> = emptyList(),
 )
 
 @Serializable
@@ -103,7 +136,14 @@ data class Route(
     val crossedClosures: List<Closure> = emptyList(),
     val elevation: Elevation? = null,
     val legs: List<Leg> = emptyList(),
-)
+    /** Transit: when the trip leaves and arrives (delays included), changes, metres on foot. */
+    val departs: String? = null,
+    val arrives: String? = null,
+    val changes: Int = 0,
+    val walking: Double = 0.0,
+) {
+    val rides get() = legs.mapNotNull { it.ride }
+}
 
 @Serializable
 data class DirectionsResponse(
@@ -112,10 +152,31 @@ data class DirectionsResponse(
     val credits: List<String> = emptyList(),
     val points: List<RoutePoint> = emptyList(),
     val routes: List<Route> = emptyList(),
+    /** Transit: the trips are in order of departure; this one is the best. */
+    val best: Int = 0,
+    val timezone: String? = null,
+    /** Null when only planned times were used. */
+    val liveAt: String? = null,
+    val notes: List<String> = emptyList(),
+    /** Page tokens for more trips before or after these; null when there are none. */
+    val earlier: String? = null,
+    val later: String? = null,
 )
 
 /** A stop the user picked: a known place, or a point. */
 data class Stop(val lat: Double, val lon: Double, val name: String, val placeId: Long? = null)
+
+/** What a transit trip should be like (Mode `transit`). */
+data class TransitWishes(
+    /** "now", "depart" (leave at [time]) or "arrive" (be there by [time]). */
+    val whenKind: String = "now",
+    /** "2026-12-31T08:30": the clock where the trip starts. */
+    val time: String? = null,
+    /** "", "changes" or "walking": less of them. */
+    val prefer: String = "",
+    val wheelchair: Boolean = false,
+    val bikeToStop: Boolean = false,
+)
 
 data class DirectionsRequest(
     val stops: List<Stop>,
@@ -125,8 +186,11 @@ data class DirectionsRequest(
     val miles: Boolean = false,
     val language: String = "en",
     val alternatives: Int = 2,
+    val transit: TransitWishes = TransitWishes(),
+    /** `earlier` or `later` from an answer: more trips, everything else as in that request. */
+    val page: String? = null,
 ) {
-    fun json(): String = buildJsonObject {
+    fun json(): String = if (mode == "transit") transitJson() else buildJsonObject {
         putJsonArray("points") {
             for (s in stops) add(buildJsonObject {
                 if (s.placeId != null) put("placeId", s.placeId) else {
@@ -143,6 +207,66 @@ data class DirectionsRequest(
         // Alternatives only between two points.
         put("alternatives", if (stops.size == 2) alternatives else 0)
     }.toString()
+
+    /** Transit takes two points and its own wishes; avoid, hills, alternatives and language have no effect. */
+    private fun transitJson(): String = buildJsonObject {
+        putJsonArray("points") {
+            for (s in stops) add(buildJsonObject {
+                if (s.placeId != null) put("placeId", s.placeId) else {
+                    put("lat", s.lat)
+                    put("lon", s.lon)
+                }
+            })
+        }
+        put("mode", "transit")
+        put("units", if (miles) "mi" else "km")
+        if (transit.whenKind != "now" && transit.time != null) {
+            put("time", transit.time)
+            put("arriveBy", transit.whenKind == "arrive")
+        }
+        if (transit.prefer.isNotEmpty()) put("prefer", transit.prefer)
+        if (transit.wheelchair) put("wheelchair", true)
+        else if (transit.bikeToStop) put("bikeToStop", true)
+        page?.let { put("page", it) }
+    }.toString()
+}
+
+/** Transit trips: pages of earlier and later trips joined to those in view. */
+object TripPages {
+    private fun key(r: Route) = (r.departs ?: "") + (r.arrives ?: "") + r.legs.joinToString(",") { it.ride?.trip ?: it.mode }
+
+    /**
+     * [more] added before ([earlier]) or after the trips of [now], each trip once. The answer's
+     * best and its tokens: the new side's token from [more], the other side's kept.
+     */
+    fun join(now: DirectionsResponse, more: DirectionsResponse, earlier: Boolean): DirectionsResponse {
+        val had = now.routes.map(::key).toHashSet()
+        val fresh = more.routes.filter { had.add(key(it)) }
+        return if (earlier) {
+            now.copy(routes = fresh + now.routes, best = now.best + fresh.size, earlier = more.earlier, liveAt = more.liveAt ?: now.liveAt)
+        } else {
+            now.copy(routes = now.routes + fresh, later = more.later, liveAt = more.liveAt ?: now.liveAt)
+        }
+    }
+
+    /** A trip's line of signs: rides, and walks or bike rides longer than 150 m. */
+    fun chain(r: Route): List<Leg> = r.legs.filter { it.ride != null || it.distance > 150 }
+
+    /** The legs to list: rides, and walks of 20 m or more (or the only leg). */
+    fun legsToShow(r: Route): List<Leg> = r.legs.filter { it.ride != null || it.distance >= 20 || r.legs.size == 1 }
+
+    fun summary(r: Route, far: (Double) -> String): String {
+        val rides = r.legs.any { it.ride != null }
+        return listOfNotNull(
+            when {
+                r.changes > 0 -> "${r.changes} change${if (r.changes > 1) "s" else ""}"
+                rides -> "no changes"
+                else -> "all the way on foot"
+            },
+            if (rides && r.walking >= 50) "${far(r.walking)} on foot" else null,
+            if (r.legs.any { it.ride?.live == true }) "live" else null,
+        ).joinToString(" · ")
+    }
 }
 
 /** Encoded polylines with 6 decimals (MapLibre and Google helpers often assume 5). */

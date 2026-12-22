@@ -164,6 +164,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         placeById = { id -> places.firstOrNull { it.id == id } ?: searchResults?.firstOrNull { it.id == id } },
         camera = { cameraChannel.trySend(it) },
         milesStore = Pair({ store.directionsMiles }, { v: Boolean -> store.directionsMiles = v }),
+        transitStore = Pair({ store.transitWishes }, { v: app.openplaces.data.TransitWishes -> store.transitWishes = v }),
         changed = { directionsLayer.draw() },
     )
     private val directionsLayer = DirectionsLayer { directions }
@@ -204,6 +205,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Public transit; its stop and run sheets also open from a transit trip in directions. */
+    val transitOverlay = TransitOverlay(
+        viewModelScope, { api }, { server?.serverUrl }, mobilityClient,
+        Pair({ store.transitHidden }, { v: Set<String> -> store.transitHidden = v }), { cameraChannel.trySend(it) },
+    )
+
     /** Optional map layers, in the order the Layers sheet lists them (the route first, unlisted). */
     val overlays: List<MapOverlay> = listOf(
         directionsLayer,
@@ -213,10 +220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
         MeshtasticOverlay(viewModelScope, { api }),
         SharedMobilityOverlay(viewModelScope, { api }, mobilityClient),
-        TransitOverlay(
-            viewModelScope, { api }, { server?.serverUrl }, mobilityClient,
-            Pair({ store.transitHidden }, { v: Set<String> -> store.transitHidden = v }), { cameraChannel.trySend(it) },
-        ),
+        transitOverlay,
     )
 
     /** Files on their way to the server (also after the app was closed and opened again). */
@@ -281,7 +285,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What the map draws: the loaded places plus the open one, if it came from elsewhere. */
-    val shownPlaces get() = PlaceMarkers.shown(places, sheet?.summary)
+    val shownPlaces get() = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
+
+    /** Search results get their own (red) marker while the results list shows. */
+    val foundIds: Set<Long> get() = searchResults.orEmpty().mapTo(HashSet()) { it.id }
     /** Where the map starts: the last position, else the server's default once config arrives. */
     val initialCamera: CameraSpot? = store.camera
 
@@ -526,7 +533,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             var stored: List<PlaceSummary> = emptyList()
             try {
-                stored = remoteOrSaved({ client.search(q, near = near) }, { offline.search(q, near) })
+                stored = remoteOrSaved({ client.search(q, near = near, limit = 60) }, { offline.search(q, near, limit = 60) })
                 searchResults = stored
             } catch (e: ApiException) {
                 noteError(e)

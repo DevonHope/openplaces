@@ -69,6 +69,21 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
             PropertyFactory.lineDasharray(arrayOf(0.1f, 2f)),
         ))
         line("$ID-closed", "closed", "#DC2626", 1f, arrayOf(1.2f, 1f), Property.LINE_CAP_BUTT)
+        // Transit trips: rides in their line's colour, walks and bike rides dotted.
+        line("$ID-ride-edge", "ride", "#FFFFFF", 1.7f)
+        put(LineLayer("$ID-ride", LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal("ride"))).withProperties(
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
+            PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
+                Expression.stop(8, 3f), Expression.stop(14, 5.5f), Expression.stop(18, 10f))),
+        ))
+        line("$ID-foot", "foot", "#334155", 0.7f, arrayOf(0.1f, 1.8f))
+        ctx.addBelow(style, CircleLayer("$ID-ride-stops", LINES).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
+            PropertyFactory.circleRadius(Expression.switchCase(Expression.get("end"), Expression.literal(5.5f), Expression.literal(3.5f))),
+            PropertyFactory.circleColor("#FFFFFF"),
+            PropertyFactory.circleStrokeColor(Expression.toColor(Expression.get("color"))),
+            PropertyFactory.circleStrokeWidth(Expression.switchCase(Expression.get("end"), Expression.literal(3f), Expression.literal(2f))),
+        ).apply { minZoom = 10f })
         put(LineLayer("$ID-part", HERE).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString"))).withProperties(
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), PropertyFactory.lineColor("#F59E0B"),
             PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(8, 3f), Expression.stop(14, 5.5f), Expression.stop(18, 10f))),
@@ -98,7 +113,9 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
         val result = m.current as? ModeResult.Routes
         val shown = if (m.open || m.following != null) result else null
         val following = m.following
-        if (shown != null) {
+        if (shown != null && m.mode == "transit") {
+            shown.geometry.getOrNull(m.chosen)?.let { features += tripFeatures(it) }
+        } else if (shown != null) {
             val walk = m.mode == "walk"
             shown.geometry.forEachIndexed { i, g ->
                 if (following != null && i != m.chosen) return@forEachIndexed
@@ -147,10 +164,44 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
         s.getSourceAs<GeoJsonSource>(STOPS)?.setGeoJson(collection(pins))
     }
 
+    /** The chosen transit trip: each leg's own stretch, rides in their colour with their stops. */
+    private fun tripFeatures(g: RouteGeometry): List<JsonObject> {
+        val out = ArrayList<JsonObject>()
+        val legs = g.route.legs
+        legs.forEachIndexed { i, leg ->
+            val from = g.legStarts.getOrElse(i) { 0 }
+            val to = (g.legStarts.getOrNull(i + 1) ?: g.points.size) - 1
+            if (to <= from) return@forEachIndexed
+            val path = g.points.subList(from, to + 1)
+            val ride = leg.ride
+            if (ride == null) {
+                out += line(path, "foot")
+            } else {
+                val color = app.openplaces.data.TransitText.color(ride.route.color, app.openplaces.data.TransitText.kind(ride.route.kind).color)
+                out += buildJsonObject {
+                    put("type", "Feature")
+                    putJsonObject("properties") { put("part", "ride"); put("color", color) }
+                    putJsonObject("geometry") { put("type", "LineString"); put("coordinates", coords(path)) }
+                }
+                for ((call, end) in ride.between.map { it to false } + listOf(ride.from to true, ride.to to true)) {
+                    out += buildJsonObject {
+                        put("type", "Feature")
+                        putJsonObject("properties") { put("color", color); put("end", end) }
+                        putJsonObject("geometry") {
+                            put("type", "Point")
+                            put("coordinates", JsonArray(listOf(JsonPrimitive(call.stop.lon), JsonPrimitive(call.stop.lat))))
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     /** A tap on another route chooses it (places under the finger win before this). */
     override fun onTap(map: MapLibreMap, at: PointF, reachPx: Float): Boolean {
         val m = model()
-        if (!m.open || m.following != null) return false
+        if (!m.open || m.following != null || m.mode == "transit") return false
         val f = map.queryRenderedFeatures(RectF(at.x - reachPx, at.y - reachPx, at.x + reachPx, at.y + reachPx), "$ID-other").firstOrNull() ?: return false
         val i = f.getNumberProperty("i")?.toInt() ?: return false
         m.choose(i)
