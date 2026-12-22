@@ -178,6 +178,11 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
                     "Tap \u24d8 on the map for the map data credits.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            if (vm.server != null) {
+                UpdateBanner(vm)
+                OutlinedButton(onClick = { vm.checkForUpdate(asked = true) }) { Text("Check for updates") }
+                vm.updateCheck?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
         }
     }
 

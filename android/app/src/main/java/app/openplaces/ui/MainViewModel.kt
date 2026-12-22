@@ -1,6 +1,7 @@
 package app.openplaces.ui
 
 import android.app.Application
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -318,6 +319,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var pendingConnect by mutableStateOf<ServerSettings?>(null); private set
     var update by mutableStateOf<UpdateState>(UpdateState.None); private set
     var updateDismissed by mutableStateOf(false); private set
+    /** What came of "Check for updates" in Settings. */
+    var updateCheck by mutableStateOf<String?>(null); private set
+    private var lastUpdateCheck = 0L
     var testResult by mutableStateOf<TestResult?>(null); private set
 
     /** One-off messages for the snackbar. */
@@ -398,8 +402,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (store.camera == null && config.defaultCenter != null) {
                     cameraChannel.send(CameraCommand.JumpTo(config.defaultCenter.lat, config.defaultCenter.lon, config.defaultZoom ?: 12.0))
                 }
-                val release = config.app
-                update = if (release != null && release.versionCode > BuildConfig.VERSION_CODE) UpdateState.Available(release) else UpdateState.None
+                offerUpdate(config.app)
                 loadCategories(client)
                 reloadPlaces()
             } catch (e: CancellationException) {
@@ -465,6 +468,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun followMapEvents() {
         reloadPlaces()
+        checkForUpdate()
         overlays.forEach { it.onForeground() }
         try {
             followEvents()
@@ -928,6 +932,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- app update
 
+    private fun offerUpdate(release: AppRelease?) {
+        lastUpdateCheck = SystemClock.elapsedRealtime()
+        if (update is UpdateState.Downloading || update is UpdateState.Ready) return
+        val newer = release?.takeIf { it.versionCode > BuildConfig.VERSION_CODE }
+        // "Later" holds for the version it was said about.
+        if (newer?.versionCode != (update as? UpdateState.Available)?.release?.versionCode) updateDismissed = false
+        update = if (newer != null) UpdateState.Available(newer) else UpdateState.None
+    }
+
+    /**
+     * Reads /config again when the app comes back to the front, at most every 15 minutes, or
+     * when the user asks: Android can keep the app in memory for days without a fresh start.
+     */
+    fun checkForUpdate(asked: Boolean = false) {
+        val client = api ?: return
+        if (!asked && (connection !is Connection.Connected || SystemClock.elapsedRealtime() - lastUpdateCheck < UPDATE_CHECK_MS)) return
+        if (asked) updateCheck = "Checking\u2026"
+        viewModelScope.launch {
+            try {
+                val config = client.config()
+                if (client !== api) return@launch
+                connection = Connection.Connected(config)
+                lastConfig = config
+                offerUpdate(config.app)
+                if (asked) {
+                    updateDismissed = false
+                    updateCheck = if (update is UpdateState.None) "This is the latest version." else null
+                }
+            } catch (e: ApiException) {
+                if (asked) updateCheck = userMessage(e)
+            }
+        }
+    }
+
     fun dismissUpdate() {
         updateDismissed = true
     }
@@ -959,6 +997,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         const val CAMERA_DEBOUNCE_MS = 400L
         const val EVENT_DEBOUNCE_MS = 300L
+        const val UPDATE_CHECK_MS = 15 * 60_000L
 
         fun userMessage(e: ApiException): String = when (e) {
             is ApiException.Unauthorized -> "This phone's token was revoked or is not valid."

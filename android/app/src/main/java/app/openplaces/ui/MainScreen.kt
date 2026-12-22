@@ -648,7 +648,7 @@ private fun MapHint(text: String) {
 }
 
 @Composable
-private fun UpdateBanner(vm: MainViewModel) {
+internal fun UpdateBanner(vm: MainViewModel) {
     val context = LocalContext.current
     val state = vm.update
     if (state is UpdateState.None || vm.updateDismissed && state is UpdateState.Available) return

@@ -45,7 +45,7 @@ Checks a token.
 
 ### `GET /api/v1/config`
 
-What a client needs at start-up. Read it once per launch (no timers).
+What a client needs. Read it at launch, and again when the app returns to the front, at most every 15 minutes (no timers).
 
 ```json
 {
