@@ -76,7 +76,7 @@ port, and only the OpenPlaces server can reach it. It logs errors only, never tr
 2. Make the folder, start, and let the server fetch the roads and write down the timetables:
 
    ```bash
-   mkdir -p data/trips                                 # in DATA_PATH, owned by PUID
+   mkdir -p data/trips data/transit                    # in DATA_PATH, owned by PUID
    docker compose up -d
    docker compose exec openplaces openplaces transit refresh
    ```

@@ -1,7 +1,7 @@
 // Public transit: lines and stops as vector tiles, departures, and vehicles on their way.
 // The server follows the agencies' live data for the area on screen and pushes news over
 // /events; this module only asks when the camera stops, or when such news says so.
-import { row } from "/static/ui.js";
+import { redraw, row } from "/static/ui.js";
 
 const ID = "transit", MIN_ZOOM = 8;
 const KINDS = { // drawn from the last to the first
@@ -250,14 +250,9 @@ function begin(next) {
   open = next;
   open.root = el("div");
   open.root.append(el("p", { class: "sub", text: "Loading…" }));
-  const mine = open, nodes = [];
-  const last = trail.at(-1);
-  if (last) {
-    const back = el("button", { class: "btn text back", type: "button", text: "‹ " + (last.title || "Back") });
-    back.addEventListener("click", () => { trail.pop(); begin(last); });
-    nodes.push(back);
-  }
-  ctx.panel([...nodes, open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } });
+  const mine = open, last = trail.at(-1);
+  ctx.panel([open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } },
+    last && { text: last.title || "Back", go: () => { trail.pop(); begin(last); } });
   load(open);
   if (before !== open.feed) look();
 }
@@ -297,10 +292,17 @@ async function load(mine) {
     nodes = [el("p", { text: e.message })];
   }
   if (mine !== open) return;
-  const unfolded = [...mine.root.querySelectorAll("details")].map((d) => d.open);
-  mine.root.replaceChildren(...nodes);
-  mine.root.querySelectorAll("details").forEach((d, i) => { if (unfolded[i] !== undefined) d.open = unfolded[i]; });
+  fill(mine.root, nodes);
   drawCourse();
+}
+
+// Puts new nodes in place of like ones; what was unfolded stays so, and the focus where it was.
+function fill(root, nodes) {
+  const unfolded = [...root.querySelectorAll("details")].map((d) => d.open);
+  redraw(root, () => {
+    root.replaceChildren(...nodes);
+    root.querySelectorAll("details").forEach((d, i) => { if (unfolded[i] !== undefined) d.open = unfolded[i]; });
+  });
 }
 
 function fit(points) {
@@ -366,10 +368,8 @@ function renderStop(mine) {
     const gone = d.status === "cancelled" || d.status === "skipped";
     const time = el("span", { class: "when" + (d.expected ? " live" : "") + (gone ? " gone" : "") }, el("strong", { text: gone ? clock(d.planned) : min < 60 ? (min < 1 ? "now" : `${min} min`) : other + clock(when) }),
       el("small", { text: d.status === "cancelled" ? "cancelled" : d.status === "skipped" ? "doesn't stop here" : d.status === "added" ? "extra run" : d.expected ? (d.delay === null ? clock(when) : Math.abs(d.delay) < 45 ? `${clock(when)} on time` : `${clock(when)} · ${late(d.delay)}`) : min < 60 ? (d.loose ? "about " : "") + clock(when) : d.loose ? "about" : "planned" }));
-    const row = el("li", { tabindex: "0" }, signOf(d.route), el("span", { class: "to" }, d.headsign || "", d.platform || d.number ? el("small", { text: [d.number ? "No. " + d.number : null, d.platform].filter(Boolean).join(" · ") }) : null), time);
-    const go = () => show({ type: "trip", feed: d.route.feed, id: d.trip, date: d.date, start: d.start });
-    row.addEventListener("click", go);
-    row.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    const row = el("li", {}, signOf(d.route), el("button", { type: "button", class: "to" }, d.headsign || "", d.platform || d.number ? el("small", { text: [d.number ? "No. " + d.number : null, d.platform].filter(Boolean).join(" · ") }) : null), time);
+    row.addEventListener("click", () => show({ type: "trip", feed: d.route.feed, id: d.trip, date: d.date, start: d.start }));
     list.append(row);
   }
   out.push(list.children.length ? list : el("p", { text: mine.data.source.over ? `This timetable ended on ${mine.data.source.until}, and the agency's new one isn't here yet.` : "Nothing leaves here in the next 24 hours." }), source(mine.data.source, mine.data.liveAt));
@@ -443,11 +443,13 @@ export default {
       map.on("moveend", () => { clearTimeout(timer); timer = setTimeout(look, 300); });
       ctx.on("transit", news);
       ctx.on("open", look); // also after a lost connection, when news was missed
-      // Counts the minutes down without asking; a stop is asked again only when its list runs out.
+      // Counts the minutes down without asking. A stop is asked again, once, when its list runs out.
       setInterval(() => {
         if (open?.type !== "stop" || !open.data) return;
         const left = open.data.departures.filter((d) => new Date(d.expected || d.planned) > Date.now()).length;
-        if (left < 5 && open.data.departures.length >= 30) load(open); else open.root.replaceChildren(...renderStop(open));
+        if (left >= 5) open.full = open.data;
+        else if (open.full === open.data && open.data.departures.length >= 30 && !document.hidden) { open.full = null; load(open); return; }
+        fill(open.root, renderStop(open));
       }, 20000);
     }
     if (!info) {
@@ -465,7 +467,7 @@ export default {
   item(r, open) {
     const { el } = ctx, far = r.distance > 3000 ? `${Math.round(r.distance / 1000)} km away` : null;
     const name = r.short && r.long ? r.long : r.long || r.short;
-    return row("train", el("div", { class: "name" }, signOf(r), " " + name), [[KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ")], open, "line");
+    return row("train", [signOf(r), " " + name], [[KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ")], open, "line");
   },
   open(r) { show({ type: "route", feed: r.feed, id: r.id }, true); },
 

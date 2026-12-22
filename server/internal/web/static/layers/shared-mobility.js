@@ -155,15 +155,16 @@ function clicked(e) {
 const mark = () => map.setFilter("shared-mobility-chosen", ["==", ["get", "key"], open?.key ?? ""]);
 
 async function loadDetails(first) {
-  const mine = open;
+  const mine = open, wanted = first && ctx.begin();
   const q = new URLSearchParams({ system: mine.system, ...(mine.station ? { station: mine.station } : { vehicle: mine.vehicle }) });
   let nodes;
   try {
     const d = await ctx.get("/shared-mobility/details?" + q);
     mine.at = d.system.updatedAt;
     nodes = render(d);
-  } catch (e) { nodes = [ctx.el("p", { text: mine.vehicle ? "Someone has taken it." : e.message })]; }
+  } catch (e) { nodes = [ctx.el("p", { text: mine.vehicle && e.status === 404 ? "Someone has taken it." : e.message })]; }
   if (mine !== open) return;
+  if (first && !wanted()) { open = null; mark(); return; }
   const wasOpen = mine.root.querySelector("details")?.open;
   mine.root.replaceChildren(...nodes);
   if (wasOpen) { const x = mine.root.querySelector("details"); if (x) x.open = true; }

@@ -28,7 +28,7 @@ start() { # set, port, instance
 while :; do
   set=$(newest)
   if [ -z "$set" ]; then
-    [ -n "${told:-}" ] || echo "No timetables prepared yet. Run: docker compose run --rm openplaces-trips-build"
+    [ -n "${told:-}" ] || echo "No timetables prepared yet. Run: docker compose exec openplaces-trips-build /scripts/build.sh"
     told=1
   elif [ "$set" != "$active" ]; then
     other=$(( port == 8091 ? 8092 : 8091 )) instance=$(date -u +%Y%m%dT%H%M%S)

@@ -30,39 +30,60 @@ case "$mode" in
   --all)    log_args=(--all) ;;
   *) echo "usage: $0 --staged | --range A..B | --all" >&2; exit 2 ;;
 esac
+# Only added lines count, and of a history also what is written around the changes: names and
+# addresses of authors, messages, branch, tag and file names. Merges are compared with their
+# first parent. LC_ALL=C and grep -a: no line is skipped for its encoding.
+export LC_ALL=C
+plus() { awk '/^diff --git /{head=1} /^@@ /{head=0; next} !head && /^\+/{print substr($0, 2)}'; }
 if [[ "$mode" == --staged ]]; then
-  diff=$(git diff --cached -U0 --no-color --diff-filter=ACMR)
-  idents=""
+  added=$(git diff --cached -U0 --no-color --text --diff-filter=ACMR | plus | tr -d '\0')
+  around=$(git diff --cached --name-only --diff-filter=ACMR; git config user.name || true)
 else
-  diff=$(git log -p -U0 --no-color --format='%B' "${log_args[@]}")
-  idents=$(git log --format='%ae%n%ce' "${log_args[@]}" | sort -u)
+  added=$(git log -p -U0 --no-color --text --diff-merges=first-parent --format= "${log_args[@]}" | plus | tr -d '\0')
+  around=$(git log --format='%an%n%ae%n%cn%n%ce%n%B' "${log_args[@]}"
+    git log --name-only --diff-filter=ACMR --diff-merges=first-parent --format= "${log_args[@]}" | sort -u
+    [[ "$mode" != --all ]] || git for-each-ref --format='%(refname:short)%0a%(contents)' refs/tags refs/heads
+    git branch --show-current)
 fi
-added=$(printf '%s\n' "$diff" | grep -vE '^(\+\+\+|---|@@|-|diff --git|index |new file|deleted file|similarity|rename )' | sed 's/^+//' || true)
-added+=$'\n'"$idents"
+added+=$'\n'"$around"
+
+# Photos and videos say where they were taken. Test files with made-up places are listed here.
+known='^server/internal/media/testdata/'
+if [[ "$mode" == --staged ]]; then files=$(git diff --cached --name-only --diff-filter=ACMR); rev=; else files=$(git log --name-only --diff-filter=ACMR --format= "${log_args[@]}" | sort -u); rev=HEAD; fi
+while IFS= read -r f; do
+  [[ "$f" =~ $known ]] && continue
+  if git show "$rev:$f" 2>/dev/null | grep -acE 'Exif|GPS(Lat|Lon)|com\.apple\.quicktime|ns\.adobe\.com/xap' >/dev/null; then # -c: reads to the end
+    red "Picture or video with details about where or how it was taken: $f"; fail=1
+  fi
+done < <(printf '%s\n' "$files" | grep -iE '\.(jpe?g|png|webp|heic|gif|tiff?|mp4|mov|webm)$' || true)
 
 # ---- 2. private words
-if [[ -f .private-patterns ]]; then
+# A linked worktree uses the list of the main one.
+patterns=.private-patterns
+[[ -f $patterns ]] || patterns=$(git rev-parse --path-format=absolute --git-common-dir)/../.private-patterns
+if [[ -f $patterns ]]; then
   while IFS= read -r pat; do
-    [[ -z "$pat" || "$pat" == \#* ]] && continue
-    if hits=$(printf '%s\n' "$added" | grep -inE -- "$pat"); then
+    pat=$(sed -E 's/(^|[[:space:]]+)#.*$//; s/[[:space:]]+$//' <<< "$pat")
+    [[ -z "$pat" ]] && continue
+    if hits=$(printf '%s\n' "$added" | grep -ainE -- "$pat"); then
       red "Private pattern '$pat' found:"; printf '%s\n' "$hits" | head -5 >&2; fail=1
     fi
-  done < .private-patterns
+  done < "$patterns"
 elif [[ "$mode" != --all ]]; then
-  echo "note: no .private-patterns file; add your domain, home path, addresses and name to it (see docs/REPO_SETUP.md)." >&2
+  red "No .private-patterns file: put your domain, home path, addresses and name in it (see docs/REPO_SETUP.md)."; fail=1
 fi
 
 # ---- 3. built-in patterns (ignore lines that are clearly examples)
 ip='(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}'
 # 10.0.2.2 is the Android emulator's fixed alias for its host machine, not a real address.
-if hits=$(printf '%s\n' "$added" | sed 's/10\.0\.2\.2//g' | grep -nE "(^|[^0-9.])$ip([^0-9./]|$)"); then
+if hits=$(printf '%s\n' "$added" | sed 's/10\.0\.2\.2//g' | grep -anE "(^|[^0-9.])$ip(\.?([^0-9./]|$)|/(3[0-2]|[^0-9]|$))"); then
   red "Private or VPN IP address found (use 192.0.2.x / 198.51.100.x / 203.0.113.x in examples):"; printf '%s\n' "$hits" | head -5 >&2; fail=1
 fi
-if hits=$(printf '%s\n' "$added" | grep -nE '/home/[a-z_][a-z0-9_-]*' | grep -vE '/home/(user|you|yourname|runner|nonroot|example)\b'); then
+if hits=$(printf '%s\n' "$added" | grep -anE '/home/[a-z_][a-z0-9_-]*' | grep -vE '/home/(user|you|yourname|runner|nonroot|example)\b'); then
   red "Home directory path found:"; printf '%s\n' "$hits" | head -5 >&2; fail=1
 fi
 email='[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
-if hits=$(printf '%s\n' "$added" | grep -noE "$email" | grep -viE '@(([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com|anthropic\.com|localhost)$|noreply@|@[^:]*\.(png|jpe?g|svg|webp)$|^[0-9]+:git@github\.com$'); then
+if hits=$(printf '%s\n' "$added" | grep -anoE "$email" | grep -viE '@(([a-z0-9-]+\.)*example\.(com|org|net)|users\.noreply\.github\.com|anthropic\.com|localhost)$|:support@github\.com$|noreply@|@[^:]*\.(png|jpe?g|svg|webp)$|^[0-9]+:git@github\.com$'); then
   red "E-mail address found (only example.* and noreply addresses may be committed):"; printf '%s\n' "$hits" | head -5 >&2; fail=1
 fi
 

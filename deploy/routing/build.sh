@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the road data for directions from OpenStreetMap extracts. Run it with
-#   docker compose run --rm openplaces-routing-build
+#   docker compose exec openplaces-routing-build /scripts/build.sh
 # It works beside the running router, which switches over by itself when a new set is
 # ready, and does nothing when neither the extracts nor the settings have changed.
 #   -f  build even so

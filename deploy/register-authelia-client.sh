@@ -10,6 +10,7 @@
 # Optional: AUTHELIA_CONTAINER (default authelia), AUTHELIA_HEALTH (default
 # http://127.0.0.1:9091/api/health).
 set -euo pipefail
+umask 077 # the copies hold the whole configuration
 CONF=${AUTHELIA_CONFIG:?set AUTHELIA_CONFIG to the path of the Authelia configuration.yml}
 CONTAINER=${AUTHELIA_CONTAINER:-authelia}
 HEALTH=${AUTHELIA_HEALTH:-http://127.0.0.1:9091/api/health}
@@ -22,13 +23,16 @@ CLIENT_ID=$(env_value OIDC_CLIENT_ID); CLIENT_ID=${CLIENT_ID:-openplaces}
 SECRET=$(env_value OIDC_CLIENT_SECRET)
 [ -n "$PUBLIC_URL" ] && [ -n "$SECRET" ] || { echo "PUBLIC_URL and OIDC_CLIENT_SECRET must be set in $ENV_FILE"; exit 1; }
 if grep -q "client_id: '$CLIENT_ID'" "$CONF"; then echo "$CLIENT_ID is already registered in Authelia."; exit 0; fi
-HASH=$(docker exec "$CONTAINER" authelia crypto hash generate pbkdf2 --variant sha512 --password "$SECRET" | sed -n 's/^Digest: //p')
-[ -n "$HASH" ] || { echo "could not hash the client secret"; exit 1; }
 BACKUP="$CONF.bak-openplaces-$(date +%Y%m%d-%H%M%S)"
 cp -p "$CONF" "$BACKUP"
-python3 - "$CONF" "$HASH" "$STAGED" "$CLIENT_ID" "$PUBLIC_URL" <<'EOF'
-import re, sys
-conf, digest, staged, client_id, public_url = sys.argv[1:]
+trap 'rm -f "$STAGED"' EXIT
+# The secret goes in through the environment: arguments can be read by every user of the host.
+OIDC_SECRET="$SECRET" python3 - "$CONF" "$STAGED" "$CLIENT_ID" "$PUBLIC_URL" <<'EOF'
+import base64, hashlib, os, re, sys
+conf, staged, client_id, public_url = sys.argv[1:]
+rounds, salt = 310000, os.urandom(16)
+b64 = lambda b: base64.b64encode(b).decode().rstrip("=").replace("+", ".")
+digest = f"$pbkdf2-sha512${rounds}${b64(salt)}${b64(hashlib.pbkdf2_hmac('sha512', os.environ['OIDC_SECRET'].encode(), salt, rounds))}"
 host = public_url.split("://", 1)[1].split("/", 1)[0]
 s = open(conf).read()
 # A two-line forward-auth rule for this host, e.g. - domain: "maps.example.org" / policy: one_factor
@@ -56,10 +60,9 @@ head, tail = s.split(anchor)
 open(staged, "w").write(head.rstrip("\n") + "\n" + block + anchor + tail)
 EOF
 if ! docker exec "$CONTAINER" authelia validate-config --config "/config/$(basename "$STAGED")"; then
-  rm -f "$STAGED"; echo "Validation failed; configuration.yml is unchanged."; exit 1
+  echo "Validation failed; configuration.yml is unchanged."; exit 1
 fi
 cat "$STAGED" > "$CONF" # keep owner and mode
-rm -f "$STAGED"
 docker restart "$CONTAINER" >/dev/null
 for _ in $(seq 1 30); do
   if curl -fsS "$HEALTH" >/dev/null 2>&1; then echo "Authelia is back up with the $CLIENT_ID client. Backup: $BACKUP"; exit 0; fi

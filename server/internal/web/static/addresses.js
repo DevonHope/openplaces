@@ -63,13 +63,14 @@ export function createAddresses(ctx, config) {
   // The address of a spot: one that was clicked or shared, or where the user is (me).
   async function at(lat, lon, me) {
     asking?.abort();
-    const mine = (asking = new AbortController());
+    const mine = (asking = new AbortController()), wanted = ctx.begin();
     drop(lat, lon);
-    let a = null;
-    try { a = await reverse(lat, lon, mine.signal); } catch (e) { if (e.name === "AbortError") return; }
+    let a = null, nothing = "No address near this spot.";
+    try { a = await reverse(lat, lon, mine.signal); } catch (e) { if (e.name === "AbortError") return; nothing = "Couldn't look up its address: " + e.message; }
     if (mine.signal.aborted) return;
+    if (!wanted()) return lift();
     const point = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
-    if (!a) return show({ title: point, detail: "No address near this spot.", note: me && "You are here.", lat, lon, label: point, spot: true, me });
+    if (!a) return show({ title: point, detail: nothing, note: me && "You are here.", lat, lon, label: point, spot: true, me });
     const beside = a.match === "exact" ? "" : `The nearest known address, ${a.distance < 1000 ? a.distance + " m" : (a.distance / 1000).toFixed(1) + " km"} away.`;
     show({ title: (beside ? "Near " : "") + a.name, detail: a.detail, note: [me && "You are here.", beside].filter(Boolean).join(" "), lat, lon, label: a.label, spot: true, me });
   }
@@ -107,13 +108,6 @@ export function createAddresses(ctx, config) {
     get likely() { return likely; },
     get first() { return found[0]; },
     clear() { found = []; likely = false; },
-    // Called once the map is there; opens the spot of a shared link.
-    start(m) {
-      map = m;
-      const q = new URLSearchParams(location.search).get("at")?.match(/^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/);
-      if (!q || Math.abs(q[1]) > 90 || Math.abs(q[2]) > 180) return;
-      map.jumpTo({ center: [+q[2], +q[1]], zoom: 17 });
-      at(+q[1], +q[2]);
-    },
+    use(m) { map = m; },
   };
 }

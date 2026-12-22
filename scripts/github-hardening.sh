@@ -20,7 +20,7 @@ echo "Actions: read-only token by default, no PR approval by workflows"
 api -X PUT "repos/$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
 
 echo "Ruleset 'Protect main': no force-push, no deletion, changes through PRs with green CI"
-if gh api "repos/$repo/rulesets" --jq '.[].name' | grep -qx 'Protect main'; then
+if gh api "repos/$repo/rulesets" --jq '.[].name' | grep -cx 'Protect main' >/dev/null; then
   echo "  already there"
 else
   gh api -X POST "repos/$repo/rulesets" --input - > /dev/null <<'JSON' && echo "  ok: created"

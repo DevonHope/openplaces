@@ -71,7 +71,7 @@ export function createTrips(ctx, act) {
     let shown = local(zone).slice(0, 10);
     r.routes.forEach((x, i) => {
       if (x.departs.slice(0, 10) !== shown) { shown = x.departs.slice(0, 10); list.append(el("p", { class: "sub", text: day(x.departs) })); }
-      const b = button("", "choice trip", () => act.choose(i), { role: "radio", "aria-checked": String(i === chosen) });
+      const b = button("", "choice trip", () => act.choose(i), { role: "radio", "aria-checked": String(i === chosen), tabindex: i === chosen ? "0" : "-1" });
       b.append(el("strong", { text: `${clock(x.departs)} – ${clock(x.arrives)}` }), el("span", { class: "long", text: act.long(x.duration) }), el("span", { class: "chain" }, ...chain(x)),
         el("span", { class: "sub", text: [x.changes ? `${x.changes} change${x.changes > 1 ? "s" : ""}` : x.legs.some((l) => l.ride) ? "no changes" : "all the way on foot", x.legs.some((l) => l.ride) && x.walking >= 50 ? `${act.far(x.walking)} on foot` : null, x.legs.some((l) => l.ride?.live) ? "live" : null].filter(Boolean).join(" · ") }));
       list.append(b);

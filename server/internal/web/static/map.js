@@ -11,6 +11,7 @@ import { createLooks } from "/static/looks.js";
 import { osmSection } from "/static/osm.js";
 import { drawSettings } from "/static/settings.js";
 import { createShell } from "/static/shell.js";
+import { createStream } from "/static/stream.js";
 import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
 
 {
@@ -19,13 +20,13 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   const results = $("results"), detail = $("detail"), hint = $("hint"), chips = $("chips");
   // Names this page to the server, which sends news about its view to it alone.
   const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
-  const pushed = []; // [event name, function] of layers that follow live data
+  const news = createStream(API + "/events?client=" + client);
   let map, cfg, looks, layers = [], directions = null, addresses = null, category = "", lastResults = [], moveTimer = 0, inflight = null, me = null;
 
   const send = async (method, path, body, signal) => {
     const r = await fetch(API + path, { method, body: body && JSON.stringify(body), headers: body && { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
     if (r.status === 401 || r.redirected) { location.reload(); throw new Error("signed out"); }
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+    if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.statusText), { status: r.status });
     return r.status === 204 ? null : r.json();
   };
   const get = (path, signal) => send("GET", path, undefined, signal);
@@ -73,7 +74,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   function writeSpot() {
     if (!map) return;
     const c = map.getCenter().wrap();
-    history.replaceState(history.state, "", `#${+map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`);
+    history.replaceState(history.state, "", `${location.pathname}#${+map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`);
   }
   addEventListener("hashchange", () => {
     const s = spotOf(location.hash), c = map?.getCenter();
@@ -94,13 +95,14 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
 
   // ---------------------------------------------------------------- map
   async function start() {
+    const linked = new URLSearchParams(location.search); // a shared place or spot
     cfg = await get("/config");
     looks = createLooks(cfg.looks);
     layers = allLayers.filter((l) => !l.needs || cfg[l.needs]);
     lists.start({ el, get, send, panel, openPlace, fly: (p) => map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16) }), addresses: () => addresses, directions: () => directions,
       search: async (q, signal) => { const c = map.getCenter().wrap(); return (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&limit=5`, signal)).places; } });
-    pushed.push(["lists", lists.load], ["open", lists.load]);
-    if (cfg.addresses) addresses = createAddresses({ el, link, get, openPlace, directions: () => directions, saver: lists.saver, panel }, cfg.addresses);
+    news.on("lists", lists.load); news.on("open", lists.load);
+    if (cfg.addresses) addresses = createAddresses({ el, link, get, openPlace, directions: () => directions, saver: lists.saver, panel, begin: shell.begin }, cfg.addresses);
     if (cfg.directions) startDirections();
     map = new maplibregl.Map({
       container: "map", style: looks.now.styleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat], zoom: cfg.defaultZoom, ...spotOf(location.hash),
@@ -109,22 +111,27 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     });
     mindful(map);
     looks.use(map);
+    addresses?.use(map);
     map.addControl(new maplibregl.NavigationControl(), "top-right");
     const here = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false });
     map.addControl(here, "top-right");
     here.on("geolocate", (e) => { me = { lat: e.coords.latitude, lon: e.coords.longitude }; browse.draw(); addresses?.at(me.lat, me.lon, true); });
     map.on("style.load", decorate);
-    map.on("load", () => {
-      map.on("click", clicked);
-      map.on("mousemove", (e) => (map.getCanvas().style.cursor = placesAt(e.point, 4).length || layers.some((l) => l.hit?.(map, e.point)) ? "pointer" : ""));
-      map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
-      listen();
-      viewChanged();
-      const id = new URLSearchParams(location.search).get("place");
-      if (/^\d+$/.test(id || "")) openPlace(id, true); else addresses?.start(map);
+    map.on("error", (e) => {
+      if (looks.ready || e.error?.url !== looks.now.styleUrl) return;
+      if (!looks.undo()) $("searching").textContent = "Couldn't load the map's background. The list works; choose another look, or reload the page.";
     });
+    map.on("click", (e) => { if (looks.ready) clicked(e); });
+    map.on("mousemove", (e) => { if (looks.ready) map.getCanvas().style.cursor = placesAt(e.point, 4).length || layers.some((l) => l.hit?.(map, e.point)) ? "pointer" : ""; });
+    map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
+    map.on("rotate", () => map.getContainer().classList.toggle("turned", Math.abs(map.getBearing()) > 0.5)); // then there is a button to turn it back
     layerSheet();
-    loadCategories();
+    loadCategories().catch((e) => { hint.textContent = "Couldn't load the kinds of places: " + e.message; });
+    listen();
+    viewChanged();
+    const at = linked.get("at")?.match(/^(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)$/);
+    if (/^\d+$/.test(linked.get("place") || "")) openPlace(linked.get("place"), true);
+    else if (at && addresses && Math.abs(at[1]) <= 90 && Math.abs(at[2]) <= 180) { map.jumpTo({ center: [+at[2], +at[1]], zoom: 17 }); addresses.at(+at[1], +at[2]); }
   }
 
   const empty = () => ({ type: "FeatureCollection", features: [] });
@@ -185,9 +192,9 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       paint: ink(color) });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, ink, names: names || "places-all", before: "places-all", panel, openPlace, cfg,
+    for (const l of layers) { l.add(map, { get, post, el, link, font, ink, names: names || "places-all", before: "places-all", panel, begin: shell.begin, openPlace, cfg,
       placesAt: (pt) => (directions?.picking() ? [0] : placesAt(pt, 4)), // that click is not for the layers
-      legend: $("legend-" + l.id), client, on: (name, fn) => pushed.push([name, fn]) }); l.show(map, isOn(l)); }
+      legend: $("legend-" + l.id), client, on: news.on }); l.show(map, isOn(l)); }
     directions?.add(map, names);
     draw();
   }
@@ -201,6 +208,12 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       properties: { id: p.id, name: p.name, kind: ids.has(p.id) ? "found" : kindOf(p), rank: i }, // the server sends the best known first
     })) });
     if (map.getLayer("places-selected")) map.setFilter("places-selected", ["==", ["get", "id"], selectedId ?? -1]);
+  }
+
+  // Back to the place that directions were opened from, or to Explore; the trip stays on the map.
+  function beforeDirections() {
+    const id = shell.page === "detail" ? selectedId : null;
+    return id ? () => openPlace(id) : explore;
   }
 
   function placesAt(pt, reach) {
@@ -230,11 +243,15 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     const entry = document.querySelector('.nav [data-to="directions"]');
     entry.hidden = false;
     directions = createDirections({ el, link, get, post, root: $("directions"), addresses, saved: (q) => (q ? lists.find(q).items : lists.shortcuts()),
-      opened() { leavePanel(); selectedId = null; draw(); shell.back = () => directions.close(); shell.show("directions", "directions"); },
+      opened() {
+        if (shell.page === "directions") return;
+        const back = beforeDirections();
+        leavePanel(); selectedId = null; draw(); shell.back = back; shell.show("directions", "directions");
+      },
       closed: explore,
       planned: (is) => entry.classList.toggle("live", is), // a trip is on the map
     }, cfg.directions);
-    pushed.push(["closures", (e) => directions.closuresChanged(JSON.parse(e.data).bbox)]);
+    news.on("closures", (e) => directions.closuresChanged(JSON.parse(e.data).bbox));
   }
 
   // ---------------------------------------------------------------- optional layers
@@ -258,7 +275,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       const box = el("input", { type: "checkbox", class: "switch", role: "switch" });
       box.checked = isOn(l);
       boxes[l.id] = box;
-      box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); l.show(map, box.checked); });
+      box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); if (looks.ready) l.show(map, box.checked); });
       return el("div", {}, el("label", { class: "switchrow" }, el("span", { class: "name", text: l.label }), box), el("div", { class: "legend", id: "legend-" + l.id, hidden: "" }));
     });
     sheet.append(el("div", { class: "head" }, el("h2", { text: "Map" }), iconButton("close", "Close", () => showLayers(false))),
@@ -272,6 +289,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   // from, if given, says where the panel was opened from: { text, go, at }, or that it is
   // the start of a place of its own: { start }. at is the entry of the navigation it belongs to.
   function panel(nodes, closed, from) {
+    shell.begin();
     leavePanel(); leaveDirections();
     panelClosed = closed;
     selectedId = null; draw();
@@ -287,7 +305,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   }
 
   // Runs when the camera stops moving (event-driven, never on a timer).
-  async function loadVisible() {
+  async function loadVisible(same) {
     inflight?.abort();
     inflight = new AbortController();
     const bbox = box().map((x) => x.toFixed(5)).join(",");
@@ -295,7 +313,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       const r = await get(`/places/in-bbox?bbox=${bbox}&limit=1000${category ? "&category=" + encodeURIComponent(category) : ""}`, inflight.signal);
       visible = r.places;
       hint.textContent = "";
-      browse.set(visible, r.truncated);
+      browse.set(visible, r.truncated, same);
       draw();
     } catch (e) { if (e.name !== "AbortError") hint.textContent = "Couldn't load places: " + e.message; }
   }
@@ -322,21 +340,20 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     }, 1200);
   }
 
-  // The server pushes news about freshly stored places; EventSource reconnects by itself.
+  // The server pushes news about freshly stored places.
   function listen() {
-    const es = new EventSource(API + "/events?client=" + client);
-    for (const [name, fn] of pushed) es.addEventListener(name, fn);
     let lost = false;
-    es.addEventListener("open", () => { if (lost) viewChanged(); lost = false; });
-    es.addEventListener("error", () => { lost = true; });
-    es.addEventListener("view", (e) => showCollecting(JSON.parse(e.data)));
-    es.addEventListener("contributions", (e) => dispatchEvent(new CustomEvent("contributions", { detail: JSON.parse(e.data) })));
-    es.addEventListener("places", (e) => {
+    news.on("open", () => { if (lost) viewChanged(); lost = false; });
+    news.on("error", () => { lost = true; });
+    news.on("view", (e) => showCollecting(JSON.parse(e.data)));
+    news.on("contributions", (e) => dispatchEvent(new CustomEvent("contributions", { detail: JSON.parse(e.data) })));
+    news.on("places", (e) => {
       const [w, s, ea, n] = JSON.parse(e.data).bbox, [vw, vs, ve, vn] = box();
       if (w > ve || ea < vw || s > vn || n < vs) return;
       clearTimeout(reloadTimer);
-      reloadTimer = setTimeout(loadVisible, 300);
+      reloadTimer = setTimeout(() => loadVisible(true), 300);
     });
+    news.start();
   }
 
   async function loadCategories() {
@@ -452,8 +469,10 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
 
   // ---------------------------------------------------------------- details
   async function openPlace(id, fly, from) {
+    const wanted = shell.begin();
     let p;
-    try { p = await get(`/places/${encodeURIComponent(id)}`); } catch (e) { hint.textContent = e.message; return; }
+    try { p = await get(`/places/${encodeURIComponent(id)}`); } catch (e) { if (wanted()) hint.textContent = "Couldn't open that place: " + e.message; return; }
+    if (!wanted()) return;
     leavePanel(); leaveDirections();
     selectedId = p.id;
     if (!visible.some((v) => v.id === p.id)) visible.push(p);

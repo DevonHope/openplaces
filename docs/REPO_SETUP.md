@@ -13,7 +13,8 @@ git config user.email "<id>+<login>@users.noreply.github.com"   # GitHub → Set
 ```
 
 Then make `.private-patterns` (git-ignored) with one extended regex per line for
-everything that identifies you or your server. Matching is case-insensitive:
+everything that identifies you or your server. Matching is case-insensitive, and what follows
+a `#` is a comment:
 
 ```text
 # .private-patterns: never committed

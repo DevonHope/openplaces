@@ -5,7 +5,8 @@ A free, open-source maps app for Android, with a small server you host yourself.
 The map is [OpenStreetMap](https://www.openstreetmap.org). The places on it (names, opening
 hours, phone numbers, ratings and reviews) come from public Google Maps listings that
 **you** collect with [google-maps-scraper](https://github.com/gosom/google-maps-scraper)
-and keep on your own server. There are no ads and no tracking, and the repository holds no data.
+and keep on your own server. There are no ads and no tracking, and the
+repository holds no data. Photos of places load from the site that lists them.
 
 - **Android app:** map with clustered places, search, category filters, place details
   (hours, phone, website, menu and booking links, amenities, reviews, photos), directions
@@ -36,6 +37,7 @@ You need Docker with Compose, an OIDC provider, and a reverse proxy with HTTPS.
 ```bash
 git clone https://github.com/<owner>/openplaces && cd openplaces
 cp .env.example .env && chmod 600 .env && mkdir -p data
+# if `id -u` isn't 1000: set PUID and PGID to your user and group id
 # fill in PUBLIC_URL, OIDC_ISSUER_URL, OIDC_CLIENT_SECRET, COOKIE_SECRET, WHITELIST_DOMAINS
 docker compose up -d --build
 ```
@@ -97,8 +99,9 @@ docker compose up -d --build
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
-Prefer a prebuilt image? Set `OPENPLACES_IMAGE=ghcr.io/<owner>/openplaces:<version>` in `.env`
-and run `docker compose pull && docker compose up -d`.
+Prefer prebuilt images? Set `OPENPLACES_IMAGE=ghcr.io/<owner>/openplaces:<version>` and
+`OPENPLACES_COLLECTOR_IMAGE=ghcr.io/<owner>/openplaces-collector:<version>` in `.env`, then run
+`docker compose pull && docker compose up -d --no-build`.
 
 ### Backups
 

@@ -2,7 +2,7 @@
 // Everything comes from the server's /directions. Nothing here runs on a timer.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { createTrips } from "/static/trips.js";
-import { button as uiButton, icon, iconButton } from "/static/ui.js";
+import { arrows, button as uiButton, icon, iconButton, option, redraw } from "/static/ui.js";
 
 const MODES = { car: ["Car", "driving", "directions_car"], bike: ["Bike", "bicycling", "directions_bike"], walk: ["Walk", "walking", "directions_walk"], transit: ["Transit", "transit", "directions_bus"] };
 const AVOID = { tolls: "Tolls", highways: "Highways", ferries: "Ferries" };
@@ -37,7 +37,8 @@ export function createDirections(ctx, config) {
   const trips = createTrips(ctx, { plan: () => plan(), more: (which) => more(which), choose: (i) => choose(i), far: (m) => far(m), long: (s) => long(s), steps: (t) => steps(t), go: (at) => map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 16) }) });
 
   // ---------------------------------------------------------------- the form
-  const list = el("ol", { class: "stops" }), tips = el("ul", { class: "tips", role: "listbox", hidden: "" }), tabs = el("div", { class: "tabs", role: "tablist" });
+  const list = el("ol", { class: "stops" }), tips = el("ul", { class: "tips", role: "listbox", "aria-label": "Suggestions", hidden: "" }), tabs = el("div", { class: "tabs", role: "radiogroup", "aria-label": "Travel by" });
+  root.addEventListener("keydown", (e) => { const box = e.target.closest("[role=radiogroup]"); if (box) arrows(box, e); });
   const note = el("p", { class: "hint", role: "status" }), answer = el("div", { class: "answer" }), options = el("details", { class: "wishes" });
   const button = (text, cls, fn, more = {}) => { const b = el("button", { type: "button", class: cls, text, ...more }); b.addEventListener("click", fn); return b; };
   const add = uiButton("Add stop", "text", "add", () => { stops.splice(-1, 0, null); active = stops.length - 2; drawStops(true); });
@@ -103,34 +104,24 @@ export function createDirections(ctx, config) {
   }
   const spot = (lngLat) => { const p = lngLat.wrap(), s = { lat: +p.lat.toFixed(6), lon: +p.lng.toFixed(6), name: `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}` }; call(s, (a) => a); return s; };
 
-  function tip(text, sub, fn) {
-    const li = el("li", { tabindex: "0", role: "option" }, el("div", { class: "name", text }), sub ? el("div", { class: "sub", text: sub }) : null);
-    li.addEventListener("click", fn);
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") fn();
-      const next = { ArrowDown: li.nextElementSibling, ArrowUp: li.previousElementSibling }[e.key];
-      if (next) { e.preventDefault(); next.focus(); }
-    });
-    return li;
-  }
 
   async function suggest(input, i) {
     looking?.abort();
     const mine = (looking = new AbortController()), q = input.value.trim(), here = q === (stops[i]?.name || "");
-    const fixed = [tip("◎ My location", null, () => locate(i))];
+    const fixed = [option("◎ My location", null, () => locate(i))];
     if (!q || here) fixed.push(el("li", { class: "sub", text: "or type a place or address, or click the map" }));
-    const own = ctx.saved(here ? "" : q).map((s) => tip(`${s.icon} ${s.name}`, s.address === s.name ? null : s.address, () => set(i, { ...(s.placeId ? { placeId: s.placeId } : {}), lat: s.lat, lon: s.lon, name: s.name })));
+    const own = ctx.saved(here ? "" : q).map((s) => option(`${s.icon} ${s.name}`, s.address === s.name ? null : s.address, () => set(i, { ...(s.placeId ? { placeId: s.placeId } : {}), lat: s.lat, lon: s.lon, name: s.name })));
     tips.replaceChildren(...own, ...fixed);
     tips.hidden = false;
     if (!q || here) return;
     const at = pointOf(q);
-    if (at) { tips.replaceChildren(tip(at.name, "Point on the map", () => set(i, at))); return; }
+    if (at) { tips.replaceChildren(option(at.name, "Point on the map", () => set(i, at))); return; }
     let found = [], street = { results: [], likely: false };
     try { [found, street] = await Promise.all([search(q, mine.signal).then((r) => r.places), ctx.addresses?.geocode(q, 4, mine.signal).catch(() => street) ?? street]); } catch { return; }
     if (mine.signal.aborted) return;
-    const streets = street.results.slice(0, street.likely ? 4 : 1).map((a) => tip(a.name, a.detail, () => set(i, asStop(a))));
-    tips.replaceChildren(...own, ...(street.likely ? streets : []), ...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))), ...(street.likely ? [] : streets),
-      tip(`Search live for “${q}”`, null, () => live(q, i)), ...fixed);
+    const streets = street.results.slice(0, street.likely ? 4 : 1).map((a) => option(a.name, a.detail, () => set(i, asStop(a))));
+    tips.replaceChildren(...own, ...(street.likely ? streets : []), ...found.map((p) => option(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))), ...(street.likely ? [] : streets),
+      option(`Search live for “${q}”`, null, () => live(q, i)), ...fixed);
   }
 
   async function live(q, i) {
@@ -138,7 +129,7 @@ export function createDirections(ctx, config) {
     try {
       const { places } = await post("/places/search/live", { q, ...near() });
       if (active !== i) return;
-      tips.replaceChildren(...(places.length ? places.slice(0, 8).map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))) : [el("li", { class: "sub", text: "Nothing found." })]));
+      tips.replaceChildren(...(places.length ? places.slice(0, 8).map((p) => option(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))) : [el("li", { class: "sub", text: "Nothing found." })]));
     } catch (e) { tips.replaceChildren(el("li", { class: "sub", text: e.message })); }
   }
 
@@ -238,10 +229,11 @@ export function createDirections(ctx, config) {
   }
 
   // ---------------------------------------------------------------- the answer
-  function draw() {
+  const draw = () => redraw(root, fill);
+  function fill() {
     drawLines();
     tabs.replaceChildren(...config.modes.map((m) => {
-      const r = results[m], b = button("", "tab", () => { mode = m; chosen = results[m]?.best || 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode), "aria-label": MODES[m][0], title: MODES[m][0] });
+      const r = results[m], b = button("", "tab", () => { mode = m; chosen = results[m]?.best || 0; drawOptions(); draw(); fit(); }, { role: "radio", "aria-checked": String(m === mode), tabindex: m === mode ? "0" : "-1", title: MODES[m][0] });
       b.append(icon(MODES[m][2]), el("span", { text: r?.routes?.length ? long(r.routes[r.best || 0].duration) : r ? "–" : stops.every(Boolean) ? "…" : MODES[m][0] }));
       return b;
     }));
@@ -257,7 +249,7 @@ export function createDirections(ctx, config) {
     if (mode === "car" && t.traffic === "none") out.push(el("p", { class: "notice", text: "Times are without traffic. In busy hours it takes longer." }));
     if (r.routes.length > 1) {
       out.push(el("div", { class: "choices", role: "radiogroup", "aria-label": "Routes" }, ...r.routes.map((x, i) => {
-        const b = button("", "choice", () => choose(i), { role: "radio", "aria-checked": String(i === chosen) });
+        const b = button("", "choice", () => choose(i), { role: "radio", "aria-checked": String(i === chosen), tabindex: i === chosen ? "0" : "-1" });
         b.append(el("strong", { text: long(x.duration) }), ` ${far(x.distance)}`, el("span", { class: "sub", text: via(x) && "via " + via(x) }));
         return b;
       })));

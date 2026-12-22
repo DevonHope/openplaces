@@ -1,5 +1,4 @@
 // Bike lanes from OpenStreetMap, told apart by how separated from cars they are.
-const API = "/web/api/v1";
 const KINDS = [ // lowest first
   ["path", "Park path also open to bikes", "#65a30d", [2, 1.6], 0.6],
   ["shared", "Shared with cars (signed route, sharrows)", "#b45309", [0.2, 2], 1],
@@ -35,7 +34,7 @@ export default {
   async add(map, ctx) {
     legend = ctx.legend;
     if (!info) {
-      try { info = await ctx.get("/bike-lanes"); } catch { return; }
+      try { info = await ctx.get("/bike-lanes"); } catch (e) { legend.replaceChildren(ctx.el("div", { text: "Couldn't load: " + e.message })); return; }
     }
     drawLegend(ctx.el);
     if (map.getSource("bike-lanes")) return;

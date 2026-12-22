@@ -12,6 +12,7 @@ export function createShell({ at, again, moved }) {
   // ---------------------------------------------------------------- pages
   // size is how much of a small screen it takes.
   function show(name, to = "explore", size = "half") {
+    if (name !== page) turn++;
     page = name; place = to;
     for (const p of PAGES) $(p).hidden = p !== name;
     shell.dataset.page = name; shell.dataset.at = to;
@@ -23,14 +24,29 @@ export function createShell({ at, again, moved }) {
     snap(name !== "here" ? size : view() === "list" ? "full" : "peek");
     panel.scrollTop = 0;
     remember();
+    // The control that was used is gone with its page; go on from the new one's heading.
+    if (inPanel) requestAnimationFrame(() => {
+      const h = $(name).querySelector("h2") || $(name).querySelector("button");
+      if (document.activeElement !== document.body || !h) return;
+      if (h.tagName === "H2") h.tabIndex = -1;
+      h.focus({ preventScroll: true });
+    });
   }
+  let inPanel = false;
+  addEventListener("focusin", (e) => { inPanel = panel.contains(e.target); });
+
+  // For what is opened once an answer has arrived: tells whether the user is still waiting
+  // for it, or has opened something else since.
+  let turn = 0;
+  const begin = () => { const mine = ++turn; return () => mine === turn; };
 
   for (const b of nav) b.addEventListener("click", () => (b.dataset.to === place ? again(place) : at[b.dataset.to]()));
 
   // ---------------------------------------------------------------- back
   // Anything but the start of Explore is one step into the browser's history; its Back
   // button does what the arrow on the page does.
-  let deep = false, leaving = false;
+  let deep = false, leaving = !!history.state?.deep; // left over from before a reload
+  if (leaving) history.back();
   function remember() {
     if (page !== "here" && !deep) { deep = true; history.pushState({ deep: true }, ""); }
     else if (page === "here" && deep) { deep = false; leaving = true; history.back(); }
@@ -45,9 +61,9 @@ export function createShell({ at, again, moved }) {
   });
 
   // ---------------------------------------------------------------- views
-  const views = small.matches ? ["map", "list"] : ["map", "split", "list"];
-  const view = () => { const v = localStorage.getItem("view"); return views.includes(v) ? v : small.matches ? "map" : "split"; };
-  let viewMark = () => {};
+  const views = () => (small.matches ? ["map", "list"] : ["map", "split", "list"]);
+  const view = () => { const v = localStorage.getItem("view"); return views().includes(v) ? v : small.matches ? "map" : "split"; };
+  let viewMark = () => {}, layoutChanged = () => {};
   function setView(v) {
     localStorage.setItem("view", v);
     shell.dataset.view = v;
@@ -55,7 +71,11 @@ export function createShell({ at, again, moved }) {
     if (page === "here") snap(v === "list" ? "full" : "peek");
     moved();
   }
-  small.addEventListener("change", () => location.reload()); // another layout; the map's place is in the address
+  small.addEventListener("change", () => {
+    shell.dataset.view = view();
+    layoutChanged();
+    snap(page !== "here" ? "half" : view() === "list" ? "full" : "peek");
+  });
   shell.dataset.view = view();
 
   // ---------------------------------------------------------------- the sheet
@@ -91,11 +111,12 @@ export function createShell({ at, again, moved }) {
   });
 
   return {
-    show, snap, setView, view, views, small: () => small.matches,
+    show, begin, setView, view, views, small: () => small.matches,
     get page() { return page; },
     get place() { return place; },
     set back(f) { back = f; },
     onView(f) { viewMark = f; },
+    onLayout(f) { layoutChanged = f; }, // the window became wide or narrow
     // How much of the map lies under something, in pixels.
     covered: () => ({ top: small.matches ? $("finder").offsetHeight : 0, bottom: small.matches ? Math.min(tall(sheet.dataset.snap), tall("half")) : 0, left: !small.matches && view() === "map" ? 416 : 0 }),
   };

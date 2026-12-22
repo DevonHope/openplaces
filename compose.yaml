@@ -28,7 +28,10 @@ services:
       - TZ=${TZ:-UTC}
       - PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL in .env}
       - AUTH_PROXY=openplaces-auth
+      - AUTH_USER_HEADER=${AUTH_USER_HEADER:-}
+      - AUTH_GROUPS_HEADER=${AUTH_GROUPS_HEADER:-}
       - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
+      - MAP_ATTRIBUTION=${MAP_ATTRIBUTION:-}
       - TERRAIN_TILES=${TERRAIN_TILES:-}
       - SATELLITE_TILES=${SATELLITE_TILES:-}
       - DEFAULT_CENTER=${DEFAULT_CENTER:-}
@@ -204,7 +207,11 @@ services:
     volumes:
       - *trips-data
       - *trips-scripts
-      - ${DATA_PATH:-./data}/transit:/transit:ro
+      - type: bind
+        source: ${DATA_PATH:-./data}/transit
+        target: /transit
+        read_only: true
+        bind: { create_host_path: false }
     read_only: true
     security_opt:
       - no-new-privileges:true

@@ -4,7 +4,7 @@
 #   docker build -f server/Dockerfile -t openplaces .
 
 # ---- browser libraries, pinned by package-lock.json integrity hashes
-FROM node:22-alpine AS webdeps
+FROM --platform=$BUILDPLATFORM node:22-alpine AS webdeps
 WORKDIR /w
 COPY server/webdeps/package.json server/webdeps/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \
@@ -13,13 +13,14 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
  && cp LICENSE.txt /vendor/maplibre-gl.LICENSE.txt
 
 # ---- server
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 COPY --from=webdeps /vendor/ internal/web/static/vendor/
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/openplaces ./cmd/openplaces
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/openplaces ./cmd/openplaces
 
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.title="OpenPlaces" \

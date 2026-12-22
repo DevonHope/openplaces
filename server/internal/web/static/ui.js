@@ -36,11 +36,30 @@ export function iconButton(name, label, act) {
 // A row of a list: a round picture (an icon's name, or an emoji), a name, and lines under it.
 export function row(picture, name, lines, open, cls = "") {
   const face = el("span", { class: "avatar", "aria-hidden": "true" }, /^[a-z0-9_-]+$/.test(picture) ? icon(picture) : picture);
-  const li = el("li", { class: "row " + cls, tabindex: "0" }, face,
-    el("div", { class: "text" }, typeof name === "string" ? el("div", { class: "name", text: name }) : name, ...lines.filter(Boolean).map((l) => (typeof l === "string" ? el("div", { class: "sub", text: l }) : l))));
-  li.addEventListener("click", open);
-  li.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === li) open(); });
+  const li = el("li", { class: "row " + cls }, face,
+    el("div", { class: "text" }, el("button", { type: "button", class: "name" }, ...[name].flat()), ...lines.filter(Boolean).map((l) => (typeof l === "string" ? el("div", { class: "sub", text: l }) : l))));
+  li.addEventListener("click", open); // the button's clicks come here too
   return li;
+}
+
+// One of the suggestions under a field.
+export function option(name, detail, act) {
+  const li = el("li", { tabindex: "0", role: "option" }, el("div", { class: "name", text: name }), detail ? el("div", { class: "sub", text: detail }) : null);
+  li.addEventListener("click", act);
+  li.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); }
+    const next = { ArrowDown: li.nextElementSibling, ArrowUp: li.previousElementSibling }[e.key];
+    if (next) { e.preventDefault(); next.focus(); }
+  });
+  return li;
+}
+
+// Draws the inside of root again without losing the keyboard's place: the control that
+// stands where the focused one stood gets the focus.
+export function redraw(root, draw) {
+  const all = () => [...root.querySelectorAll("button, a, input, select, textarea, summary, [tabindex]")], i = all().indexOf(document.activeElement);
+  draw();
+  if (i >= 0 && !root.contains(document.activeElement)) all()[i]?.focus({ preventScroll: true });
 }
 
 // Buttons of which one is chosen. choices: [value, label, icon].
@@ -48,7 +67,7 @@ export function segments(label, choices, now, choose) {
   const box = el("div", { class: "segments", role: "radiogroup", "aria-label": label });
   const mark = (v) => { for (const b of box.children) { const on = b.dataset.value === v; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; } };
   for (const [value, text, name] of choices) {
-    const b = el("button", { type: "button", role: "radio" }, name ? icon(name) : null, el("span", { text }));
+    const b = el("button", { type: "button", role: "radio" }, icon("check"), name ? icon(name) : null, el("span", { text }));
     b.dataset.value = value;
     b.addEventListener("click", () => { mark(value); choose(value); });
     box.append(b);

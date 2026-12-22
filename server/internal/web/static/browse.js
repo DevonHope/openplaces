@@ -1,5 +1,5 @@
 // The places of the visible map as a list, with a filter and an order.
-import { button, el, row, segments } from "/static/ui.js";
+import { button, el, redraw, row, segments } from "/static/ui.js";
 
 const FACE = { food: "restaurant", shop: "shopping_bag", health: "medical_services", nature: "park", culture: "museum", travel: "train", public: "account_balance", other: "location_on" };
 const ORDER = { known: "Best known", rated: "Highest rated", near: "Nearest" };
@@ -22,8 +22,10 @@ export function createBrowse(ctx) {
   const far = (m) => (m < 995 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 9950 ? 1 : 0)} km`);
 
   const kinds = el("div", { class: "sub", role: "status" }), list = el("ol", { class: "rows" }), rest = button("Show more", "tonal", null, () => { shown += PAGE; draw(); });
-  const views = segments("View", [["map", "Map", "map"], ["split", "Split", "view_sidebar"], ["list", "List", "list"]].filter(([v]) => ctx.shell.views.includes(v)), ctx.shell.view(), (v) => ctx.shell.setView(v));
+  const choices = () => segments("View", [["map", "Map", "map"], ["split", "Split", "view_sidebar"], ["list", "List", "list"]].filter(([v]) => ctx.shell.views().includes(v)), ctx.shell.view(), (v) => ctx.shell.setView(v));
+  let views = choices();
   ctx.shell.onView((v) => views.mark(v));
+  ctx.shell.onLayout(() => { const next = choices(); views.replaceWith(next); views = next; });
   const pick = el("select", { "aria-label": "Order" }, ...Object.entries(ORDER).map(([value, text]) => el("option", { value, text })));
   pick.value = order;
   pick.addEventListener("change", () => { order = pick.value; localStorage.setItem("order", order); shown = PAGE; draw(); });
@@ -33,7 +35,8 @@ export function createBrowse(ctx) {
 
   const fits = (p) => !good || p.rating >= 4;
 
-  function draw() {
+  const draw = () => redraw(root, fill);
+  function fill() {
     const all = places.filter(fits), at = ctx.middle();
     if (order === "rated") all.sort((a, b) => score(b) - score(a));
     if (order === "near") all.sort((a, b) => metres(at, a) - metres(at, b));
@@ -53,7 +56,8 @@ export function createBrowse(ctx) {
 
   return {
     item, fits,
-    set(ps, truncated) { places = ps; more = truncated; shown = PAGE; draw(); },
+    // same: the same view with news in it
+    set(ps, truncated, same) { places = ps; more = truncated; if (!same) shown = PAGE; draw(); },
     draw,
   };
 }

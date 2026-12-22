@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prepares the trip planner's data from the timetables, roads and choices that
 # "openplaces transit" put into the data folder. Run it with
-#   docker compose run --rm openplaces-trips-build
+#   docker compose exec openplaces-trips-build /scripts/build.sh
 # It works beside the running planner, which switches over by itself when a new set is
 # ready, and does nothing when neither timetables nor roads have changed. It needs no network.
 #   -f  build even so
@@ -47,7 +47,7 @@ if ! nice -n 19 /motis import -c config.yml -d set/data > log 2>&1; then
 fi
 [ -s set/data/tt.bin ] || fail "the import made no timetable"
 rm -rf set/data/logs
-sync
+sync -f set/data/tt.bin # only this disk: a bare sync waits for every disk of the host
 name=$(date -u +%Y%m%dT%H%M%S)
 size=$(du -sm set | cut -f1)
 mv set $root/sets/$name

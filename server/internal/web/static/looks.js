@@ -2,7 +2,7 @@
 import { arrows, el, icon } from "/static/ui.js";
 
 export function createLooks(list) {
-  let map = null, now = null;
+  let map = null, now = null, ready = false, last = null; // ready: the style is there; last: the one that was before
   const chosen = () => { const c = localStorage.getItem("look"); return list.some((l) => l.id === c) ? c : "auto"; };
   const automatic = () => (globalThis.appearance.get().mode === "dark" && list.find((l) => l.id === "dark")) || list[0];
   const wanted = () => list.find((l) => l.id === chosen()) || automatic();
@@ -10,18 +10,31 @@ export function createLooks(list) {
   function change() {
     const next = wanted();
     if (next === now) return;
-    now = next;
+    now = next; ready = false; trouble.textContent = "";
     map?.setStyle(now.styleUrl, { diff: false }); // style.load follows, where everything of ours is added again
   }
   addEventListener("appearance", change);
+  const trouble = el("p", { class: "sub", role: "status" });
+  let mark = () => {};
   const credit = (text) => el("i", { text }).innerHTML;
 
   return {
     get now() { return now; },
+    get ready() { return ready; },
     use(m) { map = m; },
+    // Goes back to the look that worked, if there was one.
+    undo() {
+      if (!last || last === now) return false;
+      const failed = now.name;
+      localStorage.setItem("look", last.id);
+      mark(); change();
+      trouble.textContent = `Couldn't load “${failed}”.`;
+      return true;
+    },
 
     // Lays relief or imagery into a freshly loaded style. names: its lowest layer of names.
     dress(names) {
+      ready = true; last = now;
       const layers = map.getStyle().layers;
       if (now.relief) {
         const r = now.relief;
@@ -43,7 +56,7 @@ export function createLooks(list) {
     // The pictures to choose from.
     picker() {
       const box = el("div", { class: "looks", role: "radiogroup", "aria-label": "Look of the map" });
-      const mark = () => { for (const b of box.children) { const on = b.dataset.look === chosen(); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; } };
+      mark = () => { for (const b of box.children) { const on = b.dataset.look === chosen(); b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; } };
       for (const l of [{ id: "auto", name: "Automatic" }, ...list]) {
         const b = el("button", { type: "button", role: "radio" }, el("span", { class: "swatch look-" + l.id }, icon("check")), el("span", { text: l.name }));
         b.dataset.look = l.id;
@@ -52,7 +65,7 @@ export function createLooks(list) {
       }
       box.addEventListener("keydown", (e) => arrows(box, e));
       mark();
-      return box;
+      return el("div", {}, box, trouble);
     },
   };
 }

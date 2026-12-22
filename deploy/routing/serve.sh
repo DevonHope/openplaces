@@ -34,7 +34,7 @@ start() { # graph folder, port
 while :; do
   graph=$(newest)
   if [[ -z $graph ]]; then
-    [[ -n ${told:-} ]] || echo "No road data yet. Run: docker compose run --rm openplaces-routing-build"
+    [[ -n ${told:-} ]] || echo "No road data yet. Run: docker compose exec openplaces-routing-build /scripts/build.sh"
     told=1
   elif [[ $graph != "$active" ]]; then
     next=$(( port == 8002 ? 8003 : 8002 ))

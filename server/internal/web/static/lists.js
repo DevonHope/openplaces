@@ -1,7 +1,7 @@
 // The user's own lists of places: where they live and work, want to go, have been, and
 // lists of their making. Only they can see them. The server sends word of a change made
 // elsewhere; nothing here runs on a timer.
-import { button as iconed, icon, row as uiRow } from "/static/ui.js";
+import { button as iconed, icon, option, redraw, row as uiRow } from "/static/ui.js";
 
 const ICONS = ["⭐", "❤️", "🍽️", "☕", "🍺", "🛍️", "🎁", "🏖️", "🌳", "🥾", "🎬", "🎵", "🏛️", "✈️", "🧳", "👪", "🐶", "🏥", "🔧", "📌"];
 const WORDS = { home: ["home", "homes", "house"], work: ["work", "works", "workplace", "workplaces", "work places", "office"] };
@@ -109,7 +109,9 @@ export const lists = (() => {
     const add = (l) => ctx.send("POST", `/lists/${l.id}/items`, t.placeId ? { placeId: t.placeId } : { lat: t.lat, lon: t.lon, address: t.address, name: t.name });
     let editing = 0;
 
-    function draw() {
+    const making = listForm("New list", "", ICONS[0], async (l, clear) => { if (await attempt(status, async () => add(await ctx.send("POST", "/lists", l)))) { clear(); draw(); } });
+    const draw = () => redraw(section, fill);
+    function fill() {
       const mine = at(t);
       press.replaceChildren(icon(mine.length ? "bookmark-fill" : "bookmark"), el("span", { text: mine.length ? "Saved" : "Save" }));
       press.setAttribute("aria-expanded", String(!choose.hidden));
@@ -130,12 +132,12 @@ export const lists = (() => {
           if (!(await attempt(status, () => (has ? ctx.send("DELETE", "/list-items/" + has[1].id) : add(l))))) draw();
         });
         return el("label", {}, box, ` ${l.icon} ${l.name}`);
-      }), listForm("New list", "", ICONS[0], async (l, clear) => { if (await attempt(status, async () => add(await ctx.send("POST", "/lists", l)))) { clear(); draw(); } }));
+      }), making);
       if (!all) choose.replaceChildren(el("p", { class: "sub", text: trouble || "Loading…" }));
     }
     const changed = () => {
       if (!section.isConnected) { heard.splice(heard.indexOf(changed), 1); return; }
-      if (!section.querySelector("form.edit") && !choose.querySelector("input[type=text]")?.value) draw();
+      if (!section.querySelector("form.edit")) draw();
     };
     queueMicrotask(() => heard.push(changed));
     draw();
@@ -175,7 +177,7 @@ export const lists = (() => {
     function draw(forced) {
       if (!forced && root.querySelector("form.edit")) return; // don't throw away what is being written
       const l = all?.find((x) => x.id === id);
-      root.replaceChildren(...(!all ? [el("h2", { text: "Saved" }), el("p", { class: "sub", text: trouble || "Loading…" })] : l ? one(l) : overview()));
+      redraw(root, () => root.replaceChildren(...(!all ? [el("h2", { text: "Saved" }), el("p", { class: "sub", text: trouble || "Loading…" })] : l ? one(l) : overview())));
     }
     draw();
     ctx.panel([root], () => { view = null; }, id ? { text: "Saved", go: () => show(), at: "saved", size: "full" } : { start: "saved" });
@@ -186,15 +188,10 @@ export const lists = (() => {
   // A field on a list that finds addresses and places to put on it.
   function adder(l, status) {
     const { el } = ctx, input = el("input", { type: "text", maxlength: "200", autocomplete: "off", placeholder: l.kind === "home" || l.kind === "work" ? "Add an address" : "Add a place or address", "aria-label": "Add to this list" });
-    const tips = el("ul", { class: "tips", hidden: "" }), box = el("div", { class: "adder" }, input, tips);
+    const tips = el("ul", { class: "tips", role: "listbox", "aria-label": "Suggestions", hidden: "" }), box = el("div", { class: "adder" }, input, tips);
     let typing = 0, asking = null;
     const put = (body) => { asking?.abort(); tips.hidden = true; input.value = ""; attempt(status, () => ctx.send("POST", `/lists/${l.id}/items`, body)); };
-    const tip = (name, detail, body) => {
-      const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: name }), detail ? el("div", { class: "sub", text: detail }) : null);
-      li.addEventListener("click", () => put(body));
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") put(body); });
-      return li;
-    };
+    const tip = (name, detail, body) => option(name, detail, () => put(body));
     async function look() {
       asking?.abort();
       const q = input.value.trim(), mine = (asking = new AbortController());

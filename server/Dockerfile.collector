@@ -1,12 +1,13 @@
 # syntax=docker/dockerfile:1
 # OpenPlaces collector: google-maps-scraper plus the small worker that runs it.
 # Build from the repo root: docker build -f server/Dockerfile.collector -t openplaces-collector .
-FROM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/openplaces ./cmd/openplaces
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/openplaces ./cmd/openplaces
 
 FROM gosom/google-maps-scraper:v1.32.0
 COPY --from=build /out/openplaces /usr/local/bin/openplaces

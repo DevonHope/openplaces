@@ -1,4 +1,6 @@
 // Shows how the jobs are getting on without a reload, and without touching the key field.
+import { createStream } from "/static/stream.js";
+
 let busy = false, again = false;
 async function renew() {
   if (busy) { again = true; return; }
@@ -16,8 +18,9 @@ async function renew() {
   } finally { busy = false; }
   if (again) { again = false; renew(); }
 }
-const es = new EventSource("/web/api/v1/events");
+const news = createStream("/web/api/v1/events");
 let lost = false;
-es.addEventListener("jobs", renew);
-es.addEventListener("error", () => (lost = true));
-es.addEventListener("open", () => { if (lost) renew(); lost = false; });
+news.on("jobs", renew);
+news.on("error", () => (lost = true));
+news.on("open", () => { if (lost) renew(); lost = false; });
+news.start();

@@ -1,6 +1,8 @@
 // Meshtastic nodes: who publishes a position on the public mesh network.
 // Diamonds are clients, hexagons are routers and repeaters; the colour (and for the
 // oldest, a hollow marker) says how long ago a node was heard.
+import { row } from "/static/ui.js";
+
 const ID = "meshtastic";
 const NODES = ID + "-nodes", LINKS = ID + "-links", AREA = ID + "-area", SPOT = ID + "-spot";
 const SOURCE = "https://meshmap.net/";
@@ -13,7 +15,7 @@ const STATES = {
 const ALL_ZOOM = 12;  // from here on every spot has a marker
 const SPACING = 30;   // pixels between markers below that
 
-let ctx, map, note, on = false, watching = false, loading = null, opening = null;
+let ctx, map, on = false, watching = false, loading = null, opening = null;
 let spots = [];       // nodes grouped by position: rounded positions often coincide
 let selected = null;  // the node in the side panel
 
@@ -54,10 +56,8 @@ function add(m, c) {
       "text-field": ["step", ["zoom"], "", 10, ["get", "short"], 14, ["get", "long"]], "text-font": ctx.font, "text-size": 11, "text-optional": true,
       "text-anchor": "top", "text-offset": [0, 0.9], "text-max-width": 9, "symbol-sort-key": ["-", 0, ["get", "rank"]] },
     paint: ctx.ink("#4c1d95") });
-  if (!watching) { // the listeners and the note outlive a change of base style
+  if (!watching) { // the listeners outlive a change of base style
     watching = true;
-    note = ctx.el("p", { class: "hint", role: "status" });
-    document.getElementById("layers").after(note);
     map.on("moveend", () => { if (on) load(); });
     map.on("click", NODES, clicked);
     map.on("mouseenter", NODES, () => (map.getCanvasContainer().style.cursor = "pointer"));
@@ -66,12 +66,14 @@ function add(m, c) {
   drawSelected();
 }
 
+const say = (text) => { ctx.legend.textContent = text; ctx.legend.hidden = !text; };
+
 function show(m, visible) {
   on = visible;
   for (const id of [AREA, LINKS, SPOT, NODES]) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
   if (on) { draw(); load(); return; }
   loading?.abort(); opening?.abort();
-  spots = []; selected = null; note.textContent = "";
+  spots = []; selected = null; say("");
   draw(); drawSelected();
 }
 
@@ -91,11 +93,11 @@ async function load() {
       bySpot.get(key).push(n);
     }
     spots = [...bySpot.values()];
-    note.textContent = "";
+    say("");
     draw();
   } catch (e) {
     // Keep what is on the map; the next move tries again.
-    if (e.name !== "AbortError") note.textContent = "Couldn't load mesh nodes: " + e.message;
+    if (e.name !== "AbortError") say("Couldn't load mesh nodes: " + e.message);
   }
 }
 
@@ -136,14 +138,7 @@ const metres = (m) => (m >= 1000 ? (m / 1000).toFixed(1) + " km" : m + " m");
 
 // Rows that open a node when chosen.
 function list(nodes, sub) {
-  const { el } = ctx, ol = el("ol", { class: "results" });
-  for (const n of nodes) {
-    const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: n.name }), el("div", { class: "sub", text: sub(n) }));
-    li.addEventListener("click", () => open(n.id));
-    li.addEventListener("keydown", (e) => { if (e.key === "Enter") open(n.id); });
-    ol.append(li);
-  }
-  return ol;
+  return ctx.el("ol", { class: "rows" }, ...nodes.map((n) => row("share", n.name, [sub(n)], () => open(n.id))));
 }
 
 function choose(nodes) {
@@ -155,30 +150,30 @@ function choose(nodes) {
 
 async function open(id) {
   opening?.abort();
-  const mine = (opening = new AbortController());
+  const mine = (opening = new AbortController()), wanted = ctx.begin();
   const { el, link, panel, get } = ctx;
   let n;
   try { n = await get("/meshtastic/nodes/" + id, mine.signal); } catch (e) {
-    if (e.name !== "AbortError") panel([el("h2", { text: "Mesh node" }), el("p", { class: "sub", text: e.message })]);
+    if (e.name !== "AbortError" && wanted()) panel([el("h2", { text: "Mesh node" }), el("p", { class: "sub", text: e.message })]);
     return;
   }
-  if (!on || mine.signal.aborted) return;
+  if (!on || mine.signal.aborted || !wanted()) return;
 
   const table = el("table");
-  const row = (name, value) => { if (value) table.append(el("tr", {}, el("td", { class: "sub", text: name }), el("td", { text: value }))); };
+  const fact = (name, value) => { if (value) table.append(el("tr", {}, el("td", { class: "sub", text: name }), el("td", { text: value }))); };
   const volts = n.voltage ? `${n.voltage.toFixed(2)} V` : null;
-  row("Last heard", ago(n.lastHeard));
-  row("Role", words(n.role));
-  row("Hardware", n.hardware && n.hardware.replaceAll("_", " "));
-  row("Power", [n.externalPower ? "Plugged in" : n.batteryLevel ? `${n.batteryLevel}%` : null, volts].filter(Boolean).join(" · "));
-  row("Altitude", n.altitude && `${n.altitude} m`);
-  row("Region", n.region && n.region.replaceAll("_", " "));
-  row("Modem preset", n.modemPreset && words(n.modemPreset));
-  row("Channel", n.channels.join(", "));
-  row("Firmware", n.firmware);
-  row("Running for", n.uptimeSeconds && duration(n.uptimeSeconds));
-  row("Nodes nearby", n.onlineLocalNodes && String(n.onlineLocalNodes));
-  row("Node id", "!" + n.id);
+  fact("Last heard", ago(n.lastHeard));
+  fact("Role", words(n.role));
+  fact("Hardware", n.hardware && n.hardware.replaceAll("_", " "));
+  fact("Power", [n.externalPower ? "Plugged in" : n.batteryLevel ? `${n.batteryLevel}%` : null, volts].filter(Boolean).join(" · "));
+  fact("Altitude", n.altitude && `${n.altitude} m`);
+  fact("Region", n.region && n.region.replaceAll("_", " "));
+  fact("Modem preset", n.modemPreset && words(n.modemPreset));
+  fact("Channel", n.channels.join(", "));
+  fact("Firmware", n.firmware);
+  fact("Running for", n.uptimeSeconds && duration(n.uptimeSeconds));
+  fact("Nodes nearby", n.onlineLocalNodes && String(n.onlineLocalNodes));
+  fact("Node id", "!" + n.id);
   const out = [el("h2", { text: n.name }), el("div", { class: "sub", text: `${n.shortName} · Meshtastic ${n.kind === "router" ? "router" : "node"} · ${n.status} (${STATES[n.status][1]})` }),
     el("section", {}, table),
     el("section", {}, el("h3", { text: "Position" }), el("p", { class: "sub", text: `Rounded on purpose: the node is somewhere in or near the shaded circle, within about ${metres(n.precisionMeters)} of the marker.` }))];
