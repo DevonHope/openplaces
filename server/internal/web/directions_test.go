@@ -115,7 +115,8 @@ func TestTrafficTiles(t *testing.T) {
 	if w := get("10/500/300"); w.Code != 404 {
 		t.Error("without a key:", w.Code)
 	}
-	s.colours = newTrafficColours(Config{HereKey: key, HereTiles: 3})
+	s.colours = newTrafficColours(Config{HereTiles: 3})
+	s.colours.use(key)
 	s.colours.address = here.URL
 	w := get("10/500/300?at=5")
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "private, max-age=90" || w.Header().Get("Content-Type") != "image/png" {

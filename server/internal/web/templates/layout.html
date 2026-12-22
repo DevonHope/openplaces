@@ -15,6 +15,7 @@
   <nav>
     <a href="/">Get the app</a>
     <a href="/map">Map</a>
+    {{if .Admin}}<a href="/admin">Admin</a>{{end}}
   </nav>
   <span class="who" title="Signed in">{{.User}}</span>
 </header>

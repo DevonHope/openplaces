@@ -247,10 +247,10 @@ func (s *Store) AddBacklog(ctx context.Context, tasks []Task) error {
 	return tx.Commit()
 }
 
-// NextRegion is the unfinished region to work on: users' own first, then the backlog,
-// then background regions; oldest first.
-func (s *Store) NextRegion(ctx context.Context) (*Region, error) {
-	rs, err := s.regions(ctx, `WHERE status<>'done' ORDER BY background, user<>?, id LIMIT 1`, backlogUser)
+// NextRegion is the unfinished region to work on: users' own first, oldest first. After them
+// the backlog and the background regions take turns.
+func (s *Store) NextRegion(ctx context.Context, backlog bool) (*Region, error) {
+	rs, err := s.regions(ctx, `WHERE status<>'done' ORDER BY background, (user=?)<>?, id LIMIT 1`, backlogUser, backlog)
 	if err != nil || len(rs) == 0 {
 		return nil, err
 	}

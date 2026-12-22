@@ -88,7 +88,7 @@ func prepareTrips(ctx context.Context, k *transit.Keeper) error {
 	}
 	changed, err := trips.WriteInput(dir, roads, all, time.Now())
 	if err == nil && changed {
-		k.Log("trip planner: there is something new; run docker compose run --rm openplaces-trips-build")
+		k.Log("trip planner: there is something new; its build follows by itself")
 	}
 	return err
 }

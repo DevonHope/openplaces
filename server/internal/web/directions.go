@@ -46,7 +46,7 @@ func (s *Server) directionConfig(ctx context.Context, prefix string, out map[str
 	if s.closed.Enabled() {
 		out["closures"] = map[string]any{"credits": s.closed.Credits()}
 	}
-	if s.colours != nil {
+	if s.colours.key.Load() != nil {
 		out["trafficColors"] = map[string]any{"tiles": prefix + "/traffic-colors/{z}/{x}/{y}", "tileSize": 512, "minZoom": trafficMinZoom, "maxZoom": trafficMaxZoom,
 			"attribution": fmt.Sprintf("Traffic © %d HERE", time.Now().UTC().Year()), "terms": "https://legal.here.com/terms/general-content-supplier-terms-and-notices"}
 	}

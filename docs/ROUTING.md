@@ -22,24 +22,21 @@ reach it. Its log has no addresses or places in it, and no trip is stored.
    Several addresses, separated by spaces, are joined; routes cross their borders.
    [Geofabrik](https://download.geofabrik.de) has countries and provinces,
    [BBBike](https://download.bbbike.org/osm/bbbike/) cities.
-2. Make the folder, build the road data, start:
+2. Make the folder and start:
 
    ```bash
    mkdir -p data/routing                               # in DATA_PATH, owned by PUID
-   docker compose run --rm openplaces-routing-build
    docker compose up -d
    ```
 
-3. Renew it monthly from cron. This does nothing when the extract hasn't changed:
-
-   ```bash
-   docker compose run --rm -T openplaces-routing-build
-   ```
+   `openplaces-routing-build` builds the road data and directions appear when it is done. After that it
+   looks for new data once a month, when `ROUTING_EXTRACTS` changes, and when an admin asks for it on the
+   *Admin* page, which also shows how it went.
 
 The new data is built beside the old. The router starts on it next to the running one, and only
 then does the server switch over, so no request fails. If a new set is less than half as
-large as the last, or doesn't start, the old one stays. To build in any case, add
-`/scripts/build.sh -f` to the command.
+large as the last, or doesn't start, the old one stays. To build in any case:
+`docker compose exec openplaces-routing-build /scripts/build.sh -f`.
 
 | | A city of 3 million | A province with a 1 GB extract |
 |---|---|---|
@@ -76,22 +73,19 @@ port, and only the OpenPlaces server can reach it. It logs errors only, never tr
    COMPOSE_PROFILES=routing,trips
    TRIPS_EXTRACT=https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf
    ```
-2. Make the folder, let the server fetch the roads and write down the timetables, build, start:
+2. Make the folder, start, and let the server fetch the roads and write down the timetables:
 
    ```bash
    mkdir -p data/trips                                 # in DATA_PATH, owned by PUID
    docker compose up -d
    docker compose exec openplaces openplaces transit refresh
-   docker compose run --rm openplaces-trips-build
    ```
-3. Daily, from cron. The build does nothing when neither timetables nor roads have changed:
 
-   ```bash
-   docker compose exec -T openplaces openplaces transit refresh; docker compose run --rm -T openplaces-trips-build
-   ```
+   `openplaces-trips-build` prepares the planner's data a minute later, and again whenever timetables or
+   roads change. The server looks for new timetables every night.
 
 New data is built beside the old, and the planner starts on it before the old one stops, so no request fails. A set that doesn't start is put
-aside. Roads are renewed once a month. `/scripts/build.sh -f` at the end of the build command builds in any case.
+aside. Roads are renewed once a month. To build in any case: `docker compose exec openplaces-trips-build /scripts/build.sh -f`.
 
 | | Nine timetables (12 million stop times), roads of a 1 GB province |
 |---|---|
@@ -156,7 +150,7 @@ picture: directions don't use it.
 1. Sign up for the free Base Plan at [platform.here.com](https://platform.here.com) (*Get started for free*).
 2. In the launcher open **Access Manager**, then **Apps** and **Register new app**. On its **Credentials** tab choose
    **API Keys** and **Create API key**.
-3. Put the key into `.env` and restart: `HERE_API_KEY=…`, then `docker compose up -d`.
+3. Enter it on the *Admin* page (for members of `ADMIN_GROUPS`). The server tries it before saving.
 
 **Cost.** 30,000 pictures a month are free, then about €0.10 per 1,000. The server counts, and stops
 at `HERE_TILES_PER_MONTH` (29,000). A full screen is some 6 pictures, and moving the map loads new ones: about
@@ -167,4 +161,4 @@ with credit. One request may not serve several people, so the server passes pict
 none; a browser may keep one as long as HERE's headers allow. TomTom was not chosen: its terms
 limit the licence to apps with asset management, and exclude turn-by-turn navigation.
 
-The key stays on the server, and HERE sees the server's address, not your users'.
+The key stays on the server, in its database, so keep backups of that private. HERE sees the server's address, not your users'.

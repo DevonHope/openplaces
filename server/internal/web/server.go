@@ -24,6 +24,7 @@ import (
 
 	"openplaces/internal/closures"
 	"openplaces/internal/collect"
+	"openplaces/internal/jobs"
 	"openplaces/internal/meshtastic"
 	"openplaces/internal/mobility"
 	"openplaces/internal/routing"
@@ -51,7 +52,6 @@ type Config struct {
 	MediaFileMax, MediaUserMax, MediaTotalMax int64
 	// Directions and traffic.
 	ClosureFeeds []closures.Feed
-	HereKey      string
 	HereTiles    int // per month
 }
 
@@ -129,6 +129,7 @@ type Server struct {
 	closed  *closures.Service
 	trips   *limiter // directions, per user
 	colours *trafficColours
+	jobs    *jobs.Keeper
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -139,8 +140,15 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	router := routing.New(filepath.Join(cfg.DataDir, "routing"), routerHost)
 	timetables := transit.New(st, filepath.Join(cfg.DataDir, "transit"))
 	planner := trips.New(filepath.Join(cfg.DataDir, "trips"), plannerHost, timetables)
-	return &Server{router: router, planner: planner, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
-		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
+	out := &Server{router: router, planner: planner, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}
+	key, err := st.Setting(context.Background(), hereSetting)
+	if err != nil {
+		return nil, err
+	}
+	out.colours.use(key)
+	out.jobs, err = jobs.New(st, cfg.DataDir, func() { col.Publish(collect.Event{Name: "jobs", Data: struct{}{}}, "") })
+	return out, err
 }
 
 func (s *Server) Handler() http.Handler {
@@ -185,6 +193,7 @@ func (s *Server) Handler() http.Handler {
 	// Portal.
 	mux.Handle("GET /{$}", s.sessionAuth(s.pageHome))
 	mux.Handle("GET /map", s.sessionAuth(s.pageMap))
+	s.adminRoutes(mux)
 	mux.Handle("POST /tokens", s.sessionAuth(s.sameOrigin(s.createToken)))
 	mux.Handle("POST /tokens/{id}/revoke", s.sessionAuth(s.sameOrigin(s.revokeToken)))
 	mux.Handle("GET /download/openplaces.apk", s.sessionAuth(func(w http.ResponseWriter, r *http.Request, _ string) { s.serveAPK(w, r) }))

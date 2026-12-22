@@ -25,6 +25,7 @@ services:
       - ${DATA_PATH:-./data}:/data
       - collector-socket:/run/openplaces
     environment:
+      - TZ=${TZ:-UTC}
       - PUBLIC_URL=${PUBLIC_URL:?set PUBLIC_URL in .env}
       - AUTH_PROXY=openplaces-auth
       - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
@@ -36,7 +37,6 @@ services:
       - MEDIA_MAX_USER_MB=${MEDIA_MAX_USER_MB:-5000}
       - MEDIA_MAX_TOTAL_MB=${MEDIA_MAX_TOTAL_MB:-50000}
       - ROAD_CLOSURE_FEEDS=${ROAD_CLOSURE_FEEDS:-}
-      - HERE_API_KEY=${HERE_API_KEY:-}
       - HERE_TILES_PER_MONTH=${HERE_TILES_PER_MONTH:-29000}
       - TRIPS_EXTRACT=${TRIPS_EXTRACT:-${ROUTING_EXTRACTS:-}}
     networks: [default, routing, trips]
@@ -131,14 +131,16 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
-  # Makes the router's road data, then ends. Run it by hand or monthly from cron:
-  #   docker compose run --rm openplaces-routing-build
-  # It gives way to everything else on the host: low share of the processor, and the first
+  # Makes the router's road data: the first time, monthly, and when an admin asks for it.
+  # Otherwise it sleeps. While it works it gives way to everything else on the host: low share of the processor, and the first
   # to be stopped when memory runs out.
   openplaces-routing-build:
     image: *valhalla
-    profiles: [routing-build]
-    command: [/scripts/build.sh]
+    container_name: openplaces-routing-build
+    profiles: [routing]
+    restart: unless-stopped
+    init: true
+    command: [/scripts/watch.sh]
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       - ROUTING_EXTRACTS=${ROUTING_EXTRACTS:-}
@@ -179,13 +181,14 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
-  # Prepares the planner's data, then ends. Run it after "openplaces transit" changed something,
-  # daily from cron:
-  #   docker compose run --rm openplaces-trips-build
+  # Prepares the planner's data whenever timetables or roads changed. Otherwise it sleeps.
   openplaces-trips-build:
     image: *motis
-    profiles: [trips-build]
-    command: [/scripts/build.sh]
+    container_name: openplaces-trips-build
+    profiles: [trips]
+    restart: unless-stopped
+    init: true
+    command: [/scripts/watch.sh]
     user: "${PUID:-1000}:${PGID:-1000}"
     network_mode: none
     mem_limit: ${TRIPS_BUILD_MEMORY:-6g}

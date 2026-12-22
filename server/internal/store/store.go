@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -84,12 +85,17 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// It holds keys and private notes, so only this server's user may read it.
+	if f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600); err == nil {
+		f.Chmod(0o600)
+		f.Close()
+	}
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 	s := &Store{db: db}
-	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateMobility, s.migrateUsage, s.migrateTransit} {
+	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateMobility, s.migrateUsage, s.migrateTransit, s.migrateSettings} {
 		if err := migrate(); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("create schema: %w", err)

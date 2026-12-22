@@ -36,3 +36,9 @@ func (s *Store) Use(ctx context.Context, service string, allowance int) (bool, e
 	}
 	return err == nil, err
 }
+
+// Used tells how many requests to a service were counted this month.
+func (s *Store) Used(ctx context.Context, service string) (n int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT coalesce(sum(used), 0) FROM service_usage WHERE service = ? AND month = ?`, service, time.Now().UTC().Format("2006-01")).Scan(&n)
+	return n, err
+}

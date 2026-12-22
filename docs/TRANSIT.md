@@ -31,13 +31,9 @@ Adding a feed again changes its options. `transit remove ID` deletes it. Feeds t
 
 ## Keep fresh
 
-Timetables end, some after two weeks. Run this from cron on the host, daily:
-
-```bash
-docker compose exec -T openplaces openplaces transit refresh
-```
-
-With the trip planner ([ROUTING.md](ROUTING.md#trips-by-public-transit)), run its build right after.
+Timetables end, some after two weeks, so the server looks for new ones every night at 5 (on the clock of `TZ`
+in `.env`). The *Admin* page shows how it went and can start it at once; so can
+`docker compose exec openplaces openplaces transit refresh`. The trip planner follows by itself.
 
 It asks each publisher at most once a day, and downloads only what changed. A feed that fails stays as it
 was, and the command ends with an error. When a publisher's file is gone, the Mobility

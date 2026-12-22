@@ -659,6 +659,7 @@ func (s *Server) Start(ctx context.Context) {
 	s.mob.Start(ctx)
 	s.closed.Start(ctx)
 	s.transit.Start(ctx)
+	s.jobs.Start(ctx)
 	go func() {
 		tick := time.NewTicker(time.Hour)
 		defer tick.Stop()

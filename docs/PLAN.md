@@ -60,7 +60,7 @@ back its output. It gets no database and no Docker access, just a socket on a sh
 3. **Regions** users picked, optionally opening every place for its reviews.
 4. **The backlog:** every area somebody looked at or searched in is remembered and finished
    when nothing above is waiting.
-5. **Background regions,** such as a whole city, with long pauses.
+5. **Background regions,** such as a whole city, in turns with the backlog, with long pauses.
 
 Areas are map tiles (zoom 13, about 3.5 km). Each of ~115 searches runs per tile, and one that
 comes back full is repeated on the tile's quarters, down to zoom 16. What was searched where is

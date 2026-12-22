@@ -1,12 +1,12 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"sync/atomic"
@@ -23,7 +23,7 @@ const (
 // the server. HERE's terms (14 November 2026) allow browsers to keep an answer as long as its
 // headers say, but one request may not serve several people, so nothing is kept here.
 type trafficColours struct {
-	key     string
+	key     atomic.Pointer[string] // nil without one
 	monthly int
 	address string
 	http    *http.Client
@@ -34,10 +34,6 @@ type trafficColours struct {
 var hereKey = regexp.MustCompile(`^[A-Za-z0-9_-]{20,100}$`)
 
 func trafficFromEnv(c *Config) error {
-	c.HereKey = os.Getenv("HERE_API_KEY")
-	if c.HereKey != "" && !hereKey.MatchString(c.HereKey) {
-		return errors.New("HERE_API_KEY doesn't look like a HERE API key")
-	}
 	n, err := strconv.Atoi(env("HERE_TILES_PER_MONTH", "29000"))
 	if err != nil || n < 0 {
 		return errors.New("HERE_TILES_PER_MONTH must be a number")
@@ -47,11 +43,40 @@ func trafficFromEnv(c *Config) error {
 }
 
 func newTrafficColours(c Config) *trafficColours {
-	if c.HereKey == "" {
-		return nil
-	}
-	return &trafficColours{key: c.HereKey, monthly: c.HereTiles, address: "https://traffic.maps.hereapi.com", users: newLimiter(5, 150),
+	return &trafficColours{monthly: c.HereTiles, address: "https://traffic.maps.hereapi.com", users: newLimiter(5, 150),
 		http: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+}
+
+// use takes a new key, or none when it is "".
+func (t *trafficColours) use(key string) {
+	if key == "" {
+		t.key.Store(nil)
+	} else {
+		t.key.Store(&key)
+	}
+}
+
+// try asks HERE for one picture, to see whether key works.
+func (t *trafficColours) try(ctx context.Context, key string) error {
+	if !hereKey.MatchString(key) {
+		return errors.New("that doesn't look like a HERE API key: they have about 43 letters, digits, - and _")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/v3/flow/mc/10/301/384/png8?size=512&style=explore.day&apiKey=%s", t.address, key), nil)
+	if err != nil {
+		return errors.New("bad request")
+	}
+	res, err := t.http.Do(req)
+	if err != nil {
+		return errors.New("HERE can't be reached right now, so the key was not saved") // err holds the key
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return errors.New("HERE refuses this key. A new one can take a few minutes to work")
+	}
+	return fmt.Errorf("HERE answered %d, so the key was not saved", res.StatusCode)
 }
 
 var maxAge = regexp.MustCompile(`(?:^|[\s,])max-age=(\d{1,6})(?:$|[\s,])`)
@@ -59,7 +84,8 @@ var noStore = regexp.MustCompile(`no-store|no-cache`)
 
 func (s *Server) apiTrafficTile(w http.ResponseWriter, r *http.Request, user string) {
 	t := s.colours
-	if t == nil {
+	key := t.key.Load()
+	if key == nil {
 		jsonError(w, http.StatusNotFound, "this server has no traffic colours")
 		return
 	}
@@ -91,7 +117,7 @@ func (s *Server) apiTrafficTile(w http.ResponseWriter, r *http.Request, user str
 		w.Header().Set("Cache-Control", "no-store")
 		jsonError(w, http.StatusBadGateway, "traffic can't be loaded right now")
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fmt.Sprintf("%s/v3/flow/mc/%d/%d/%d/png8?size=512&style=explore.day&apiKey=%s", t.address, z, x, y, t.key), nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, fmt.Sprintf("%s/v3/flow/mc/%d/%d/%d/png8?size=512&style=explore.day&apiKey=%s", t.address, z, x, y, *key), nil)
 	if err != nil {
 		fail("bad request")
 		return

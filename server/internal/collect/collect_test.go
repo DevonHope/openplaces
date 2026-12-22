@@ -286,3 +286,29 @@ func TestAreasLeftEarlyAndSearchedAreFinishedLater(t *testing.T) {
 		t.Fatal("searched again")
 	}
 }
+
+func TestBacklogAndCityTakeTurns(t *testing.T) {
+	ctx := context.Background()
+	c, f, st := setup(t, few)
+	far := store.BBox{MinLon: 1.001, MinLat: 52.001, MaxLon: 1.002, MaxLat: 52.002}
+	if _, err := QueueRegion(ctx, st, store.Region{User: "alice", Name: "City", BBox: [4]float64{far.MinLon, far.MinLat, far.MaxLon, far.MaxLat}, Background: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.remember(ctx, tileAt(51.5, -0.12, minZoom)); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if _, err := c.regionStep(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	city := 0
+	for _, j := range f.jobs {
+		if j.Lat > 51.9 {
+			city++
+		}
+	}
+	if city != 2 || f.n() != 4 {
+		t.Errorf("%d of %d runs for the city", city, f.n())
+	}
+}

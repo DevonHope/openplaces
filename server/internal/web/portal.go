@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"rsc.io/qr"
@@ -22,6 +23,7 @@ type pages struct{ t map[string]*template.Template }
 func loadPages() (*pages, error) {
 	p := &pages{t: map[string]*template.Template{}}
 	funcs := template.FuncMap{
+		"when": func(t time.Time) string { return t.Local().Format("Mon 2 Jan, 15:04") },
 		"kb":   func(n int64) string { return strconv.FormatInt((n+1023)/1024, 10) },
 		"date": func(s string) string { d, _, _ := strings.Cut(s, "T"); return d },
 	}
@@ -75,7 +77,7 @@ func (s *Server) homeData(r *http.Request, user string) (map[string]any, error) 
 	if err != nil {
 		return nil, err
 	}
-	data := map[string]any{"User": user, "Stats": st, "Tokens": tokens, "Categories": cats}
+	data := map[string]any{"User": user, "Admin": isAdmin(r), "Stats": st, "Tokens": tokens, "Categories": cats}
 	if i := s.readAPKInfo(); i != nil {
 		data["App"] = i
 		if q, err := qrDataURL(s.cfg.PublicURL + "/download/openplaces.apk"); err == nil {
@@ -95,7 +97,7 @@ func (s *Server) pageHome(w http.ResponseWriter, r *http.Request, user string) {
 }
 
 func (s *Server) pageMap(w http.ResponseWriter, r *http.Request, user string) {
-	s.render(w, "map", map[string]any{"User": user})
+	s.render(w, "map", map[string]any{"User": user, "Admin": isAdmin(r)})
 }
 
 func (s *Server) createToken(w http.ResponseWriter, r *http.Request, user string) {
@@ -120,7 +122,7 @@ func (s *Server) createToken(w http.ResponseWriter, r *http.Request, user string
 		return
 	}
 	s.render(w, "token", map[string]any{
-		"User": user, "Name": name, "Token": plain, "Server": s.cfg.PublicURL,
+		"User": user, "Admin": isAdmin(r), "Name": name, "Token": plain, "Server": s.cfg.PublicURL,
 		// html/template refuses unknown URL schemes; this one is built here from safe parts.
 		"Link": template.URL(link), "QR": q,
 	})

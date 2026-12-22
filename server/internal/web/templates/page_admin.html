@@ -1,0 +1,51 @@
+{{define "title"}}Admin · OpenPlaces{{end}}
+{{define "content"}}
+<main class="wrap">
+  <h1>Admin</h1>
+  {{if .Done}}<p class="notice good" role="status">{{.Done}}</p>{{end}}
+  {{if .Problem}}<p class="notice bad" role="alert">{{.Problem}}</p>{{end}}
+
+  <section class="card" id="jobs">
+    <h2>Keeping data fresh</h2>
+    <p class="meta">These run by themselves, mostly at night. You can also start them here.</p>
+    {{range .Jobs}}
+    <div class="job">
+      <div>
+        <h3>{{.Title}}</h3>
+        <p class="meta">{{.About}}</p>
+        <p class="state {{.State}}">
+          {{- if eq .State "running"}}Running since {{when .At}}
+          {{- else if eq .State "waiting"}}Starts in a moment
+          {{- else if eq .State "ok"}}Last done {{when .At}}
+          {{- else if eq .State "failed"}}Failed {{when .At}}; tries again by itself
+          {{- else}}Not run yet{{end -}}
+          {{if and (not .Next.IsZero) (ne .State "running") (ne .State "waiting")}} · next {{when .Next}}{{end}}</p>
+        {{if .Log}}<details><summary>What it said</summary><pre>{{.Log}}</pre></details>{{end}}
+      </div>
+      <form method="post" action="/admin/jobs/{{.Name}}"><button class="btn small" type="submit"{{if or (eq .State "running") (eq .State "waiting")}} disabled{{end}}>Refresh now</button></form>
+    </div>
+    {{else}}<p class="empty">Nothing to refresh yet: no timetables, OpenStreetMap areas or directions are set up.</p>{{end}}
+  </section>
+
+  <section class="card" id="keys">
+    <h2>Traffic colours</h2>
+    <p>With a key from HERE, the map can colour roads by live traffic. The free Base Plan is enough.</p>
+    {{if .HereHint}}<p class="state ok">A key is set (it ends in {{.HereHint}}). {{.HereUsed}} of {{.HereMonthly}} pictures used this month.</p>{{else}}<p class="state never">No key yet, so the Traffic layer is hidden.</p>{{end}}
+    <form method="post" action="/admin/keys/here" class="inline">
+      <label for="key">{{if .HereHint}}New key{{else}}HERE API key{{end}}</label>
+      <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" maxlength="100" required>
+      <button class="btn primary" type="submit">Test and save</button>
+    </form>
+    {{if .HereHint}}<form method="post" action="/admin/keys/here"><button class="btn small danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
+    <details class="meta"><summary>How to get one</summary>
+      <ol>
+        <li>Sign up for the free Base Plan at <a href="https://platform.here.com" target="_blank" rel="noopener noreferrer">platform.here.com</a>.</li>
+        <li>Open Access Manager → Apps → Register new app.</li>
+        <li>In that app: Credentials → API Keys → Create API key. Copy it into the field above.</li>
+      </ol>
+      <p>The key stays on this server. It is kept in the database, so treat backups of it as secret.</p>
+    </details>
+  </section>
+</main>
+<script type="module" src="/static/admin.js"></script>
+{{end}}

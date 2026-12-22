@@ -44,7 +44,7 @@ docker compose exec -T openplaces openplaces osm-refresh
 
 This updates the places and bike lanes of every imported area, and does nothing if the extract has not
 changed. An area imported before there were bike lanes gets them at the next refresh, in seconds. Once a month
-is plenty; run it from cron on the host. New listed places are compared with OSM the moment they
+is plenty, and the server does it by itself; the *Admin* page can start it at once. New listed places are compared with OSM the moment they
 are collected, no refresh needed.
 
 If a new extract has less than half the places of the last import, it is taken for damaged and

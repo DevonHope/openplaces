@@ -86,6 +86,7 @@ type Collector struct {
 	wakeV  chan struct{}
 	wakeR  chan struct{}
 	livers chan struct{}
+	turn   bool // whose turn it is in the region lane: the backlog's or a background region's
 
 	mu       sync.Mutex
 	views    []*view // most recent last
@@ -459,7 +460,8 @@ func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {
 	if watching {
 		return -1, nil // woken when the last view is done or gone
 	}
-	r, err := c.st.NextRegion(ctx)
+	c.turn = !c.turn
+	r, err := c.st.NextRegion(ctx, c.turn)
 	if err != nil || r == nil {
 		return -1, err
 	}
