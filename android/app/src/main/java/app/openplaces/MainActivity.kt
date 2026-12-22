@@ -7,6 +7,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.core.view.WindowCompat
+import app.openplaces.data.BaseMaps
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -37,6 +41,16 @@ class MainActivity : ComponentActivity() {
                     Screen.AddRegion -> AddRegionScreen(vm, onDone = { screen = Screen.Regions })
                 }
                 ConnectDialog(vm)
+                // Status and navigation bar icons readable: by the base map on the map screen
+                // (light map → dark icons), by the theme elsewhere.
+                val darkTheme = isSystemInDarkTheme()
+                val darkIcons = if (screen == Screen.Map) !BaseMaps.isDark(vm.styleUrl) else !darkTheme
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = darkIcons
+                        isAppearanceLightNavigationBars = darkIcons
+                    }
+                }
             }
         }
     }

@@ -32,6 +32,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,6 +88,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.openplaces.data.PlaceSummary
+import app.openplaces.data.AddressResult
+import app.openplaces.data.AddressText
 import app.openplaces.data.PlaceLinksText
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -104,6 +108,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     val scope = rememberCoroutineScope()
     val mapHandle = remember { MapHandle() }
     var showLayers by rememberSaveable { mutableStateOf(false) }
+    var showCredits by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(vm) {
         for (msg in vm.messages) snackbar.showSnackbar(msg)
@@ -159,6 +164,9 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             onCameraIdle = vm::onCameraIdle,
             onTap = vm::onMapTap,
             onPick = { lat, lon, placeId -> d.pick(lat, lon, placeId) },
+            onLongPress = { lat, lon -> if (vm.addressesOn && d.following == null) vm.addressAt(lat, lon) },
+            onEmptyTap = vm::onEmptyTap,
+            onBaseCredits = { vm.baseCredits = it },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -173,22 +181,33 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         ) {
             if (!directionsShown) SearchField(
                 query = vm.query,
+                placeholder = if (vm.addressesOn) "Search places and addresses" else "Search places",
                 onQueryChange = vm::onQueryChange,
                 onSearch = {
                     focus.clearFocus()
-                    vm.search()
+                    // With an address likely, Enter means the first one.
+                    val first = vm.addressResults.firstOrNull()
+                    if (vm.addressLikely && first != null && vm.searchResults == null) vm.openAddress(first) else vm.search()
                 },
                 onClear = vm::clearSearch,
                 onOpenSettings = onOpenSettings,
             )
             if (directionsShown) {
                 if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
-            } else if (vm.searching || vm.searchResults != null) {
+            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty())) {
                 SearchResults(
                     results = vm.searchResults,
                     searching = vm.searching,
                     liveSearching = vm.liveSearching,
                     liveNote = vm.liveNote,
+                    addresses = AddressText.toList(vm.addressLikely, vm.addressResults, vm.searchResults?.size ?: 0),
+                    addressesFirst = vm.addressLikely,
+                    addressNote = vm.addressNote,
+                    addressCredits = vm.addressCredits,
+                    onPickAddress = {
+                        focus.clearFocus()
+                        vm.openAddress(it)
+                    },
                     onPick = {
                         focus.clearFocus()
                         vm.openPlace(it, flyTo = true)
@@ -211,7 +230,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 36.dp, start = 80.dp, end = 80.dp),
+                // A free spot: clear of the ⓘ on the left and the buttons on the right.
+                .padding(bottom = 32.dp, start = 56.dp, end = 80.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Quiet: the best-known places are already on the map.
@@ -222,21 +242,19 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
             }
         }
 
-        // Credits: the places' source, and every layer while it shows.
-        Column(
-            Modifier
+        // Every credit (base map, places, layers, routes) behind one small ⓘ, collapsed.
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.85f),
+            shadowElevation = 2.dp,
+            modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 8.dp, bottom = 30.dp, end = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(start = 8.dp, bottom = 28.dp)
+                .size(40.dp),
         ) {
-            vm.overlays.filter { shownLayers[it.id] == true }.mapNotNull { it.credit }.forEach { CreditLine(it) }
-            // Route credits while a route shows.
-            (d.current as? ModeResult.Routes)?.takeIf { directionsShown }?.answer?.credits?.takeIf { it.isNotEmpty() }?.let {
-                CreditLine(OverlayCredit(listOf("Routes: ${it.joinToString(", ")}" to null)))
-            }
-            (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { text ->
-                CreditLine(OverlayCredit(listOf("Places: $text" to null)))
+            IconButton(onClick = { showCredits = true }) {
+                Icon(Icons.Outlined.Info, contentDescription = "Map data and credits", tint = Color(0xFF374151))
             }
         }
 
@@ -309,14 +327,49 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
 
     vm.overlays.forEach { it.Content() }
 
+    AddressSheetView(vm)
+
     vm.chooser?.let { list -> PlaceChooser(list, onPick = { vm.openPlace(it, flyTo = false) }, onDismiss = vm::closeChooser) }
 
     if (showLayers) LayersSheet(vm, onDismiss = { showLayers = false })
+    if (showCredits) CreditsSheet(vm, shownLayers, directionsShown, onDismiss = { showCredits = false })
 }
 
-/** One credit line on the map; linked parts open in the browser. */
+/** Every credit and link of what the map shows, grouped, in one sheet (the ⓘ button). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreditLine(credit: OverlayCredit) {
+private fun CreditsSheet(vm: MainViewModel, shownLayers: Map<String, Boolean>, directionsShown: Boolean, onDismiss: () -> Unit) {
+    val groups = buildList {
+        val base = vm.baseCredits.flatMapIndexed { i, c -> listOfNotNull(if (i > 0) ", " to null else null, c) }
+        add("Base map" to OverlayCredit(base + listOf((if (base.isEmpty()) "" else ". ") + "Drawn with " to null, "MapLibre" to "https://maplibre.org/")))
+        (vm.connection as? Connection.Connected)?.config?.attribution?.takeIf { it.isNotBlank() }?.let { add("Places" to OverlayCredit(listOf(it to null))) }
+        vm.overlays.filter { shownLayers[it.id] == true }.forEach { o -> o.credit?.let { add(o.label to it) } }
+        (vm.directions.current as? ModeResult.Routes)?.takeIf { directionsShown }?.answer?.credits?.takeIf { it.isNotEmpty() }?.let {
+            add("Routes" to OverlayCredit(listOf(it.joinToString(", ") to null)))
+        }
+        if (vm.addressesOn && vm.addressCredits.isNotEmpty()) {
+            add("Addresses" to OverlayCredit(vm.addressCredits.flatMapIndexed { i, c ->
+                listOfNotNull(if (i > 0) ", " to null else null, (c.credit ?: c.name) to c.url)
+            }))
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("Map data and credits", style = MaterialTheme.typography.titleMedium) }
+            items(groups) { (title, credit) ->
+                Column {
+                    Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    CreditText(credit)
+                }
+            }
+            item { Spacer(Modifier.size(32.dp)) }
+        }
+    }
+}
+
+/** Credit parts as text; linked parts open in the browser. */
+@Composable
+private fun CreditText(credit: OverlayCredit) {
     val link = MaterialTheme.colorScheme.primary
     val text = buildAnnotatedString {
         for ((part, url) in credit.parts) {
@@ -327,14 +380,7 @@ private fun CreditLine(credit: OverlayCredit) {
             }
         }
     }
-    Text(
-        text,
-        style = MaterialTheme.typography.labelSmall,
-        color = Color(0xFF333333),
-        modifier = Modifier
-            .background(Color.White.copy(alpha = 0.75f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp),
-    )
+    Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -432,6 +478,7 @@ private fun locationEnabled(context: Context): Boolean {
 @Composable
 private fun SearchField(
     query: String,
+    placeholder: String,
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onClear: () -> Unit,
@@ -442,7 +489,7 @@ private fun SearchField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search places") },
+            placeholder = { Text(placeholder) },
             singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
@@ -486,26 +533,39 @@ private fun SearchResults(
     searching: Boolean,
     liveSearching: Boolean,
     liveNote: String?,
+    addresses: List<AddressResult>,
+    addressesFirst: Boolean,
+    addressNote: String?,
+    addressCredits: List<app.openplaces.data.AddressCredit>,
+    onPickAddress: (AddressResult) -> Unit,
     onPick: (PlaceSummary) -> Unit,
 ) {
     Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
         Column {
             // Live search still asking the source: a thin bar over the stored results.
             if (liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+            val places = results.orEmpty()
             when {
-                searching && results == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                searching && results == null && addresses.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(28.dp))
                 }
-                results.isNullOrEmpty() -> Text(
-                    if (liveSearching) "Searching more widely…" else "No places match.",
+                places.isEmpty() && addresses.isEmpty() -> Text(
+                    if (liveSearching) "Searching more widely…" else if (searching) "Searching…" else "No places match.",
                     Modifier.padding(20.dp),
                 )
                 else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    items(results, key = { it.id }) { p ->
+                    // Addresses first when the text reads like one; else one or two after the places.
+                    if (addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
+                    items(places, key = { it.id }) { p ->
                         ResultRow(p, onClick = { onPick(p) })
                         HorizontalDivider()
                     }
+                    if (!addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
                 }
+            }
+            addressNote?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             liveNote?.let {
                 Text(
@@ -517,6 +577,19 @@ private fun SearchResults(
             }
         }
     }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.addressItems(
+    addresses: List<AddressResult>,
+    credits: List<app.openplaces.data.AddressCredit>,
+    onPick: (AddressResult) -> Unit,
+) {
+    if (addresses.isEmpty()) return
+    items(addresses, key = { "addr-${it.lat},${it.lon},${it.name}" }) { a ->
+        AddressRow(a) { onPick(a) }
+        HorizontalDivider()
+    }
+    item(key = "addr-credits") { AddressCreditsBrief(credits) }
 }
 
 @Composable

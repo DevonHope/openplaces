@@ -8,8 +8,12 @@ they or a friend run.
 ## Features
 
 - Full-screen vector map (MapLibre). The style comes from the server's `/api/v1/config`;
-  before a server is connected the app uses OpenFreeMap's public "liberty" style. Map
-  credits are behind the ⓘ button on the map.
+  before a server is connected the app uses OpenFreeMap's public "liberty" style. Every
+  credit (the base map's own, places, each layer that shows, routes, addresses) is behind
+  one small ⓘ button at the bottom left, in a sheet grouped by layer with its links;
+  MapLibre's own ⓘ and logo are off (MapLibre is credited in the sheet). Transit agencies
+  appear once each, without feed descriptions. Status and navigation bar icons follow the
+  base map on the map screen (dark icons over a light map) and the theme elsewhere.
 - Places in view load when the camera stops moving (debounced, never on a timer), at any
   zoom: the server answers with the best-known 1,000 in view (a view across the
   antimeridian is asked as two boxes and merged). When there are more, a quiet "Zoom in to
@@ -78,6 +82,17 @@ they or a friend run.
   2 minutes while new routes don't help. Voice, off by default, says the server's texts
   with Android's own text-to-speech. It says plainly that it is an early version and not to
   handle the phone while driving.
+- **Addresses** (when the server has address lists; hidden otherwise). Search asks
+  `/geocode` beside the places as you type (after a 200 ms pause, from 3 characters, older
+  requests cancelled); when the text reads like an address, addresses come first, Enter
+  takes the first, and nothing is sent to live search. Each has a pin and two lines and says
+  plainly when a number isn't in the lists, the pin shows only the block, or it is the
+  middle of a street or area. Choosing one, a long press, or a tap on an empty spot drops a
+  pin and opens a small address sheet: the address, how sure it is, Directions, the places
+  right there, Share (`geo:` and the web map's `/map?at=` link), Copy, and the address
+  lists' credits. In directions, addresses are offered in From/To and sent as points;
+  stops set on the map or by "My location" are named by their address. Offline the app says
+  addresses need a connection; nothing looked up is kept.
 - **Layers** button: choose the base map, *Plain* (OpenFreeMap positron), *Detailed* (the
   server's own style) or *Dark* (OpenFreeMap dark), remembered on the phone. Plain and Dark
   are offered only when the server's style is itself on OpenFreeMap; otherwise there is just
@@ -291,11 +306,13 @@ app/src/main/java/app/openplaces/
   data/Bikes.kt           bike lane kinds and tile address, TileAuth, shared-bike markers
   data/Transit.kt         transit answers, departure and time wording, line widths
   data/PlaceMix.kt        the server's "every kind takes turns" order, for saved regions
+  data/Addresses.kt       address answers, honest wording, sheets, share links
   data/Directions.kt      directions answer, polyline6, route words, Google Maps link, route
                           tracking, off-route gate, voice timing
   ui/DirectionsModel.kt   stops, modes, options, routes, following
   ui/DirectionsPanel.kt   the directions panel, follow view, climbs
   ui/TransitTrips.kt      transit options, trip cards and legs
+  ui/AddressViews.kt      address rows and the address sheet
   ui/Location.kt          one position, or positions while in front
   ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
                           traffic, notes-and-photos rings, Meshtastic nodes, shared bikes,

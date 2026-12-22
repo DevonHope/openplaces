@@ -119,8 +119,8 @@ class TransitOverlay(
     override val credit
         get() = info?.takeIf { on && it.feeds.isNotEmpty() }?.let { i ->
             OverlayCredit(
-                listOf("Transit: the agencies' timetables and live data, found through the " to null, "Mobility Database" to "https://mobilitydatabase.org/") +
-                    i.feeds.flatMap { f -> listOf("; " to null, f.name to (f.licence ?: f.url)) },
+                listOf("Timetables and live data from the agencies, found through the " to null, "Mobility Database" to "https://mobilitydatabase.org/", ": " to null) +
+                    TransitText.agencies(i.feeds).flatMapIndexed { n, a -> listOfNotNull(if (n > 0) ", " to null else null, a) },
             )
         }
 
@@ -279,17 +279,24 @@ class TransitOverlay(
                 PropertyFactory.textColor(k.color), PropertyFactory.textHaloColor("#FFFFFF"), PropertyFactory.textHaloWidth(1.6f),
             ).apply { minZoom = big })
         }
+        // Zoomed out, vehicles give way to each other instead of piling up (the most prominent kind
+        // wins); from zoom 15 every one shows, with its direction arrow.
+        top(SymbolLayer("$VEHICLE_SIGNS-far", VEHICLES).withProperties(
+            PropertyFactory.iconImage(Expression.get("image")),
+            PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.6f), Expression.stop(14, 1f))),
+            PropertyFactory.iconAllowOverlap(false), PropertyFactory.iconPadding(1f), PropertyFactory.symbolSortKey(Expression.get("rank")),
+        ).apply { maxZoom = 15f })
         top(SymbolLayer("$ID-arrows", VEHICLES).withFilter(Expression.has("bearing")).withProperties(
             PropertyFactory.iconImage("$ID-arrow"),
             PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.6f), Expression.stop(14, 1f))),
             PropertyFactory.iconRotate(Expression.get("bearing")), PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
             PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
-        ))
+        ).apply { minZoom = 15f })
         top(SymbolLayer(VEHICLE_SIGNS, VEHICLES).withProperties(
             PropertyFactory.iconImage(Expression.get("image")),
             PropertyFactory.iconSize(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(11, 0.6f), Expression.stop(14, 1f))),
             PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconPadding(0f), PropertyFactory.symbolSortKey(Expression.get("rank")),
-        ))
+        ).apply { minZoom = 15f })
         drawCourse()
         drawVehicles()
     }
@@ -439,7 +446,7 @@ class TransitOverlay(
     override fun onTap(map: MapLibreMap, at: PointF, reachPx: Float): Boolean {
         if (!on || info?.feeds.isNullOrEmpty()) return false
         val box = RectF(at.x - reachPx, at.y - reachPx, at.x + reachPx, at.y + reachPx)
-        map.queryRenderedFeatures(box, VEHICLE_SIGNS).firstOrNull()?.getStringProperty("key")?.let { key ->
+        map.queryRenderedFeatures(box, VEHICLE_SIGNS, "$VEHICLE_SIGNS-far").firstOrNull()?.getStringProperty("key")?.let { key ->
             view?.vehicles?.firstOrNull { "${it.feed}|${it.id}" == key }?.let { v ->
                 open(Panel.Trip(v.feed, v.trip, v.date, v.start, vehicle = v), first = true)
                 return true

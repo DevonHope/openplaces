@@ -28,6 +28,9 @@ import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.SearchMerge
+import app.openplaces.data.AddressResult
+import app.openplaces.data.AddressSheet
+import app.openplaces.data.AddressText
 import app.openplaces.data.Contributions
 import app.openplaces.data.Media
 import app.openplaces.data.Note
@@ -166,8 +169,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         milesStore = Pair({ store.directionsMiles }, { v: Boolean -> store.directionsMiles = v }),
         transitStore = Pair({ store.transitWishes }, { v: app.openplaces.data.TransitWishes -> store.transitWishes = v }),
         changed = { directionsLayer.draw() },
+        geocode = { q -> api?.takeIf { addressesOn }?.let { c -> runCatching { c.geocode(q, lastViewport?.center, 4) }.getOrNull() } },
+        reverse = { lat, lon -> api?.takeIf { addressesOn }?.let { c -> runCatching { c.reverse(lat, lon) }.getOrNull() } },
     )
-    private val directionsLayer = DirectionsLayer { directions }
+    private val directionsLayer = DirectionsLayer({ directions }, { addressSheet?.let { it.lat to it.lon } })
 
     /** Start was tapped: the screen asks for location (if needed) and then calls [startFollowing]. */
     var startRequested by mutableStateOf(false); private set
@@ -261,6 +266,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.setOverlay(id, on)
         overlaysOn = store.overlays()
     }
+
+    /** The base style's own credits, from the map. */
+    var baseCredits by mutableStateOf<List<Pair<String, String?>>>(emptyList())
 
     /** Each layer: shown on the map now (switched on, and offered by this server). */
     val effectiveOverlays: Map<String, Boolean>
@@ -527,7 +535,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         liveNote = null
         val near = lastViewport?.center
         searchJob = viewModelScope.launch {
-            val live = near?.let { center ->
+            // What the text looks like decides which comes first; an address is never sent to
+            // the source (somebody's address is nobody else's business).
+            val likely = if (addressesOn) lookUpAddresses(client, q, near) else false
+            if (likely) AddressText.view(addressResults.first()).let(::showView)
+            val live = near?.takeIf { !likely }?.let { center ->
                 liveSearching = true
                 async { liveSearch(client, q, center) }
             }
@@ -568,6 +580,103 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onQueryChange(text: String) {
         query = text
         if (searching || liveSearching) cancelSearch()
+        // Addresses as you type: after a 200 ms pause, from 3 characters, the older request cancelled.
+        typingJob?.cancel()
+        val client = api
+        if (!addressesOn || client == null || !AddressText.worthAsking(text)) {
+            if (!AddressText.worthAsking(text)) { addressResults = emptyList(); addressLikely = false }
+            return
+        }
+        val near = lastViewport?.center
+        typingJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(200)
+            lookUpAddresses(client, text, near)
+        }
+    }
+
+    // ---- addresses (only when config.addresses; nothing looked up is kept)
+
+    val addressesOn get() = lastConfig?.addresses != null
+    val addressCredits get() = lastConfig?.addresses?.credits.orEmpty()
+    var addressResults by mutableStateOf<List<AddressResult>>(emptyList()); private set
+    var addressLikely by mutableStateOf(false); private set
+    var addressNote by mutableStateOf<String?>(null); private set
+    var addressSheet by mutableStateOf<AddressSheet?>(null); private set
+    private var typingJob: Job? = null
+    private var reverseJob: Job? = null
+
+    /** Asks /geocode; true when the text reads like an address. */
+    private suspend fun lookUpAddresses(client: ApiClient, q: String, near: LatLon?): Boolean = try {
+        val r = client.geocode(q, near, 5)
+        addressResults = r.results
+        addressLikely = r.likely && r.results.isNotEmpty()
+        addressNote = null
+        addressLikely
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: ApiException) {
+        addressResults = emptyList()
+        addressLikely = false
+        addressNote = if (e is ApiException.Offline) "Addresses need a connection." else null
+        false
+    }
+
+    private fun showView(v: AddressText.View) {
+        when (v) {
+            is AddressText.View.Box -> cameraChannel.trySend(CameraCommand.Fit(v.bbox))
+            is AddressText.View.At -> cameraChannel.trySend(CameraCommand.FlyTo(v.lat, v.lon, maxOf(v.zoom, lastViewport?.zoom ?: 0.0)))
+        }
+    }
+
+    /** A search result chosen: the map goes there, a pin drops, the address sheet opens. */
+    fun openAddress(a: AddressResult) {
+        closeResults()
+        showView(AddressText.view(a))
+        addressSheet = AddressText.sheet(a)
+        directionsLayer.draw()
+    }
+
+    /** The address of a spot (a long press, a tap on an empty spot, or "my location"). */
+    fun addressAt(lat: Double, lon: Double, me: Boolean = false) {
+        val client = api ?: return
+        if (!addressesOn) return
+        reverseJob?.cancel()
+        addressSheet = AddressText.spotSheet(lat, lon, null, me).copy(title = String.format(java.util.Locale.ROOT, "%.5f, %.5f", lat, lon), detail = "Looking up the address\u2026", loading = true)
+        directionsLayer.draw()
+        reverseJob = viewModelScope.launch {
+            addressSheet = try {
+                AddressText.spotSheet(lat, lon, client.reverse(lat, lon), me, directions.miles)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                AddressText.spotSheet(lat, lon, null, me).copy(
+                    detail = if (e is ApiException.Offline) "Addresses need a connection." else "Couldn't look up the address: " + userMessage(e),
+                )
+            }
+        }
+    }
+
+    fun closeAddress() {
+        reverseJob?.cancel()
+        addressSheet = null
+        directionsLayer.draw()
+    }
+
+    /** A tap on nothing: closes the search list, or shows the address of the spot. */
+    fun onEmptyTap(lat: Double, lon: Double): Boolean {
+        if (searchResults != null || addressLikely) {
+            closeResults()
+            return true
+        }
+        if (!addressesOn || directions.open || directions.following != null) return false
+        addressAt(lat, lon)
+        return true
+    }
+
+    /** Directions to (or from) the address in the sheet: sent as a point, shown by its name. */
+    fun directionsToAddress(s: AddressSheet) {
+        closeAddress()
+        directions.openToPoint(Stop(s.lat, s.lon, s.title))
     }
 
     private fun cancelSearch() {
@@ -578,13 +687,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearSearch() {
         cancelSearch()
+        typingJob?.cancel()
         searchResults = null
         liveNote = null
         query = ""
+        addressResults = emptyList()
+        addressLikely = false
+        addressNote = null
     }
 
     fun closeResults() {
         searchResults = null
+        addressLikely = false
+        addressResults = emptyList()
     }
 
     // ---- place details

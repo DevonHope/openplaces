@@ -20,6 +20,10 @@ import app.openplaces.data.RouteGeometry
 import app.openplaces.data.RouteTracker
 import app.openplaces.data.Stop
 import app.openplaces.data.TransitWishes
+import app.openplaces.data.AddressResult
+import app.openplaces.data.AddressText
+import app.openplaces.data.GeocodeResponse
+import kotlinx.coroutines.async
 import app.openplaces.data.TripPages
 import app.openplaces.data.VoicePlanner
 import kotlinx.coroutines.CancellationException
@@ -64,6 +68,10 @@ class DirectionsModel(
     private val milesStore: Pair<() -> Boolean?, (Boolean) -> Unit>,
     private val transitStore: Pair<() -> TransitWishes, (TransitWishes) -> Unit>,
     private val changed: () -> Unit,
+    /** Addresses for a typed stop (null when the server has none, or it failed). */
+    private val geocode: suspend (String) -> GeocodeResponse? = { null },
+    /** The address of a point stop, to name it. */
+    private val reverse: suspend (Double, Double) -> AddressResult? = { _, _ -> null },
 ) {
     /** Transit: when to go (not kept) and what to prefer (kept on the phone). */
     var transit by mutableStateOf(transitStore.first()); private set
@@ -157,6 +165,34 @@ class DirectionsModel(
         suggestions = emptyList()
         active = stops.indexOfFirst { it == null }
         stopsChanged()
+        if (stop.placeId == null && (stop.name == MY_LOCATION || DirectionsText.parsePoint(stop.name) != null)) nameByAddress(stop)
+    }
+
+    /** A point (a map tap, "my location") is called by its address once that is known; it stays a point. */
+    private fun nameByAddress(stop: Stop) {
+        scope.launch {
+            val a = reverse(stop.lat, stop.lon) ?: return@launch
+            val i = stops.indexOf(stop)
+            if (i < 0) return@launch
+            val name = if (stop.name == MY_LOCATION) "$MY_LOCATION (${a.name})" else AddressText.stopName(a)
+            val named = stop.copy(name = name)
+            stops = stops.toMutableList().also { it[i] = named }
+            if (active != i) texts = texts.toMutableList().also { it[i] = name }
+            changed()
+        }
+    }
+
+    /** Opens the panel with a point as the destination (an address). */
+    fun openToPoint(to: Stop) {
+        if (!available) return
+        if (mode !in modes) mode = modes.first()
+        stops = listOf(stops.firstOrNull()?.takeIf { it != to }, to)
+        texts = stops.map { it?.name.orEmpty() }
+        open = true
+        collapsed = false
+        active = stops.indexOfFirst { it == null }
+        changed()
+        plan()
     }
 
     fun addStop() {
@@ -208,13 +244,14 @@ class DirectionsModel(
         val fixed = listOf(Suggestion("My location", null, null, ACTION_LOCATE))
         val same = q == stops.getOrNull(i)?.name
         if (q.isEmpty() || same) {
-            suggestions = fixed + Suggestion("or type a place, or tap the map", null, null, ACTION_HINT)
+            suggestions = fixed + Suggestion("or type a place or address, or tap the map", null, null, ACTION_HINT)
             return
         }
         DirectionsText.parsePoint(q)?.let { suggestions = listOf(Suggestion(it.name, "Point on the map", it)); return }
         val client = api() ?: return
         suggestJob = scope.launch {
             delay(250) // typing: wait for a pause (a debounce, not a timer)
+            val streets = if (AddressText.worthAsking(q)) async { geocode(q) } else null
             val found = try {
                 client.search(q, near(), limit = 6)
             } catch (e: CancellationException) {
@@ -223,9 +260,16 @@ class DirectionsModel(
                 suggestions = fixed + Suggestion(if (e is ApiException.Offline) "Searching needs a connection." else MainViewModel.userMessage(e), null, null, ACTION_HINT)
                 return@launch
             }
+            val g = streets?.await()
             if (active != i) return@launch
-            suggestions = found.map { Suggestion(it.name, listOfNotNull(it.category, it.address).joinToString(" · ").ifEmpty { null }, Stop(it.lat, it.lon, it.name, it.id)) } +
-                Suggestion("Search live for \u201c$q\u201d", null, null, ACTION_LIVE) + fixed
+            val likely = g?.likely == true
+            val addresses = AddressText.toList(likely, g?.results.orEmpty(), found.size).map { a ->
+                Suggestion(a.name, listOfNotNull(AddressText.sub(a), AddressText.doubt(a)).joinToString(" · "), Stop(a.lat, a.lon, a.name), ACTION_ADDRESS)
+            }
+            val places = found.map { Suggestion(it.name, listOfNotNull(it.category, it.address).joinToString(" · ").ifEmpty { null }, Stop(it.lat, it.lon, it.name, it.id)) }
+            // An address is looked up only here, never sent to the source.
+            val live = if (likely) emptyList() else listOf(Suggestion("Search live for \u201c$q\u201d", null, null, ACTION_LIVE))
+            suggestions = (if (likely) addresses + places else places + addresses) + live + fixed
         }
     }
 
@@ -501,5 +545,6 @@ class DirectionsModel(
         const val ACTION_LOCATE = "locate"
         const val ACTION_LIVE = "live"
         const val ACTION_HINT = "hint"
+        const val ACTION_ADDRESS = "address"
     }
 }

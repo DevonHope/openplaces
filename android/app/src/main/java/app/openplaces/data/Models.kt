@@ -40,6 +40,8 @@ data class ServerConfig(
     val directions: DirectionsConfig? = null,
     val closures: ClosuresConfig? = null,
     val trafficColors: TrafficColorsConfig? = null,
+    /** Null when the server knows no street addresses: hide everything about them. */
+    val addresses: AddressesConfig? = null,
 )
 
 @Serializable

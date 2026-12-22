@@ -195,7 +195,11 @@ private fun Stops(vm: MainViewModel, onLocate: (Int) -> Unit) {
                                 .padding(vertical = 6.dp),
                         ) {
                             Text(
-                                if (action == DirectionsModel.ACTION_LOCATE) "\u25ce ${s.title}" else s.title,
+                                when (action) {
+                                    DirectionsModel.ACTION_LOCATE -> "\u25ce ${s.title}"
+                                    DirectionsModel.ACTION_ADDRESS -> "\ud83d\udccd ${s.title}"
+                                    else -> s.title
+                                },
                                 style = if (clickable) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                                 color = if (clickable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             )

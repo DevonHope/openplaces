@@ -216,6 +216,19 @@ class ApiClient(
         url("closures").newBuilder().addQueryParameter("bbox", bbox.toParam()).addQueryParameter("limit", limit.toString()).build(),
     )
 
+    // ---- addresses (never logged or sent elsewhere)
+
+    /** Addresses for [q] as typed (the last word may be unfinished); [near]: the middle of the map. */
+    suspend fun geocode(q: String, near: LatLon?, limit: Int = 5): GeocodeResponse = get(
+        url("geocode").newBuilder().addQueryParameter("q", q.take(200)).addQueryParameter("limit", limit.toString()).apply {
+            near?.let { addQueryParameter("lat", String.format(Locale.ROOT, "%.4f", it.lat)); addQueryParameter("lon", String.format(Locale.ROOT, "%.4f", it.lon)) }
+        }.build(),
+    )
+
+    /** The address of a spot, or null when there is none within 3 km. */
+    suspend fun reverse(lat: Double, lon: Double): AddressResult? =
+        get<ReverseResponse>(url("reverse").newBuilder().addQueryParameter("lat", coord(lat)).addQueryParameter("lon", coord(lon)).build()).result
+
     // ---- public transit
 
     suspend fun transitInfo(): TransitInfo = get(url("transit"))

@@ -274,6 +274,20 @@ object TransitText {
         return boxes.maxByOrNull { it.width * it.height }
     }
 
+    /**
+     * Each agency once for the credits, without bracketed feed descriptions: "Springfield Transit
+     * Commission (STC) (Static feed for beta realtime feed)" and "Springfield Transit Commission (STC)"
+     * become one "Springfield Transit Commission", linked to the first one's terms.
+     */
+    fun agencies(feeds: List<TransitFeed>): List<Pair<String, String?>> {
+        val seen = HashSet<String>()
+        return feeds.mapNotNull { f ->
+            val name = f.name.replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "").trim().ifEmpty { f.name.trim() }
+            if (name.isEmpty() || !seen.add(name.lowercase(Locale.ROOT))) null
+            else name to (f.licence ?: f.url)?.takeIf { PlaceLinksText.isWebUrl(it) }
+        }
+    }
+
     /** Line widths by zoom (8, 11, 14, 17) for a kind, as the web. */
     fun widths(f: Float) = listOf(8f to 0.55f * f, 11f to 0.75f * f, 14f to 1.15f * f, 17f to 1.9f * f)
 }

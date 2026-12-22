@@ -36,7 +36,11 @@ import org.maplibre.android.style.sources.GeoJsonSource
  * joins from each stop to the road, the closures it avoids or crosses, lettered stops, and the
  * step in view or being followed. Not in the Layers sheet: it shows whenever there is a trip.
  */
-class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
+class DirectionsLayer(
+    private val model: () -> DirectionsModel,
+    /** The address pin (a chosen address or a spot), drawn on top. */
+    private val pin: () -> Pair<Double, Double>? = { null },
+) : MapOverlay {
     override val id = ID
     override val label = "Directions"
     override val defaultOn = true
@@ -48,7 +52,7 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
         density = ctx.density
-        for (s in listOf(LINES, HERE, STOPS)) style.addSource(GeoJsonSource(s))
+        for (s in listOf(LINES, HERE, STOPS, PIN)) style.addSource(GeoJsonSource(s))
         // Under the base map's names so street names stay readable, and under the places.
         val before = style.layers.firstOrNull { it is SymbolLayer }?.id
         fun put(layer: Layer) = if (before != null) style.addLayerBelow(layer, before) else ctx.addBelow(style, layer)
@@ -95,6 +99,11 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
         ctx.addOnTop(style, SymbolLayer("$ID-stops", STOPS).withProperties(
             PropertyFactory.iconImage(Expression.concat(Expression.literal("$ID-pin-"), Expression.get("letter"))),
             PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+        ))
+        style.addImage("$ID-pin-address", addressPin(density))
+        ctx.addOnTop(style, SymbolLayer("$ID-address", PIN).withProperties(
+            PropertyFactory.iconImage("$ID-pin-address"), PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
         ))
         draw()
@@ -162,6 +171,7 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
             st?.let { point(it.lat, it.lon, ('A' + i.coerceAtMost(25)).toString()) }
         } else emptyList()
         s.getSourceAs<GeoJsonSource>(STOPS)?.setGeoJson(collection(pins))
+        s.getSourceAs<GeoJsonSource>(PIN)?.setGeoJson(collection(listOfNotNull(pin()?.let { (lat, lon) -> point(lat, lon) })))
     }
 
     /** The chosen transit trip: each leg's own stretch, rides in their colour with their stops. */
@@ -213,6 +223,28 @@ class DirectionsLayer(private val model: () -> DirectionsModel) : MapOverlay {
         private const val LINES = ID
         private const val HERE = "$ID-here-src"
         private const val STOPS = "$ID-stops-src"
+        private const val PIN = "$ID-address-src"
+
+        /** A red map pin, 28 × 38 dp, its point at the bottom. */
+        private fun addressPin(density: Float): Bitmap {
+            val w = 28f
+            val h = 38f
+            val bmp = Bitmap.createBitmap((w * density).toInt(), (h * density).toInt(), Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.scale(density, density)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val path = android.graphics.Path().apply {
+                addCircle(w / 2, 13f, 11.5f, android.graphics.Path.Direction.CW)
+                moveTo(w / 2 - 8, 19f); lineTo(w / 2, h - 1); lineTo(w / 2 + 8, 19f); close()
+            }
+            p.color = android.graphics.Color.WHITE; p.style = Paint.Style.STROKE; p.strokeWidth = 3f
+            c.drawPath(path, p)
+            p.style = Paint.Style.FILL; p.color = android.graphics.Color.parseColor("#DC2626")
+            c.drawPath(path, p)
+            p.color = android.graphics.Color.WHITE
+            c.drawCircle(w / 2, 13f, 4.5f, p)
+            return bmp
+        }
         private const val BLUE = "#1D4ED8"
 
         private fun coords(points: List<LatLon>) = JsonArray(points.map { JsonArray(listOf(JsonPrimitive(it.lon), JsonPrimitive(it.lat))) })

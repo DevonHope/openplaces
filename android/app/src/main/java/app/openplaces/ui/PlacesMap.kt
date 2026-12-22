@@ -129,6 +129,12 @@ fun PlacesMap(
     onTap: (TapSelection.Result) -> Unit,
     /** A tap that picks a directions stop takes precedence: (lat, lon, the place there). */
     onPick: (Double, Double, Long?) -> Boolean,
+    /** A long press: the address of the spot. */
+    onLongPress: (Double, Double) -> Unit,
+    /** A tap on nothing at all (no place, no layer). True when it was used. */
+    onEmptyTap: (Double, Double) -> Boolean,
+    /** The base style's own credits (title, link), for the app's one credits sheet. */
+    onBaseCredits: (List<Pair<String, String?>>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -136,6 +142,9 @@ fun PlacesMap(
     val idleCallback by rememberUpdatedState(onCameraIdle)
     val tapCallback by rememberUpdatedState(onTap)
     val pickCallback by rememberUpdatedState(onPick)
+    val longPressCallback by rememberUpdatedState(onLongPress)
+    val emptyTapCallback by rememberUpdatedState(onEmptyTap)
+    val baseCreditsCallback by rememberUpdatedState(onBaseCredits)
     val currentOverlays by rememberUpdatedState(overlays)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
@@ -143,8 +152,10 @@ fun PlacesMap(
     val mapView = rememberLifecycleMapView()
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
-            m.uiSettings.isAttributionEnabled = true
-            m.uiSettings.isLogoEnabled = true
+            // One credits button for everything (the screen's ⓘ): MapLibre's own ⓘ and logo are off,
+            // and the base style's credits are listed in the app's sheet.
+            m.uiSettings.isAttributionEnabled = false
+            m.uiSettings.isLogoEnabled = false
             m.uiSettings.isRotateGesturesEnabled = true
             m.cameraPosition = initialCamera?.let {
                 CameraPosition.Builder().target(LatLng(it.lat, it.lon)).zoom(it.zoom).build()
@@ -170,8 +181,13 @@ fun PlacesMap(
                 } else {
                     // Places lie on top; a tap on nothing of theirs may be meant for a layer.
                     val at = m.projection.toScreenLocation(latLng)
-                    currentOverlays.any { it.onTap(m, at, TAP_REACH_DP * density.density) }
+                    currentOverlays.any { it.onTap(m, at, TAP_REACH_DP * density.density) } ||
+                        emptyTapCallback(latLng.latitude, latLng.longitude)
                 }
+            }
+            m.addOnMapLongClickListener { latLng ->
+                longPressCallback(latLng.latitude, latLng.longitude)
+                true
             }
             map = m
         }
@@ -183,9 +199,6 @@ fun PlacesMap(
     val statusTop = WindowInsets.statusBars.getTop(density)
     LaunchedEffect(map, navBottom, statusTop) {
         val ui = map?.uiSettings ?: return@LaunchedEffect
-        val gap = (6 * density.density).toInt()
-        ui.setLogoMargins(gap, 0, 0, gap + navBottom)
-        ui.setAttributionMargins(ui.attributionMarginLeft, 0, 0, gap + navBottom)
         ui.setCompassMargins(0, statusTop + (128 * density.density).toInt(), (16 * density.density).toInt(), 0)
     }
 
@@ -193,6 +206,14 @@ fun PlacesMap(
         val m = map ?: return@LaunchedEffect
         style = null
         m.setStyle(Style.Builder().fromUri(styleUrl)) { s ->
+            // The base style's own sources, before ours are added.
+            val data = s.sources.mapNotNull { it.attribution?.takeIf { a -> a.isNotBlank() } }.toTypedArray()
+            val credits = if (data.isEmpty()) emptyList() else runCatching {
+                org.maplibre.android.attribution.AttributionParser.Options(context).withAttributionData(*data)
+                    .withImproveMap(false).withCopyrightSign(true).withMapboxAttribution(false).build()
+                    .attributions.map { it.title to it.url.takeIf { u -> app.openplaces.data.PlaceLinksText.isWebUrl(u) } }
+            }.getOrDefault(emptyList())
+            baseCreditsCallback(credits.distinct())
             val font = decorate(s, density.density)
             val ctx = OverlayContext(context, m, mapView, font, PLACES_ALL, density.density)
             for (overlay in currentOverlays) overlay.add(s, ctx)

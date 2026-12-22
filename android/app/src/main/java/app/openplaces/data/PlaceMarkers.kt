@@ -143,6 +143,12 @@ object BaseMaps {
         return Id.entries.map { id -> id.ofmStyle?.let { Option(id, sibling(it)) } ?: detailed }
     }
 
+    /** A dark base map (status bar icons go light over it); the others are light. */
+    fun isDark(styleUrl: String): Boolean {
+        val last = styleUrl.toHttpUrlOrNull()?.pathSegments?.lastOrNull() ?: styleUrl.substringAfterLast('/')
+        return Regex("dark|night|black", RegexOption.IGNORE_CASE).containsMatchIn(last)
+    }
+
     fun resolve(serverStyleUrl: String, chosen: Id?): Option {
         val opts = options(serverStyleUrl)
         return opts.firstOrNull { it.id == chosen } ?: opts.first { it.id == Id.DETAILED }
