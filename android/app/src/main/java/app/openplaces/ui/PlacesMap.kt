@@ -379,7 +379,7 @@ private fun addLook(style: Style, look: Look) {
         if (style.getSource("look-relief") != null) return
         style.addSource(RasterDemSource("look-relief", tileSet(t).apply { encoding = "terrarium" }, t.tileSize))
         val layer = HillshadeLayer("look-relief", "look-relief").withProperties(
-            PropertyFactory.hillshadeShadowColor("#473B24"),
+            PropertyFactory.hillshadeShadowColor(arrayOf("#473B24")),
             PropertyFactory.hillshadeExaggeration(0.4f),
         )
         val firstLine = style.layers.firstOrNull { it is LineLayer }?.id ?: firstName

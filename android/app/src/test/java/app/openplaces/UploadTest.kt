@@ -183,11 +183,11 @@ class UploadTest {
     }
 
     private fun MockWebServer.shutdownAfterFirst() {
-        dispatcher = object : okhttp3.mockwebserver.QueueDispatcher() {
+        dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
             var served = 0
             override fun dispatch(request: RecordedRequest): MockResponse =
-                if (served++ == 0) super.dispatch(request) else MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START)
-        }.apply { enqueueResponse(upload(0)) }
+                if (served++ == 0) upload(0) else MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START)
+        }
     }
 
     @Test fun photoSizes() {

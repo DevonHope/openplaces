@@ -6,6 +6,8 @@
 #                              the OpenPlaces server serves those to phones as updates
 #   ./build.sh --debug         lint, unit tests and an unsigned-key debug APK; needs no signing
 #                              key or secrets at all (for CI)
+#   ./build.sh --checksums     write gradle/verification-metadata.xml anew, after a dependency
+#                              changed; look through the difference before committing it
 #
 # The release signing key is made on the first release build in $OPENPLACES_KEY_DIR (default
 # ~/.config/openplaces/keystore), outside the repo. Keep it and back it up: Android only
@@ -24,7 +26,8 @@ case "${1:-}" in
   "") ;;
   --publish) PUBLISH=${2:?--publish needs a folder} ;;
   --debug) MODE=debug ;;
-  *) echo "usage: $0 [--publish DIR | --debug]" >&2; exit 2 ;;
+  --checksums) MODE=checksums ;;
+  *) echo "usage: $0 [--publish DIR | --debug | --checksums]" >&2; exit 2 ;;
 esac
 
 IMAGE=openplaces-android-build
@@ -46,7 +49,7 @@ with_keys() {
 
 version=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
 code=$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts)
-TOOLS=/opt/android-sdk/build-tools/35.0.0
+TOOLS=/opt/android-sdk/build-tools/37.0.0
 
 # The APK may ask for exactly these. ACCESS_NETWORK_STATE is for WorkManager: uploads wait for
 # a network, and JobScheduler requires it for that constraint. AndroidX also declares (and uses)
@@ -64,6 +67,22 @@ check_permissions() {
     exit 1
   fi
 }
+
+if [[ $MODE == checksums ]]; then
+  # With an empty cache: Gradle only lists what it downloads, and a filled one hides files that
+  # a fresh machine needs. Emptied first, so that old versions don't stay on the list.
+  GRADLE_CACHE=$(mktemp -d "$GRADLE_CACHE/checksums.XXXXXX")
+  trap 'rm -rf "$GRADLE_CACHE"' EXIT
+  python3 - gradle/verification-metadata.xml <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+open(sys.argv[1], "w").write(re.sub(r"<components>.*</components>", "<components/>", text, flags=re.S))
+PY
+  run gradle --no-daemon -q --write-verification-metadata sha256 \
+    lintDebug testDebugUnitTest assembleDebug lintRelease assembleRelease
+  echo "Wrote gradle/verification-metadata.xml. Look through it with git diff."
+  exit 0
+fi
 
 if [[ $MODE == debug ]]; then
   run gradle --no-daemon -q lintDebug testDebugUnitTest assembleDebug
@@ -85,7 +104,7 @@ if [[ ! -f "$KEY_DIR/keystore.properties" ]]; then
   echo "Made a new signing key in $KEY_DIR: back it up. Without it no phone will accept an update."
 fi
 
-run gradle --no-daemon -q lintRelease testReleaseUnitTest assembleRelease
+run gradle --no-daemon -q lintRelease testDebugUnitTest assembleRelease
 
 apk="dist/OpenPlaces-$version.apk"
 cp app/build/outputs/apk/release/app-release-unsigned.apk dist/.unsigned.apk
