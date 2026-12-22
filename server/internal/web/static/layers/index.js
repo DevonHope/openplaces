@@ -9,15 +9,17 @@
 // gone). legend is an element under the layer's switch, hidden until the layer shows it.
 // on(event, fn) hears an event of the server's stream, or its "open"; call it once, not at
 // every add(). client is the id under which the server knows this page (see docs/API.md).
+// hit(map, point), if there, returns what a click on that spot does, or null; it goes before the places.
 // The map has one resolver for missing images, which transit.js uses.
 // The first in the list is drawn lowest.
 // docs/LAYERS.md explains the rules.
 import bikeLanes from "./bike-lanes.js";
 import closures from "./closures.js";
 import contributions from "./contributions.js";
+import lists from "./lists.js";
 import meshtastic from "./meshtastic.js";
 import sharedMobility from "./shared-mobility.js";
 import traffic from "./traffic.js";
 import transit from "./transit.js";
 
-export const layers = [traffic, transit, bikeLanes, contributions, meshtastic, sharedMobility, closures];
+export const layers = [traffic, transit, bikeLanes, contributions, meshtastic, sharedMobility, closures, lists];

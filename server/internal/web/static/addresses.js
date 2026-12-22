@@ -89,9 +89,11 @@ export function createAddresses(ctx, config) {
     const place = `${s.lat.toFixed(6)},${s.lon.toFixed(6)}`;
     const actions = el("div", { class: "actions" });
     if (ctx.directions()) actions.append(button(s.me ? "Directions from here" : "Directions", "primary", () => ctx.directions().open({ name: s.title, lat: s.lat, lon: s.lon }, s.me)));
+    const save = ctx.saver({ lat: s.lat, lon: s.lon, address: s.label });
+    actions.append(save.button);
     actions.append(button("Copy address", "", copy(s.label)), button("Copy link", "", copy(`${location.origin}/map?at=${place}#17/${s.lat.toFixed(5)}/${s.lon.toFixed(5)}`)));
     const here = el("section", { hidden: "" });
-    ctx.panel([el("h2", { text: s.title }), el("div", { class: "sub", text: s.detail }), s.note ? el("p", { class: "sub", text: s.note }) : null, actions, here,
+    ctx.panel([el("h2", { text: s.title }), el("div", { class: "sub", text: s.detail }), s.note ? el("p", { class: "sub", text: s.note }) : null, actions, save.section, here,
       el("section", { class: "sub" }, el("div", { text: place.replace(",", ", ") }), el("div", { class: "credit" }, ...credits(false)))].filter(Boolean), lift);
     drop(s.lat, s.lon); // panel() has just taken the previous one away
     if (s.spot) placesHere(s, here);

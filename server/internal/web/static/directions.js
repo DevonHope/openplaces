@@ -118,7 +118,8 @@ export function createDirections(ctx, config) {
     const mine = (looking = new AbortController()), q = input.value.trim(), here = q === (stops[i]?.name || "");
     const fixed = [tip("◎ My location", null, () => locate(i))];
     if (!q || here) fixed.push(el("li", { class: "sub", text: "or type a place or address, or click the map" }));
-    tips.replaceChildren(...fixed);
+    const own = ctx.saved(here ? "" : q).map((s) => tip(`${s.icon} ${s.name}`, s.address === s.name ? null : s.address, () => set(i, { ...(s.placeId ? { placeId: s.placeId } : {}), lat: s.lat, lon: s.lon, name: s.name })));
+    tips.replaceChildren(...own, ...fixed);
     tips.hidden = false;
     if (!q || here) return;
     const at = pointOf(q);
@@ -127,7 +128,7 @@ export function createDirections(ctx, config) {
     try { [found, street] = await Promise.all([search(q, mine.signal).then((r) => r.places), ctx.addresses?.geocode(q, 4, mine.signal).catch(() => street) ?? street]); } catch { return; }
     if (mine.signal.aborted) return;
     const streets = street.results.slice(0, street.likely ? 4 : 1).map((a) => tip(a.name, a.detail, () => set(i, asStop(a))));
-    tips.replaceChildren(...(street.likely ? streets : []), ...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))), ...(street.likely ? [] : streets),
+    tips.replaceChildren(...own, ...(street.likely ? streets : []), ...found.map((p) => tip(p.name, [p.category, p.address].filter(Boolean).join(" · "), () => set(i, asStop(p)))), ...(street.likely ? [] : streets),
       tip(`Search live for “${q}”`, null, () => live(q, i)), ...fixed);
   }
 

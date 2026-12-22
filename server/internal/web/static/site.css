@@ -98,6 +98,20 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
   .panel { width: 100%; height: 45vh; border-right: 0; border-top: 1px solid var(--line); }
 }
 
+/* ---- lists */
+.lists input:not([type="checkbox"]), .lists textarea, .lists select { font: inherit; padding: 0.35rem 0.6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+.lists .row { display: flex; flex-wrap: wrap; gap: 0.5rem 0.8rem; align-items: center; margin: 0.4rem 0; }
+.lists .row input[type="text"] { flex: 1; min-width: 8rem; }
+.lists label { display: block; padding: 0.15rem 0; }
+.lists form.edit { display: grid; gap: 0.4rem; padding: 0.4rem 0; }
+.lists .on { margin-bottom: 0.3rem; }
+.lists .editing { cursor: default; background: none; }
+.lists .adder { margin: 0.5rem 0; }
+.lists .adder input { width: 100%; }
+.lists p { margin: 0.3rem 0; }
+.textbtn.danger { color: var(--danger); }
+.results .saved { border-left: 3px solid var(--accent); padding-left: 0.6rem; }
+
 /* ---- layer legends, shared bikes */
 .legend { flex-basis: 100%; font-size: 0.82rem; color: var(--muted); margin: 0 0 0.3rem 1.5rem; }
 .legend[hidden] { display: none; }
@@ -113,7 +127,7 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 
 /* ---- directions */
 .panel [hidden] { display: none; }
-#go { margin-top: 0.6rem; }
+#go, #mine { margin-top: 0.6rem; }
 .directions h2 { margin: 0.25rem 0 0.5rem; font-size: 1.3rem; }
 .directions .back { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; }
 .stops { list-style: none; margin: 0; padding: 0; }

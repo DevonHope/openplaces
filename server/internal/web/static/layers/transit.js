@@ -255,7 +255,7 @@ function begin(next) {
     back.addEventListener("click", () => { trail.pop(); begin(last); });
     nodes.push(back);
   }
-  ctx.panel([...nodes, open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } }, trail.length === 0 && next.found);
+  ctx.panel([...nodes, open.root], () => { if (open === mine) { open = null; course = null; drawCourse(); look(); } });
   load(open);
   if (before !== open.feed) look();
 }
@@ -466,7 +466,7 @@ export default {
     return el("li", { class: "line", tabindex: "0" }, el("div", { class: "name" }, signOf(r), " " + name),
       el("div", { class: "sub", text: [KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ") }));
   },
-  open(r) { show({ type: "route", feed: r.feed, id: r.id, found: true }, true); },
+  open(r) { show({ type: "route", feed: r.feed, id: r.id }, true); },
 
   show(_, visible) {
     on = visible;
