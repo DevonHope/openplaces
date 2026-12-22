@@ -196,6 +196,21 @@ they or a friend run.
   map, search, category chips and place details answer from the saved regions, with a small
   "Offline: saved regions only" banner. Signing out, or connecting a different server,
   deletes all saved regions.
+- **My lists.** Everybody keeps lists of places for themselves (Homes, Work places, Want to
+  go, Been there, and their own). *Save* on a place, or on an address or dropped pin (with an
+  optional name such as "Mum's"), opens all lists as toggles, an edit for the note, date and
+  own name on each, and *New list* (name and one emoji). The bookmarks button by the search
+  bar opens the lists: counts, what is on each (a tap goes to it on the map), edit, move,
+  remove with *Undo*, rename and icon, delete (not for the four fixed lists), and *Add an
+  address* (address search or the phone's position) on Homes and Work places. On the map,
+  saved things wear their first list's emoji on a white badge above the places, with their
+  name (switch: *My lists* in Layers). Typing a saved name, a list's name, or "home" / "work"
+  (also after renaming) lists those first; the user's own word for a saved point never goes
+  to live search. Homes and work places are offered for an empty directions field. Lists
+  load at the start, after `event: lists` and after a reconnect, never on a timer. The last
+  answer is kept in the app's private storage, so lists read offline (changes need the
+  server); it is deleted when the server or token changes, or on sign-out. A server without
+  lists (404) shows none of this.
 - Connect links: the server's web portal ("Connect a phone") shows an
   `openplaces://connect?server=…&token=…` link and QR code. Opening it on the phone asks
   you to confirm the server's host before anything is saved.
@@ -215,6 +230,8 @@ they or a friend run.
   `127.0.0.1` and `10.0.2.2` (the Android emulator's address for your computer), for
   development; the network security config enforces the same rule.
 - Links from place data are opened only if they are `http(s)` web links.
+- Lists are private: their content is never logged, and the copy for offline use lives in the
+  app's no-backup folder (`lists.json`), tied to the server it came from.
 - Saved regions live in the app's private database (`offline.db`) and MapLibre's offline
   store, both excluded from backups like everything else.
 - Permissions: `INTERNET`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`,
@@ -321,16 +338,20 @@ app/src/main/java/app/openplaces/
   data/Transit.kt         transit answers, departure and time wording, line widths
   data/PlaceMix.kt        the server's "every kind takes turns" order, for saved regions
   data/Addresses.kt       address answers, honest wording, sheets, share links
+  data/Lists.kt           lists answers, search matching, icons, map features, the offline copy
   data/Directions.kt      directions answer, polyline6, route words, Google Maps link, route
                           tracking, off-route gate, voice timing
   ui/DirectionsModel.kt   stops, modes, options, routes, following
   ui/DirectionsPanel.kt   the directions panel, follow view, climbs
   ui/TransitTrips.kt      transit options, trip cards and legs
   ui/AddressViews.kt      address rows and the address sheet
+  ui/ListsModel.kt        lists: loading, the offline copy, changes and what went wrong
+  ui/ListsViews.kt        the Save sheet, entry editor, new list form
+  ui/ListsScreen.kt       "My lists" and one list's entries; "Add an address"
   ui/Location.kt          one position, or positions while in front
   ui/overlays/            the map layers: the route (unlisted), bike lanes, road closures,
                           traffic, notes-and-photos rings, Meshtastic nodes, shared bikes,
-                          public transit
+                          public transit, the user's lists
 app/src/test/             JVM unit tests; fixtures in resources/fixtures/ follow docs/API.md.
                           The offline store's SQL runs on desktop SQLite (sqlite-jdbc) there.
 ```

@@ -62,6 +62,9 @@ sealed interface ServerEvent {
     /** Notes, photos or videos on that place changed. */
     data class ContributionsChangedOn(val placeId: Long) : ServerEvent
 
+    /** Something on the user's own lists changed, on any of their devices. */
+    data object Lists : ServerEvent
+
     companion object {
         /** Maps a parsed event to what the app understands; unknown or unreadable ones are dropped. */
         fun from(e: SseEvent): ServerEvent? = runCatching {
@@ -73,6 +76,7 @@ sealed interface ServerEvent {
                 "closures" -> ApiJson.decodeFromString(PlacesChanged.serializer(), e.data).bbox
                     .takeIf { it.size == 4 }?.let { Closures(Bbox(it[0], it[1], it[2], it[3])) }
                 "shared-mobility" -> ApiJson.decodeFromString(MobilityNews.serializer(), e.data).let { Mobility(it.changed, it.systems.orEmpty()) }
+                "lists" -> Lists
                 "contributions" -> ContributionsChangedOn(ApiJson.decodeFromString(ContributionsChanged.serializer(), e.data).placeId)
                 else -> null
             }

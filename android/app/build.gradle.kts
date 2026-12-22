@@ -25,8 +25,8 @@ android {
         targetSdk = 35
         // Raise both for every release: Android only installs an update with a higher versionCode,
         // and the app offers an update when the server's APK has a higher one.
-        versionCode = 13
-        versionName = "0.9.3"
+        versionCode = 14
+        versionName = "0.10.0"
         // MapLibre's native code is most of the APK; 32-bit x86 phones do not exist in practice.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

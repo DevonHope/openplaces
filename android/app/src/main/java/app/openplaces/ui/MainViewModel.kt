@@ -55,6 +55,11 @@ import app.openplaces.data.ServerEvent
 import app.openplaces.data.BaseMaps
 import app.openplaces.data.PlaceMarkers
 import app.openplaces.data.TapSelection
+import app.openplaces.data.ListsCache
+import app.openplaces.data.SaveTarget
+import app.openplaces.data.Saved
+import app.openplaces.data.SavedPlaces
+import app.openplaces.ui.overlays.ListsOverlay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -159,6 +164,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     var server by mutableStateOf(store.server()); private set
+
+    /** The user's own lists (hidden when the server is older than them). */
+    val lists: ListsModel = ListsModel(
+        scope = viewModelScope,
+        api = { api },
+        server = { server?.serverUrl },
+        hub = events,
+        cache = ListsCache(File(app.noBackupFilesDir, "lists.json")),
+        onUnauthorized = { connection = Connection.Unauthorized },
+        changed = { listsLayer.draw() },
+    )
+    private val listsLayer = ListsOverlay({ lists }) { openSaved(it.item) }
     var connection by mutableStateOf<Connection>(Connection.NotConfigured); private set
     /** The last /config this server gave; kept offline, so a shown route stays usable. */
     private var lastConfig by mutableStateOf<ServerConfig?>(null)
@@ -175,6 +192,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         changed = { directionsLayer.draw() },
         geocode = { q -> api?.takeIf { addressesOn }?.let { c -> runCatching { c.geocode(q, lastViewport?.center, 4) }.getOrNull() } },
         reverse = { lat, lon -> api?.takeIf { addressesOn }?.let { c -> runCatching { c.reverse(lat, lon) }.getOrNull() } },
+        shortcuts = {
+            SavedPlaces.shortcuts(lists.lists).map { (i, l) ->
+                Suggestion("${l.icon} ${i.name}", SavedPlaces.where(i) ?: l.name, Stop(i.lat, i.lon, i.name, i.placeId))
+            }
+        },
     )
     private val directionsLayer = DirectionsLayer({ directions }, { addressSheet?.let { it.lat to it.lon } })
 
@@ -223,6 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Optional map layers, in the order the Layers sheet lists them (the route first, unlisted). */
     val overlays: List<MapOverlay> = listOf(
         directionsLayer,
+        listsLayer,
         BikeLanesOverlay(viewModelScope, { api }, { server?.serverUrl }),
         ClosuresOverlay(viewModelScope, { api }) { lastConfig?.closures != null },
         TrafficOverlay({ lastConfig?.trafficColors }, { server?.serverUrl }, { !offlineMode && connection !is Connection.Offline }),
@@ -299,8 +322,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** What the map draws: the loaded places plus the open one, if it came from elsewhere. */
     val shownPlaces: List<PlaceSummary>
         get() {
-            val all = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
-            return if (effectiveOverlays[TransitOverlay.ID] == true) PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id) else all
+            val layers = effectiveOverlays
+            var all = PlaceMarkers.shown(places, sheet?.summary, searchResults.orEmpty())
+            if (layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
+            // A saved place has its list's badge and name on top: no second marker under it.
+            if (layers[ListsOverlay.ID] == true) {
+                val saved = SavedPlaces.placeIds(lists.lists)
+                if (saved.isNotEmpty()) all = all.filter { it.id !in saved }
+            }
+            return all
         }
 
     /** Search results get their own (red) marker while the results list shows. */
@@ -386,6 +416,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         TileAuth.use(settings?.serverUrl, settings?.token)
         places = emptyList(); categories = emptyList(); selectedCategory = null
         searchResults = null; sheet = null; update = UpdateState.None
+        lists.restore()
         refreshConfig()
     }
 
@@ -410,6 +441,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     cameraChannel.send(CameraCommand.JumpTo(config.defaultCenter.lat, config.defaultCenter.lon, config.defaultZoom ?: 12.0))
                 }
                 offerUpdate(config.app)
+                lists.load()
                 loadCategories(client)
                 reloadPlaces()
             } catch (e: CancellationException) {
@@ -487,6 +519,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun followEvents() {
         events.events().collect { e ->
             overlays.forEach { it.onEvent(e) }
+            lists.onEvent(e)
             when (e) {
                 ServerEvent.Connected -> {
                     reloadPlaces(EVENT_DEBOUNCE_MS)
@@ -496,7 +529,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 is ServerEvent.ContributionsChangedOn -> if (sheet?.summary?.id == e.placeId) loadContributions(e.placeId)
                 is ServerEvent.Closures -> directions.closuresChanged(e.bbox)
                 ServerEvent.Unauthorized -> connection = Connection.Unauthorized
-                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility, is ServerEvent.Transit -> Unit
+                is ServerEvent.Disconnected, is ServerEvent.RegionUpdate, is ServerEvent.Mobility, is ServerEvent.Transit, ServerEvent.Lists -> Unit
             }
         }
     }
@@ -553,8 +586,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val street = streetAsked?.await() == true
             val line = linesAsked.await()
             if (street && !line) AddressText.view(addressResults.first()).let(::showView)
-            // Neither an address nor a line is sent to the source.
-            val likely = street || line
+            // Neither an address, a line nor the user's own word for something saved is sent to the source.
+            val likely = street || line || savedExact
             val live = near?.takeIf { !likely }?.let { center ->
                 liveSearching = true
                 async { liveSearch(client, q, center) }
@@ -603,6 +636,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onQueryChange(text: String) {
         query = text
         if (searching || liveSearching) cancelSearch()
+        // What is saved under this text: from the phone, at once.
+        val found = if (lists.supported) SavedPlaces.find(lists.lists, text) else SavedPlaces.Found(emptyList(), false)
+        savedResults = found.items
+        savedExact = found.exact
         // Addresses (from 3 characters) and transit lines (from the first) as you type: after a
         // 200 ms pause, the older requests cancelled.
         typingJob?.cancel()
@@ -617,6 +654,51 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val l = async { lookUpLines(client, text, near) }
             a?.await(); l.await()
         }
+    }
+
+    // ---- saved places in the search (first, with their list's icon)
+
+    var savedResults by mutableStateOf<List<Saved>>(emptyList()); private set
+    private var savedExact = false
+
+    /** Something saved chosen (in the search, on the map, in the lists): a place opens its sheet, a point its address page. */
+    fun openSaved(i: app.openplaces.data.ListItem) {
+        closeResults()
+        val placeId = i.placeId
+        if (placeId != null) {
+            closeAddress()
+            openPlace(PlaceSummary(placeId, i.placeName ?: i.name, i.category, i.lat, i.lon, i.address), flyTo = true)
+            return
+        }
+        closeSheet()
+        reverseJob?.cancel()
+        cameraChannel.trySend(CameraCommand.Reveal(i.lat, i.lon, (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0)))
+        addressSheet = AddressSheet(
+            title = i.name, detail = i.address?.takeIf { it != i.name } ?: "", note = i.note.ifBlank { null },
+            lat = i.lat, lon = i.lon, label = i.address ?: i.name, spot = true, address = i.address,
+        )
+        directionsLayer.draw()
+    }
+
+    /** What the Save button of a place or an address page is about. */
+    fun saveTarget(p: PlaceSummary) = SaveTarget(p.id, p.lat, p.lon, p.name, p.address)
+
+    fun saveTarget(a: AddressSheet) = SaveTarget(null, a.lat, a.lon, a.title, a.address)
+
+    /** Houses for a typed address (the lists screen's "Add an address"); nothing without addresses. */
+    suspend fun findHouses(q: String): List<AddressResult> = api?.takeIf { addressesOn }?.let { c ->
+        try {
+            c.geocode(q, lastViewport?.center, 5).results.filter { it.match in setOf("exact", "near", "crossing") }
+        } catch (e: ApiException) {
+            emptyList()
+        }
+    }.orEmpty()
+
+    /** The address at the phone's position, for "Use my location"; null without one. */
+    suspend fun addressAtPhone(): Pair<LatLon, AddressResult?>? {
+        val loc = PhoneLocation.current(getApplication()) ?: return null
+        val a = api?.takeIf { addressesOn }?.let { c -> try { c.reverse(loc.latitude, loc.longitude) } catch (e: ApiException) { null } }
+        return LatLon(loc.latitude, loc.longitude) to a
     }
 
     // ---- transit lines in the search (only when the server has timetables)
@@ -720,7 +802,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A tap on nothing: closes the search list, or shows the address of the spot. */
     fun onEmptyTap(lat: Double, lon: Double): Boolean {
-        if (searchResults != null || addressLikely || lineLikely) {
+        if (searchResults != null || addressLikely || lineLikely || savedResults.isNotEmpty()) {
             closeResults()
             return true
         }
@@ -752,6 +834,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         addressNote = null
         lineResults = emptyList()
         lineLikely = false
+        savedResults = emptyList()
+        savedExact = false
     }
 
     fun closeResults() {
@@ -760,6 +844,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         addressResults = emptyList()
         lineLikely = false
         lineResults = emptyList()
+        savedResults = emptyList()
+        savedExact = false
     }
 
     // ---- place details
@@ -942,6 +1028,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val previous = server
         store.saveServer(s)
         testResult = null
+        // Lists are the user's own: another server or token, another person's maybe.
+        if (previous != s) lists.forget()
         connect(s)
         // Saved regions belong to the server they came from (place ids are per server).
         if (previous != null && previous.serverUrl != s.serverUrl) {
@@ -980,6 +1068,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.clearServer()
         store.camera = null
         testResult = null
+        lists.forget()
         connect(null)
         uploads.clear()
         viewModelScope.launch { regions.clearAll() }

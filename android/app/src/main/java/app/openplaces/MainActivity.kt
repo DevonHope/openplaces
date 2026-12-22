@@ -16,13 +16,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.openplaces.ui.AddRegionScreen
 import app.openplaces.ui.ConnectDialog
+import app.openplaces.ui.ListsScreen
 import app.openplaces.ui.RegionsScreen
 import app.openplaces.ui.MainScreen
 import app.openplaces.ui.MainViewModel
 import app.openplaces.ui.OpenPlacesTheme
 import app.openplaces.ui.SettingsScreen
 
-private enum class Screen { Map, Settings, Regions, AddRegion }
+private enum class Screen { Map, Settings, Regions, AddRegion, Lists }
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
@@ -35,10 +36,14 @@ class MainActivity : ComponentActivity() {
             OpenPlacesTheme {
                 var screen by rememberSaveable { mutableStateOf(Screen.Map) }
                 when (screen) {
-                    Screen.Map -> MainScreen(vm, onOpenSettings = { screen = Screen.Settings })
+                    Screen.Map -> MainScreen(vm, onOpenSettings = { screen = Screen.Settings }, onOpenLists = { screen = Screen.Lists })
                     Screen.Settings -> SettingsScreen(vm, onBack = { screen = Screen.Map }, onOpenRegions = { screen = Screen.Regions })
                     Screen.Regions -> RegionsScreen(vm, onBack = { screen = Screen.Settings }, onAdd = { screen = Screen.AddRegion })
                     Screen.AddRegion -> AddRegionScreen(vm, onDone = { screen = Screen.Regions })
+                    Screen.Lists -> ListsScreen(vm, onBack = { screen = Screen.Map }, onShow = { item ->
+                        screen = Screen.Map
+                        vm.openSaved(item)
+                    })
                 }
                 ConnectDialog(vm)
                 // Status and navigation bar icons readable: by the base map on the map screen

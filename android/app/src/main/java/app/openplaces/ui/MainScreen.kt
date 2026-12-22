@@ -94,6 +94,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.graphics.Brush
 import app.openplaces.data.TransitText
+import app.openplaces.data.Saved
+import app.openplaces.data.SavedPlaces
+import androidx.compose.material.icons.filled.Bookmarks
 import app.openplaces.data.TransitLine
 import app.openplaces.data.BaseMaps
 import app.openplaces.data.AddressResult
@@ -109,7 +112,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 @Composable
-fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
+fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit, onOpenLists: () -> Unit) {
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -136,7 +139,7 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         if (granted.values.any { it }) showLocation() else say("Location permission was not granted.")
     }
 
-    BackHandler(enabled = vm.searchResults != null) { vm.closeResults() }
+    BackHandler(enabled = vm.searchResults != null || vm.savedResults.isNotEmpty()) { vm.closeResults() }
     BackHandler(enabled = vm.directions.open && vm.directions.following == null) { vm.directions.close() }
 
     val d = vm.directions
@@ -208,11 +211,17 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
                 },
                 onClear = vm::clearSearch,
                 onOpenSettings = onOpenSettings,
+                onOpenLists = if (vm.lists.supported && vm.server != null) onOpenLists else null,
             )
             if (directionsShown) {
                 if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
-            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely) {
+            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely || vm.savedResults.isNotEmpty()) {
                 SearchResults(
+                    saved = vm.savedResults,
+                    onPickSaved = {
+                        focus.clearFocus()
+                        vm.openSaved(it.item)
+                    },
                     lines = TransitText.linesToList(vm.lineLikely, vm.lineResults),
                     miles = vm.directions.miles,
                     onPickLine = {
@@ -345,6 +354,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
         PlaceDetailsSheet(
             sheet = sheet, onDismiss = vm::closeSheet, onRetry = { vm.retryDetails() },
             onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
+            saved = if (vm.lists.supported && vm.server != null) SavedPlaces.at(vm.lists.lists, vm.saveTarget(sheet.summary)).isNotEmpty() else null,
+            onSave = { vm.lists.startSave(vm.saveTarget(sheet.summary)) },
         ) {
             contributionItems(vm, sheet)
         }
@@ -353,6 +364,8 @@ fun MainScreen(vm: MainViewModel, onOpenSettings: () -> Unit) {
     vm.overlays.forEach { it.Content() }
 
     AddressSheetView(vm)
+
+    SaveSheet(vm.lists)
 
     vm.chooser?.let { list -> PlaceChooser(list, onPick = { vm.openPlace(it, flyTo = false) }, onDismiss = vm::closeChooser) }
 
@@ -508,6 +521,8 @@ private fun SearchField(
     onSearch: () -> Unit,
     onClear: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** The user's own lists; null when the server has none. */
+    onOpenLists: (() -> Unit)?,
 ) {
     Surface(shape = RoundedCornerShape(28.dp), shadowElevation = 4.dp, tonalElevation = 2.dp) {
         TextField(
@@ -522,6 +537,7 @@ private fun SearchField(
                     if (query.isNotEmpty()) {
                         IconButton(onClick = onClear) { Icon(Icons.Filled.Close, contentDescription = "Clear search") }
                     }
+                    if (onOpenLists != null) IconButton(onClick = onOpenLists) { Icon(Icons.Filled.Bookmarks, contentDescription = "My lists") }
                     IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
                 }
             },
@@ -554,6 +570,8 @@ private fun CategoryChips(vm: MainViewModel) {
 
 @Composable
 private fun SearchResults(
+    saved: List<Saved>,
+    onPickSaved: (Saved) -> Unit,
     lines: List<TransitLine>,
     miles: Boolean,
     onPickLine: (TransitLine) -> Unit,
@@ -574,14 +592,19 @@ private fun SearchResults(
             if (liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
             val places = results.orEmpty()
             when {
-                searching && results == null && addresses.isEmpty() && lines.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                searching && results == null && addresses.isEmpty() && lines.isEmpty() && saved.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(28.dp))
                 }
-                places.isEmpty() && addresses.isEmpty() && lines.isEmpty() -> Text(
+                places.isEmpty() && addresses.isEmpty() && lines.isEmpty() && saved.isEmpty() -> Text(
                     if (liveSearching) "Searching more widely…" else if (searching) "Searching…" else "No places match.",
                     Modifier.padding(20.dp),
                 )
                 else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
+                    // The user's own first: what is saved under this text.
+                    items(saved, key = { "saved-${SavedPlaces.key(it.item)}" }) { s ->
+                        SavedRow(s) { onPickSaved(s) }
+                        HorizontalDivider()
+                    }
                     // Lines first (all of them when one is likely meant, else two).
                     items(lines, key = { "line-${it.feed}-${it.id}" }) { l ->
                         LineRow(l, miles) { onPickLine(l) }

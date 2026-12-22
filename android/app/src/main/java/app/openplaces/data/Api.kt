@@ -306,6 +306,25 @@ class ApiClient(
         }.build(),
     )
 
+    // ---- the user's own lists (private: never logged)
+
+    /** Everything on every list; 404 means the server is older than lists. */
+    suspend fun lists(): ListsResponse = get(url("lists"))
+
+    suspend fun createList(name: String, icon: String?): SavedList =
+        fetch(url("lists"), "POST", json(NewList.serializer(), NewList(name.trim(), icon?.trim())))
+
+    suspend fun editList(id: Long, patch: ListPatch) = noContent(url("lists", id.toString()), "PATCH", json(ListPatch.serializer(), patch))
+
+    suspend fun deleteList(id: Long) = noContent(url("lists", id.toString()), "DELETE")
+
+    suspend fun addItem(listId: Long, item: NewItem): ListItem =
+        fetch(url("lists", listId.toString(), "items"), "POST", json(NewItem.serializer(), item))
+
+    suspend fun editItem(id: Long, patch: ItemPatch): ListItem = fetch(url("list-items", id.toString()), "PATCH", json(ItemPatch.serializer(), patch))
+
+    suspend fun deleteItem(id: Long) = noContent(url("list-items", id.toString()), "DELETE")
+
     // ---- notes, photos and videos
 
     suspend fun placeContributions(placeId: Long): Contributions = get(url("places", placeId.toString(), "contributions"))

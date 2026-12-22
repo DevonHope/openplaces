@@ -39,6 +39,7 @@ import app.openplaces.data.AddressCredit
 import app.openplaces.data.AddressResult
 import app.openplaces.data.AddressText
 import app.openplaces.data.PlaceLinksText
+import app.openplaces.data.SavedPlaces
 import java.util.Locale
 
 /** An address in a list: a pin, its two lines, and what isn't certain about it. */
@@ -93,6 +94,10 @@ fun AddressSheetView(vm: MainViewModel) {
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (vm.directions.available) Button(onClick = { vm.directionsToAddress(s) }) { Text("Directions") }
+                    if (vm.lists.supported && vm.server != null && !s.loading) {
+                        val target = vm.saveTarget(s)
+                        SaveButton(SavedPlaces.at(vm.lists.lists, target).isNotEmpty()) { vm.lists.startSave(target) }
+                    }
                     OutlinedButton(onClick = { share(context, AddressText.shareText(s, server)) }) { Text("Share") }
                     OutlinedButton(onClick = { copy(context, "Address", s.label) }) { Text("Copy address") }
                     if (server != null) OutlinedButton(onClick = { copy(context, "Link", AddressText.shareLink(server, s.lat, s.lon)) }) { Text("Copy link") }

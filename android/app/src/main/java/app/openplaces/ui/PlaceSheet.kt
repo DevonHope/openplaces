@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Email
@@ -91,13 +93,16 @@ fun PlaceDetailsSheet(
     onRetry: () -> Unit,
     /** Our directions to the place; null when the server has none (then only "Open in…"). */
     onDirections: ((PlaceSummary) -> Unit)? = null,
+    /** On any of the user's lists; null when the server has no lists. */
+    saved: Boolean? = null,
+    onSave: () -> Unit = {},
     extra: LazyListScope.() -> Unit = {},
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             item { Header(sheet.summary, sheet.place) }
-            item { Actions(sheet.summary, sheet.place, onDirections) }
+            item { Actions(sheet.summary, sheet.place, onDirections, saved, onSave) }
             val place = sheet.place
             when {
                 place != null -> details(place)
@@ -134,7 +139,7 @@ private fun Header(s: PlaceSummary, place: Place?) {
 }
 
 @Composable
-private fun Actions(s: PlaceSummary, place: Place?, onDirections: ((PlaceSummary) -> Unit)?) {
+private fun Actions(s: PlaceSummary, place: Place?, onDirections: ((PlaceSummary) -> Unit)?, saved: Boolean?, onSave: () -> Unit) {
     val context = LocalContext.current
     LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -149,6 +154,7 @@ private fun Actions(s: PlaceSummary, place: Place?, onDirections: ((PlaceSummary
                 }
             }
         }
+        if (saved != null) item { SaveButton(saved, onSave) }
         // Hand the trip to another navigation app (the main way when the server has no directions).
         item {
             val open: @Composable () -> Unit = {
@@ -443,5 +449,15 @@ private fun Footer(p: Place) {
             )
         }
         p.updatedAt?.let { Text("Updated ${shortDate(it)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** "Save" (or "Saved", when on any list): opens the lists to put it on. */
+@Composable
+fun SaveButton(saved: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick) {
+        Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (saved) "Saved" else "Save")
     }
 }

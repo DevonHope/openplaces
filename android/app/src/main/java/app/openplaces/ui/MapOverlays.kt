@@ -45,7 +45,10 @@ interface MapOverlay {
     /** The camera stopped (called whether the layer is on or not; load only when on). */
     fun onCameraIdle(viewport: Viewport) {}
 
-    /** A tap no place claimed (places lie on top). True when this layer handled it. */
+    /** Its markers lie over the places, so taps go to it before them (the user's own lists). */
+    val tapsFirst: Boolean get() = false
+
+    /** A tap no place claimed (places lie on top), or any tap when [tapsFirst]. True when this layer handled it. */
     fun onTap(map: MapLibreMap, at: PointF, reachPx: Float): Boolean = false
 
     /** Something the server pushed on `/events`. */

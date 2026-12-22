@@ -72,6 +72,8 @@ class DirectionsModel(
     private val geocode: suspend (String) -> GeocodeResponse? = { null },
     /** The address of a point stop, to name it. */
     private val reverse: suspend (Double, Double) -> AddressResult? = { _, _ -> null },
+    /** Homes and work places from the user's lists, offered for an empty field. */
+    private val shortcuts: () -> List<Suggestion> = { emptyList() },
 ) {
     /** Transit: when to go (not kept) and what to prefer (kept on the phone). */
     var transit by mutableStateOf(transitStore.first()); private set
@@ -244,7 +246,7 @@ class DirectionsModel(
         val fixed = listOf(Suggestion("My location", null, null, ACTION_LOCATE))
         val same = q == stops.getOrNull(i)?.name
         if (q.isEmpty() || same) {
-            suggestions = fixed + Suggestion("or type a place or address, or tap the map", null, null, ACTION_HINT)
+            suggestions = fixed + shortcuts() + Suggestion("or type a place or address, or tap the map", null, null, ACTION_HINT)
             return
         }
         DirectionsText.parsePoint(q)?.let { suggestions = listOf(Suggestion(it.name, "Point on the map", it)); return }

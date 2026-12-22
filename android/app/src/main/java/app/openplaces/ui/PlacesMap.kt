@@ -173,15 +173,18 @@ fun PlacesMap(
             }
             m.addOnMapClickListener { latLng ->
                 val result = placesAt(m, latLng, density.density)
+                val at = m.projection.toScreenLocation(latLng)
+                val reach = TAP_REACH_DP * density.density
                 if (pickCallback(latLng.latitude, latLng.longitude, (result as? TapSelection.Result.Open)?.id)) {
+                    true
+                } else if (currentOverlays.any { it.tapsFirst && it.onTap(m, at, reach) }) {
                     true
                 } else if (result !is TapSelection.Result.Nothing) {
                     tapCallback(result)
                     true
                 } else {
                     // Places lie on top; a tap on nothing of theirs may be meant for a layer.
-                    val at = m.projection.toScreenLocation(latLng)
-                    currentOverlays.any { it.onTap(m, at, TAP_REACH_DP * density.density) } ||
+                    currentOverlays.any { !it.tapsFirst && it.onTap(m, at, reach) } ||
                         emptyTapCallback(latLng.latitude, latLng.longitude)
                 }
             }

@@ -54,6 +54,8 @@ data class AddressSheet(
     val label: String,
     /** A house, crossing or spot (not a street or area): show the places right there. */
     val spot: Boolean,
+    /** The address to save it with (null for a spot without one: then it needs a name). */
+    val address: String?,
     val loading: Boolean = false,
 )
 
@@ -94,17 +96,17 @@ object AddressText {
         else View.At(a.lat, a.lon, if (a.match in HOUSE) 17.0 else 13.0)
     }
 
-    fun sheet(a: AddressResult) = AddressSheet(a.name, a.detail, doubt(a), a.lat, a.lon, a.label.ifBlank { a.name }, spot = a.match in HOUSE)
+    fun sheet(a: AddressResult) = AddressSheet(a.name, a.detail, doubt(a), a.lat, a.lon, a.label.ifBlank { a.name }, spot = a.match in HOUSE, address = a.label.ifBlank { a.name })
 
     /** The address of a spot (a long press, or "my location"); the pin stays on the spot itself. */
     fun spotSheet(lat: Double, lon: Double, a: AddressResult?, me: Boolean, miles: Boolean = false): AddressSheet {
         val point = String.format(Locale.ROOT, "%.5f, %.5f", lat, lon)
         val you = if (me) "You are here." else null
-        if (a == null) return AddressSheet(point, "No address near this spot.", you, lat, lon, point, spot = true)
+        if (a == null) return AddressSheet(point, "No address near this spot.", you, lat, lon, point, spot = true, address = null)
         val beside = if (a.match == "exact") null else "The nearest known address, ${distance(a.distance ?: 0.0, miles)} away."
         return AddressSheet(
             (if (beside != null) "Near " else "") + a.name, a.detail, listOfNotNull(you, beside).joinToString(" ").ifEmpty { null },
-            lat, lon, a.label.ifBlank { a.name }, spot = true,
+            lat, lon, a.label.ifBlank { a.name }, spot = true, address = a.label.ifBlank { a.name },
         )
     }
 
