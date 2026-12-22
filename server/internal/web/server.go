@@ -4,6 +4,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -204,11 +205,29 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /tokens/{id}/revoke", s.sessionAuth(s.sameOrigin(s.revokeToken)))
 	mux.Handle("GET /download/openplaces.apk", s.sessionAuth(func(w http.ResponseWriter, r *http.Request, _ string) { s.serveAPK(w, r) }))
 	static, _ := fs.Sub(assets, "static")
+	version := versionOf(static)
 	mux.Handle("GET /static/", s.sessionAuth(func(w http.ResponseWriter, r *http.Request, _ string) {
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		// Asked for every time, so a page never mixes scripts of two versions; mostly answered with a 304.
+		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("ETag", version)
 		http.StripPrefix("/static/", http.FileServerFS(static)).ServeHTTP(w, r)
 	}))
 	return securityHeaders(mux)
+}
+
+// versionOf makes an ETag for all files of a built-in folder together.
+func versionOf(files fs.FS) string {
+	h := sha256.New()
+	fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(files, path)
+		fmt.Fprintf(h, "%s %d ", path, len(b))
+		h.Write(b)
+		return err
+	})
+	return fmt.Sprintf(`"%x"`, h.Sum(nil)[:12])
 }
 
 func securityHeaders(next http.Handler) http.Handler {
