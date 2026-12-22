@@ -94,7 +94,6 @@ update once per launch.
 - Scheduled refreshes of old places; an admin page showing all regions and their progress.
 - Image proxy and cache on the server, so phones don't fetch photos from Google directly
   (privacy) and photos survive link expiry.
-- Favourites and lists, synced per user.
 - "Open now" computed from hours and the place's time zone.
 - Merge OpenStreetMap POIs (ODbL) so areas without scrapes still have places.
 

@@ -150,6 +150,7 @@ Server-Sent Events. Keep it open only while a screen needs it; reconnect with a 
   changed. Reload the layer if it overlaps the map, and ask again for a car route that runs through it.
 - `event: contributions`, data `{"placeId": 17}`: notes, photos or videos on that place changed;
   reload them if the place is open. Changes to private ones are only sent to their owner.
+- `event: lists`: something on the user's own lists changed, on any of their devices; load `/lists` again.
 - `event: shared-mobility`: news for a client that follows shared bikes, see below. Only sent
   when the stream was opened with `?client=<id>`.
 - `event: transit`: news for a client that follows public transit, see below. Also only with `?client=<id>`.
@@ -684,6 +685,44 @@ layer is on; don't refresh on a timer; when the camera stops and the pictures ar
 them again under a new `?at=<number>`; keep them no longer than `Cache-Control` says, and never offline.
 Show `attribution` on the map and link `terms`. Legend: green flowing, yellow heavy, red queuing, red dashes blocked.
 Say that directions don't know this traffic. 503: this month's allowance is used up; 502: not available right now.
+
+## Lists
+
+Everybody keeps lists of places for themselves. Only their owner can see them: others, admins
+included, get a 404. Four are there from the start, by `kind`: `home` (Homes), `work` (Work places),
+`want` (Want to go) and `been` (Been there). They can be renamed but not deleted; all others are `custom`.
+
+What is on a list is a place, or a point with an address, as most homes are.
+
+| Request | Answer |
+|---|---|
+| `GET /api/v1/lists` | `{"lists": [List, …]}`: all of them with everything on them; the four first, then by name |
+| `POST /api/v1/lists` with `{"name": "Summer trip", "icon": "🏖️"}` | 201 and the `List`. `name` is 1-60 characters and used once per person (409); `icon` is one emoji, ⭐ if left out. At most 100 lists (409) |
+| `PATCH /api/v1/lists/{id}` with `name`, `icon` or both | 204 |
+| `DELETE /api/v1/lists/{id}` | 204, with everything on it. 409 for the four that everybody has |
+| `POST /api/v1/lists/{id}/items` with `{"placeId": 17}` or `{"lat": 51.5034, "lon": -0.1276, "address": "88 Harbour St, Springfield"}` | 201 and the `Item`. Both can have `name` (up to 120 characters), `note` (1000) and `date`; a point needs a `name` or an `address`. 409 when it is on that list already, or with 5000 items on all lists |
+| `PATCH /api/v1/list-items/{id}` with any of `name`, `note`, `date`, `listId` | the `Item`. `listId` moves it to another list. `""` removes a date or note, and gives a place its own name back |
+| `DELETE /api/v1/list-items/{id}` | 204 |
+
+A 404 from `GET /lists` itself means that the server is older than this feature: leave it out.
+
+```json
+{
+  "id": 3, "kind": "want", "name": "Want to go", "icon": "🚩", "createdAt": "2026-12-22T17:30:00Z",
+  "items": [
+    {"id": 9, "listId": 3, "placeId": 17, "placeName": "Example Café", "name": "Example Café", "category": "Cafe",
+     "address": "1 Example St", "lat": 51.5, "lon": -0.12, "note": "Try the cake", "date": null, "addedAt": "2026-12-22T17:30:00Z"}
+  ]
+}
+```
+
+- Items come newest first. `name` is what to show: the owner's name for it, else the place's.
+- `placeName` is `null` for a point. `placeId` is `null` for a point, and while the server has no record of the place:
+  show both from what the item says.
+- `date` is a day such as `"2026-12-20"`, or `null`: when somebody went, or wants to go.
+- Whether a place is on a list, what to mark on the map and what fits a search text, clients work out from this one
+  answer. Load it at the start and after `event: lists`.
+- A home address is private: don't log it, and keep any copy in the app's own storage only.
 
 ## Notes, photos and videos
 

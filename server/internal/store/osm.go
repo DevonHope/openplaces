@@ -663,6 +663,11 @@ func (s *settler) show(id int64) error {
 				return err
 			}
 		}
+		// Where both were on a list, this one stays as a point, with its note.
+		if _, err := s.tx.Exec(`UPDATE OR IGNORE list_items SET (place_id, place_key, place_name) =
+			(SELECT id, place_key, name FROM places WHERE id=?) WHERE place_id=?`, next, id); err != nil {
+			return err
+		}
 		return dropPlace(s.tx, id)
 	}
 	if own && !shown {

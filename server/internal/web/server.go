@@ -185,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes", mount.wrap(s.apiMeshNodes))
 		mux.Handle("GET "+mount.prefix+"/meshtastic/nodes/{id}", mount.wrap(s.apiMeshNode))
 		s.contribRoutes(mux, mount.prefix, mount.wrap, mount.post)
+		s.listRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.cyclingRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.directionRoutes(mux, mount.prefix, mount.wrap, mount.post)
 		s.transitRoutes(mux, mount.prefix, mount.wrap, mount.post)

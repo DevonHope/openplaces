@@ -179,9 +179,19 @@ func TestOSMPlaceMergesWithLaterListing(t *testing.T) {
 	if _, err := st.AddNote(ctx, "alice", old, "Try the soup", false); err != nil {
 		t.Fatal(err)
 	}
+	lists, err := st.Lists(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddItem(ctx, "alice", lists[2].ID, ListItem{PlaceID: &old, Note: "soup"}); err != nil {
+		t.Fatal(err)
+	}
 	id := upsert(t, st, "pid:a", cafe())
 	if id >= osm.FirstID {
 		t.Fatalf("a listed place got id %d", id)
+	}
+	if lists, err = st.Lists(ctx, "alice"); err != nil || len(lists[2].Items) != 1 || *lists[2].Items[0].PlaceID != id || lists[2].Items[0].Note != "soup" {
+		t.Errorf("the saved place did not move with its place: %+v %v", lists, err)
 	}
 	if c, err := st.PlaceContributions(ctx, "bob", id); err != nil || len(c.Notes) != 1 {
 		t.Errorf("the note did not move with its place: %+v %v", c, err)

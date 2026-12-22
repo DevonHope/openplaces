@@ -44,7 +44,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [x] Notes, photos and videos on places, private or for everyone, without location data
 - [ ] Notes, photos and videos in the app ([API](docs/API.md#notes-photos-and-videos))
 - [ ] "Open now" from hours + time zone; filter by it
-- [ ] Favourites and lists per user (server-side), shown in app and web map
+- [x] Lists per user: homes, work places, want to go, been there, and their own ([API](docs/API.md#lists))
 - [ ] Merge OpenStreetMap POIs where there are no scraped places
 - [ ] Web layers: base map choice, terrain ([plan](docs/LAYERS.md))
 - [x] Web layer: public transit with departures and live vehicles ([docs](docs/TRANSIT.md))
