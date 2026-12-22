@@ -653,3 +653,24 @@ func (m *Map) Tile(ctx context.Context, id mvt.ID) ([]byte, error) {
 	}
 	return mvt.Encode(lines, stops), nil
 }
+
+// FeedsNear lists the feeds with a stop within so many metres of a point.
+func (m *Map) FeedsNear(ctx context.Context, lat, lon, reach float64) ([]string, error) {
+	dy := reach / 111195
+	dx := dy / max(math.Cos(lat*math.Pi/180), 0.05)
+	rows, err := m.db.QueryContext(ctx, `SELECT DISTINCT s.feed FROM stop_boxes b JOIN stops s ON s.id = b.id
+		WHERE b.max_lon >= ? AND b.min_lon <= ? AND b.max_lat >= ? AND b.min_lat <= ? ORDER BY s.feed`, lon-dx, lon+dx, lat-dy, lat+dy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

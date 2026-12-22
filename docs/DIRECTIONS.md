@@ -1,6 +1,6 @@
 # Directions: research and recommendation
 
-Researched and tried out in December 2026. Phases 1 and 2 are built, and traffic colours too: [ROUTING.md](ROUTING.md)
+Researched and tried out in December 2026. Phases 1, 2 and 5 are built, and traffic colours too: [ROUTING.md](ROUTING.md)
 says how to run them.
 
 ## Decision

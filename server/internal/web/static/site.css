@@ -175,3 +175,24 @@ body.mappage { height: 100vh; display: flex; flex-direction: column; overflow: h
 .course .textbtn { color: var(--fg); text-align: left; }
 .course .passed { opacity: 0.55; }
 @media (prefers-color-scheme: dark) { .when.live strong, .course .when.live { color: #4ade80; } }
+
+/* ---- trips by transit */
+.choice.trip { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.6rem; text-align: left; width: 100%; }
+.choice.trip .long { text-align: right; }
+.choice.trip .chain { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.choice.trip .chain i { color: var(--muted); font-style: normal; }
+.choice.trip .sub { grid-column: 1 / -1; }
+.legs { list-style: none; margin: 0.4rem 0; padding: 0; }
+.legs > li { padding: 0.3rem 0 0.3rem 0.8rem; margin-left: 0.3rem; border-left: 4px dotted var(--muted); }
+.legs > .ride { border-left: 5px solid var(--ride); margin: 0.2rem 0 0.2rem 0.3rem; }
+.legs .call { display: flex; gap: 0.7rem; align-items: baseline; }
+.legs .call .textbtn { color: var(--fg); text-align: left; font-weight: 600; }
+.legs details .call .textbtn { font-weight: 400; }
+.legs small { display: block; color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+.legs .when { font-variant-numeric: tabular-nums; }
+.legs .when.live { color: #15803d; }
+.legs .vehicle { margin: 0.35rem 0; }
+.legs summary { font-weight: 400; cursor: pointer; }
+.legs .alerts { background: var(--chip); border-radius: 10px; padding: 0.3rem 0.6rem; margin: 0.3rem 0; font-size: 0.88rem; }
+.wishes input[type="datetime-local"] { padding: 0.2rem 0.4rem; }
+@media (prefers-color-scheme: dark) { .legs .when.live { color: #4ade80; } }

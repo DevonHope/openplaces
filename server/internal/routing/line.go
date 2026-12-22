@@ -8,8 +8,8 @@ import (
 // Point is longitude, latitude.
 type Point [2]float64
 
-// decodeLine reads Google's polyline format with 6 decimals, as Valhalla writes it.
-func decodeLine(s string) ([]Point, error) {
+// DecodeLine reads Google's polyline format with 6 decimals, as Valhalla writes it.
+func DecodeLine(s string) ([]Point, error) {
 	out := make([]Point, 0, len(s)/4)
 	var lat, lon int64
 	for i := 0; i < len(s); {
@@ -35,6 +35,29 @@ func decodeLine(s string) ([]Point, error) {
 		out = append(out, Point{float64(lon) / 1e6, float64(lat) / 1e6})
 	}
 	return out, nil
+}
+
+// EncodeLine writes that format.
+func EncodeLine(l []Point) string {
+	var b []byte
+	var lat, lon int64
+	put := func(v int64) {
+		v <<= 1
+		if v < 0 {
+			v = ^v
+		}
+		for ; v >= 32; v >>= 5 {
+			b = append(b, byte(v&31|32)+63)
+		}
+		b = append(b, byte(v)+63)
+	}
+	for _, p := range l {
+		y, x := int64(math.Round(p[1]*1e6)), int64(math.Round(p[0]*1e6))
+		put(y - lat)
+		put(x - lon)
+		lat, lon = y, x
+	}
+	return string(b)
 }
 
 const metresPerDegree = 111195

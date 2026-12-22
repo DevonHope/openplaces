@@ -16,6 +16,7 @@ import (
 	"openplaces/internal/closures"
 	"openplaces/internal/routing"
 	"openplaces/internal/store"
+	"openplaces/internal/trips"
 )
 
 // routerHost is the router's container on the network it shares with this server alone.
@@ -39,9 +40,8 @@ func (s *Server) directionRoutes(mux *http.ServeMux, prefix string, wrap func(ha
 // directionConfig tells clients which of these features this server has.
 func (s *Server) directionConfig(ctx context.Context, prefix string, out map[string]any) {
 	out["directions"], out["closures"], out["trafficColors"] = nil, nil, nil
-	if s.router.Available(ctx) {
-		// Clients offer exactly these modes; "transit" joins them once there is a planner for it.
-		out["directions"] = map[string]any{"modes": []string{"car", "bike", "walk"}, "maxStops": maxStops}
+	if modes := s.modes(ctx); len(modes) > 0 { // clients offer exactly these
+		out["directions"] = map[string]any{"modes": modes, "maxStops": maxStops}
 	}
 	if s.closed.Enabled() {
 		out["closures"] = map[string]any{"credits": s.closed.Credits()}
@@ -75,13 +75,17 @@ type tripIn struct {
 	Units        string
 	Language     string
 	Alternatives *int
+	transitIn
 }
 
 // tripRequest checks what a client asked for and looks up the places in it.
 func (s *Server) tripRequest(ctx context.Context, in tripIn) (q routing.Request, bad string, err error) {
-	m, ok := routing.Modes[in.Mode]
-	if !ok {
-		return q, "mode must be car, bike or walk", nil
+	far := routing.Modes[in.Mode].MaxKm
+	if in.Mode == "transit" {
+		far = trips.MaxKm
+	}
+	if far == 0 {
+		return q, "mode must be car, bike, walk or transit", nil
 	}
 	q = routing.Request{Mode: in.Mode, Hills: in.Hills, Miles: in.Units == "mi", Alternatives: 2}
 	if len(in.Points) < 2 || len(in.Points) > maxStops {
@@ -133,8 +137,8 @@ func (s *Server) tripRequest(ctx context.Context, in tripIn) (q routing.Request,
 		}
 		q.Stops = append(q.Stops, st)
 	}
-	if km > m.MaxKm {
-		return q, fmt.Sprintf("that is too far; at most %.0f km as the crow flies for this mode", m.MaxKm), nil
+	if km > far {
+		return q, tooFar(far), nil
 	}
 	return q, "", nil
 }
@@ -167,6 +171,10 @@ func (s *Server) apiDirections(w http.ResponseWriter, r *http.Request, user stri
 	}
 	if bad != "" {
 		jsonError(w, http.StatusBadRequest, bad)
+		return
+	}
+	if in.Mode == "transit" {
+		s.planTransit(w, r, in, q.Stops)
 		return
 	}
 	if !s.router.Available(r.Context()) {

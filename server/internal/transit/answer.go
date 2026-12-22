@@ -241,6 +241,8 @@ func departures(feed string, planned []gtfs.Departure, lv *liveNow, now time.Tim
 			} else {
 				calls := u.Apply(append(slices.Clone(p.Before), p.Call))
 				switch e := calls[len(calls)-1]; {
+				case e.Gone:
+					continue
 				case e.Skipped:
 					d.Status = "skipped"
 				case e.Live:
@@ -426,7 +428,7 @@ func (s *Service) Trip(ctx context.Context, feedID, id, date, start string, now 
 			planned, when = e.Arrive, e.ArriveAt
 		}
 		zone := f.Location(e.Stop)
-		c := TripCall{Stop: info(feedID, f, shown), Platform: e.Stop.Platform, Planned: stamp(planned, zone), Skipped: e.Skipped, Passed: when.Before(now)}
+		c := TripCall{Stop: info(feedID, f, shown), Platform: e.Stop.Platform, Planned: stamp(planned, zone), Skipped: e.Skipped, Passed: e.Gone || when.Before(now)}
 		if e.Live && !e.Skipped {
 			w, d := stamp(when, zone), int(when.Sub(planned).Seconds())
 			c.Expected, c.Delay = &w, &d

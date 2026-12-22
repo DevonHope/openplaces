@@ -38,7 +38,8 @@ services:
       - ROAD_CLOSURE_FEEDS=${ROAD_CLOSURE_FEEDS:-}
       - HERE_API_KEY=${HERE_API_KEY:-}
       - HERE_TILES_PER_MONTH=${HERE_TILES_PER_MONTH:-29000}
-    networks: [default, routing]
+      - TRIPS_EXTRACT=${TRIPS_EXTRACT:-${ROUTING_EXTRACTS:-}}
+    networks: [default, routing, trips]
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -153,8 +154,58 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
 
+  # Plans trips by public transit (MOTIS). Optional: "trips" in COMPOSE_PROFILES turns it on.
+  # It has no way out either: the server gives it the live data. See docs/ROUTING.md.
+  openplaces-trips:
+    image: &motis ghcr.io/motis-project/motis:2.11.4@sha256:594eff881d4319549387563a28dffb2ac48650df5422325a44a6c2f69f79e9b9
+    container_name: openplaces-trips
+    profiles: [trips]
+    restart: unless-stopped
+    init: true
+    command: [/scripts/serve.sh]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    networks: [trips]
+    mem_limit: ${TRIPS_MEMORY:-3g}
+    cpus: 4
+    volumes:
+      - &trips-data
+        type: bind
+        source: ${DATA_PATH:-./data}/trips
+        target: /trips
+        bind: { create_host_path: false }
+      - &trips-scripts ./deploy/trips:/scripts:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+  # Prepares the planner's data, then ends. Run it after "openplaces transit" changed something,
+  # daily from cron:
+  #   docker compose run --rm openplaces-trips-build
+  openplaces-trips-build:
+    image: *motis
+    profiles: [trips-build]
+    command: [/scripts/build.sh]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    network_mode: none
+    mem_limit: ${TRIPS_BUILD_MEMORY:-6g}
+    memswap_limit: ${TRIPS_BUILD_MEMORY:-6g}
+    cpus: 4
+    cpu_shares: 128
+    oom_score_adj: 800
+    volumes:
+      - *trips-data
+      - *trips-scripts
+      - ${DATA_PATH:-./data}/transit:/transit:ro
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
 networks:
   routing:
+    internal: true
+  trips:
     internal: true
 
 volumes:

@@ -37,6 +37,8 @@ Timetables end, some after two weeks. Run this from cron on the host, daily:
 docker compose exec -T openplaces openplaces transit refresh
 ```
 
+With the trip planner ([ROUTING.md](ROUTING.md#trips-by-public-transit)), run its build right after.
+
 It asks each publisher at most once a day, and downloads only what changed. A feed that fails stays as it
 was, and the command ends with an error. When a publisher's file is gone, the Mobility
 Database's copy is used. When a timetable has ended and no new one is out, its lines stay on the map and
@@ -50,10 +52,8 @@ a minute with their downloads, 270 MB of memory, and 43 MB on disk plus 210 MB f
 
 ## Files
 
-In the data folder, `transit/<feed>/gtfs.zip` is the timetable as published. A trip planner such as MOTIS can
-read these as they are; the addresses of the live data are in the table `transit_feeds`. Mind that `-routes` doesn't
-change the zip: a planner given two zips of one agency finds its trips twice. The `.db` files next to them are made
-from the zips. No backup needed: `transit refresh -force` makes everything again.
+In the data folder, `transit/<feed>/gtfs.zip` is the timetable as published. The `.db` files next to them are made
+from the zips. `trips/` belongs to the trip planner: `input/` says which zips and routes it is to use. No backup needed: `transit refresh -force` makes everything again.
 
 ## What it can't do
 

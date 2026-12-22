@@ -1,6 +1,6 @@
 # Directions, road closures and traffic colours
 
-Three optional parts. Without them everything else works as before: the map hides what isn't set
+Four optional parts. Without them everything else works as before: the map hides what isn't set
 up, and *Directions* opens openstreetmap.org. Why these engines and sources:
 [DIRECTIONS.md](DIRECTIONS.md).
 
@@ -59,6 +59,64 @@ The build uses at most 4 processors with the lowest priority, and is the first t
 - Start and destination are places on this server, coordinates, or points on the map. There is no
   search for street addresses.
 - *Open in Google Maps* is an ordinary link. Google learns of a trip only when somebody clicks it.
+
+## Trips by public transit
+
+The *Transit* tab of directions: walks, buses, trams and trains with their changes, planned with today's delays. It needs
+timetables first ([TRANSIT.md](TRANSIT.md)); Valhalla isn't needed for it. The planner is
+[MOTIS](https://github.com/motis-project/motis) in its own container. It has no internet access, not even while building, publishes no
+port, and only the OpenPlaces server can reach it. It logs errors only, never trips.
+
+### Setting up
+
+1. In `.env`, turn the planner on. It needs one OpenStreetMap extract for the walks, which should cover the area of your
+   timetables. Without `TRIPS_EXTRACT` it takes the one in `ROUTING_EXTRACTS`:
+
+   ```bash
+   COMPOSE_PROFILES=routing,trips
+   TRIPS_EXTRACT=https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf
+   ```
+2. Make the folder, let the server fetch the roads and write down the timetables, build, start:
+
+   ```bash
+   mkdir -p data/trips                                 # in DATA_PATH, owned by PUID
+   docker compose up -d
+   docker compose exec openplaces openplaces transit refresh
+   docker compose run --rm openplaces-trips-build
+   ```
+3. Daily, from cron. The build does nothing when neither timetables nor roads have changed:
+
+   ```bash
+   docker compose exec -T openplaces openplaces transit refresh; docker compose run --rm -T openplaces-trips-build
+   ```
+
+New data is built beside the old, and the planner starts on it before the old one stops, so no request fails. A set that doesn't start is put
+aside. Roads are renewed once a month. `/scripts/build.sh -f` at the end of the build command builds in any case.
+
+| | Nine timetables (12 million stop times), roads of a 1 GB province |
+|---|---|
+| Build | 90 s, 4.4 GB of memory, of which 2.4 GB can't be given back (`TRIPS_BUILD_MEMORY`); with a 100 MB city extract 65 s and 2.2 GB |
+| Disk | 1.4 GB, and 1 GB for the kept extract. While building, 2 GB more, and 6 GB must be free |
+| Planner's memory (limit `TRIPS_MEMORY`, 3 GB) | 0.6 GB, twice that for a minute when switching |
+| An answer | 0.1-1 s; up to 9 s more for the first trip after a quiet time, while live data comes in |
+
+### What to know
+
+- **Which timetables.** The same as on the map, with the same choice of routes (`transit add -routes`). Ended ones are left out, and people are told
+  when that is why there is no trip. The planner looks at most 180 days ahead.
+- **Delays.** MOTIS can't ask the agencies. The server hands it the live data it follows anyway: it starts following
+  when somebody plans a trip for the next hours and stops 5 minutes after the last one. MOTIS's request is only answered when there is something new, so nothing is
+  asked for in vain. Two things are put right on the way: the service day, where an agency leaves it out, and stops a
+  vehicle has already left ahead of time.
+- **Wishes.** *Less walking* looks for stops within 8 minutes, and farther only when there are none. *Fewer changes*
+  shows only the trips with the fewest. *Step-free* relies on what timetables and map know about ramps, lifts and
+  steps, which can be incomplete. *Bike to the first stop* leaves the bike there.
+- Between two places only, without stops on the way. Fares are not known.
+
+**How good is it?** On 120 random trips at six times of day in one city, we compared it with
+[OpenTripPlanner](https://www.opentripplanner.org/) on the same timetables. Half of the earliest arrivals were within 2 minutes of each other. OpenPlaces was
+over 5 minutes earlier in 34 and later in 6 of 116, half of those at night. All 2,152 rides it offered are in the agencies' files at the times shown.
+Of 80 trips planned for "now" one evening, live data changed the rides offered in 72 and the earliest arrival in 45.
 
 ## Road closures
 

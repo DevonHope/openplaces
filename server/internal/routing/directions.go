@@ -32,7 +32,7 @@ type mode struct {
 	MaxKm   float64 // between stops, as the crow flies, all together
 }
 
-// Modes are the ways of travelling this router knows. Transit will be answered by another one.
+// Modes are the ways of travelling this router knows. Package trips answers for transit.
 var Modes = map[string]mode{"car": {"auto", 2500}, "bike": {"bicycle", 300}, "walk": {"pedestrian", 100}}
 
 // Avoidable things, and the option that makes the router go out of its way to avoid them.
@@ -46,6 +46,12 @@ type Route struct {
 	Legs     []Leg      `json:"legs"`
 	// Elevation is null when it isn't known or doesn't matter.
 	Elevation *Elevation `json:"elevation"`
+
+	// Only for trips by public transit. Times are RFC 3339 in the zone of the place.
+	Departs string   `json:"departs,omitempty"`
+	Arrives string   `json:"arrives,omitempty"`
+	Changes *int     `json:"changes,omitempty"`
+	Walking *float64 `json:"walking,omitempty"` // metres in all
 
 	line []Point
 }
@@ -63,6 +69,11 @@ type Leg struct {
 	Duration float64 `json:"duration"`
 	Line     string  `json:"line"` // encoded polyline with 6 decimals
 	Steps    []Step  `json:"steps"`
+
+	// Only for trips by public transit. Ride is there when Mode is "transit".
+	Departs string `json:"departs,omitempty"`
+	Arrives string `json:"arrives,omitempty"`
+	Ride    any    `json:"ride,omitempty"`
 }
 
 type Step struct {
@@ -238,7 +249,7 @@ func toRoute(t trip, q Request) (Route, error) {
 		return Route{}, errors.New("unexpected number of legs")
 	}
 	for n, l := range t.Legs {
-		line, err := decodeLine(l.Shape)
+		line, err := DecodeLine(l.Shape)
 		if err != nil {
 			return out, err
 		}
@@ -368,7 +379,7 @@ func (r *Router) Match(ctx context.Context, line []Point) ([]Edge, error) {
 	if err != nil {
 		return nil, err
 	}
-	pts, err := decodeLine(out.Shape)
+	pts, err := DecodeLine(out.Shape)
 	if err != nil {
 		return nil, err
 	}

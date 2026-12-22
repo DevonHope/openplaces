@@ -78,7 +78,7 @@ docker compose up -d --build
    ```
    The *Shared bikes and scooters* layer needs no setup: the server finds the operators for the area on
    screen in a public catalogue. See [docs/LAYERS.md](docs/LAYERS.md).
-6. **Directions, road closures, traffic** (optional): your own router for car, bike and walking, closures from
+6. **Directions, road closures, traffic** (optional): your own router for car, bike and walking, trips by public transit, closures from
    your road authority, traffic colours with a HERE key. See [docs/ROUTING.md](docs/ROUTING.md).
 7. **Public transit** (optional). Lines, stops, departures and live vehicles from the timetables you
    choose. See [docs/TRANSIT.md](docs/TRANSIT.md):

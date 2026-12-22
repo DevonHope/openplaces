@@ -57,7 +57,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the why. Tick items as they land.
 - [x] Routing container (Valhalla), `/directions`, web map: car, bike, walk ([how](docs/ROUTING.md))
 - [x] Road closures on the map and in directions; traffic colours with the owner's key
 - [ ] App: directions, closures and traffic colours ([API](docs/API.md#directions))
-- [ ] Transit directions (MOTIS) once timetables are imported
+- [x] Trips by public transit (MOTIS) in `/directions` and on the web map
+- [ ] App: trips by public transit ([API](docs/API.md#mode-transit))
 - [ ] Typical speeds by time of day
 - [ ] Turn-by-turn navigation
 - [ ] Self-hosted vector tiles (Planetiler → PMTiles), no third-party tile host

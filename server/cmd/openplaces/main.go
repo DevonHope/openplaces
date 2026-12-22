@@ -32,6 +32,7 @@ import (
 	"openplaces/internal/importer"
 	"openplaces/internal/scrape"
 	"openplaces/internal/store"
+	"openplaces/internal/trips"
 	"openplaces/internal/web"
 )
 
@@ -153,6 +154,13 @@ func serve() error {
 			shut, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			hs.Shutdown(shut)
+		}()
+		go func() { // for the trip planner, on a port that isn't published
+			live := &http.Server{Addr: ":" + trips.Port, Handler: srv.LiveFeeds(), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10, BaseContext: hs.BaseContext}
+			go func() { <-ctx.Done(); live.Close() }()
+			if err := live.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("no live data for the trip planner: %v", err)
+			}
 		}()
 		log.Printf("OpenPlaces listening on %s (public URL %s)", hs.Addr, cfg.PublicURL)
 		if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {

@@ -18,8 +18,8 @@ const (
 
 var Kinds = []string{Rail, Subway, Ferry, Tram, Lift, Bus}
 
-// kindOf reads route_type, with the extended types some countries use.
-func kindOf(t int) string {
+// KindOf reads route_type, with the extended types some countries use.
+func KindOf(t int) string {
 	switch {
 	case t == 0 || t == 5 || t >= 900 && t < 1000:
 		return Tram
@@ -67,9 +67,9 @@ func hexColor(s string) (string, bool) {
 	return "#" + strings.ToLower(s), true
 }
 
-// colors picks a line colour that shows on a light map and a text colour that shows on it.
+// Colors picks a line colour that shows on a light map and a text colour that shows on it.
 // Missing ones, and white, which is what many feeds say for "none", become the kind's own.
-func colors(kind, line, text string) (string, string) {
+func Colors(kind, line, text string) (string, string) {
 	c, ok := hexColor(line)
 	if !ok || light(c) > 0.85 || light(c) == 0 && text == "" {
 		c = plainColor[kind]

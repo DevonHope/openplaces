@@ -606,4 +606,15 @@ func (f *Feed) TripRoute(ctx context.Context, id string) (*Route, string, bool) 
 	return f.routes[f.patterns[p].route], f.destination(f.patterns[p]), true
 }
 
+// Platform is what the feed calls the platform with this id, if it is one.
+func (f *Feed) Platform(id string) string {
+	if i, ok := f.stopAt[id]; ok {
+		return f.stops[i].Platform
+	}
+	return ""
+}
+
+// Zone is the feed's time zone.
+func (f *Feed) Zone() *time.Location { return f.loc }
+
 func (f *Feed) Location(s *Stop) *time.Location { return f.location(s) }

@@ -43,6 +43,8 @@ type Service struct {
 	drawn    *gtfs.Map
 	drawnAt  int64
 	complain map[string]int64 // versions already reported as unreadable
+	round    int64            // counts changes of the live data
+	turned   chan struct{}    // closed at the next one
 }
 
 // feed is one timetable with its live data. The live part is replaced, never changed in place, under Service.mu.
@@ -52,6 +54,8 @@ type feed struct {
 	data    *gtfs.Feed
 	running bool
 	now     *liveNow
+	failed  bool      // the first try brought nothing
+	wanted  time.Time // a trip was planned: follow it until then, map or no map
 }
 
 // liveNow is the latest from all of a feed's live addresses.
@@ -62,6 +66,7 @@ type liveNow struct {
 	extra    []*gtfs.TripUpdate // runs that are not in the timetable
 	vehicles []Vehicle
 	alerts   []gtfs.Alert
+	raw      []byte // the trip updates, for a trip planner
 }
 
 // Event tells a page about its view.
@@ -78,7 +83,7 @@ func merge(old, new Event) Event {
 }
 
 func New(st *store.Store, dir string) *Service {
-	return &Service{st: st, dir: dir, fetch: fetch.New(), views: live.New(merge), ctx: context.Background(), feeds: map[string]*feed{}, complain: map[string]int64{}}
+	return &Service{st: st, dir: dir, fetch: fetch.New(), views: live.New(merge), ctx: context.Background(), feeds: map[string]*feed{}, complain: map[string]int64{}, turned: make(chan struct{})}
 }
 
 // Start ties the work to ctx. Nothing is fetched until somebody opens the layer.
@@ -237,6 +242,64 @@ func (s *Service) Watch(ctx context.Context, user, client string, box store.BBox
 	return s.answer(v, zoom), nil
 }
 
+// turn tells those who wait that the live data changed. Needs s.mu.
+func (s *Service) turn() {
+	s.round++
+	close(s.turned)
+	s.turned = make(chan struct{})
+}
+
+const planned = 5 * time.Minute // how long a feed is followed after somebody planned a trip
+
+// Want follows the live data around a trip for some minutes, and waits a moment for what
+// isn't there yet. It returns the round a planner has to know to know it.
+func (s *Service) Want(ctx context.Context, box store.BBox) (int64, error) {
+	if err := s.current(ctx); err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	v := &live.View{Box: box}
+	for {
+		s.mu.Lock()
+		missing := false
+		for _, id := range s.order {
+			f := s.feeds[id]
+			if len(f.conf.Realtime) == 0 || !sees(v, f) {
+				continue
+			}
+			f.wanted = time.Now().Add(planned)
+			missing = missing || f.now == nil && !f.failed
+			if !f.running {
+				f.running, f.failed = true, false
+				missing = true
+				go s.run(id)
+			}
+		}
+		round, turned := s.round, s.turned
+		s.mu.Unlock()
+		if !missing {
+			return round, nil
+		}
+		select {
+		case <-turned:
+		case <-ctx.Done():
+			return round, nil
+		}
+	}
+}
+
+// Updates is what a trip planner needs of a feed's live data, as one GTFS-Realtime message;
+// nothing when it isn't followed or known. turned is closed when there is something newer.
+func (s *Service) Updates(id string) (raw []byte, round int64, turned <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.feeds[id]; f != nil && f.now != nil && time.Since(f.now.at) < stale {
+		raw = f.now.raw
+	}
+	return raw, s.round, s.turned
+}
+
 // address is one of a feed's live addresses, and when to ask it next.
 type address struct {
 	url            string
@@ -255,7 +318,7 @@ func (s *Service) run(id string) {
 	for {
 		s.mu.Lock()
 		f := s.feeds[id]
-		watched := false
+		watched := f != nil && time.Now().Before(f.wanted)
 		if f != nil {
 			for _, v := range s.views.Open() {
 				watched = watched || sees(v, f)
@@ -264,6 +327,7 @@ func (s *Service) run(id string) {
 		if !watched || s.ctx.Err() != nil {
 			if f != nil {
 				f.running, f.now = false, nil
+				s.turn()
 			}
 			s.mu.Unlock()
 			return
@@ -301,11 +365,19 @@ func (s *Service) run(id string) {
 			if f := s.feeds[id]; f != nil && f.data == data {
 				first := f.now == nil
 				f.now = now
+				s.turn()
 				for _, v := range s.views.Open() {
 					if sees(v, f) {
 						s.views.Notify(v, Event{Changed: true, Feeds: map[string]time.Time{id: now.at.UTC()}}, first)
 					}
 				}
+			}
+			s.mu.Unlock()
+		} else {
+			s.mu.Lock()
+			if f := s.feeds[id]; f != nil && f.now == nil && !f.failed {
+				f.failed = true
+				s.turn()
 			}
 			s.mu.Unlock()
 		}
@@ -393,6 +465,9 @@ func (s *Service) gather(data *gtfs.Feed, all []*address) *liveNow {
 			now.at = a.last.At
 		}
 		now.alerts = append(now.alerts, a.last.Alerts...)
+		if len(a.last.Trips) > 0 { // two messages in a row are one with both contents
+			now.raw = append(now.raw, data.EncodeTrips(s.ctx, a.last.At, a.last.Trips, time.Now())...)
+		}
 		for i := range a.last.Trips {
 			t := &a.last.Trips[i]
 			switch t.Status {

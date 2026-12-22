@@ -7,16 +7,19 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"openplaces/internal/fetch"
 	"openplaces/internal/gtfs"
 	"openplaces/internal/store"
 	"openplaces/internal/transit"
+	"openplaces/internal/trips"
 )
 
 const transitUsage = `usage: openplaces transit list                       timetables for this server's area, and those it has
@@ -42,7 +45,7 @@ func transitCommand(args []string) error {
 		case "list":
 			return transitList(ctx, k, feeds)
 		case "add":
-			return transitAdd(ctx, k, feeds, args[1:])
+			return errors.Join(transitAdd(ctx, k, feeds, args[1:]), prepareTrips(ctx, k))
 		case "refresh":
 			fs := flag.NewFlagSet("transit refresh", flag.ExitOnError)
 			force := fs.Bool("force", false, "even if it was done today, or nothing changed")
@@ -50,15 +53,44 @@ func transitCommand(args []string) error {
 			if len(feeds) == 0 {
 				return errors.New("no timetables yet; see openplaces transit list")
 			}
-			return k.Update(ctx, feeds, *force)
+			return errors.Join(k.Update(ctx, feeds, *force), prepareTrips(ctx, k))
 		case "remove":
 			if len(args) != 2 || !slices.ContainsFunc(feeds, func(f store.TransitFeed) bool { return f.ID == args[1] }) {
 				return errors.New("which one? See openplaces transit list")
 			}
-			return k.Remove(ctx, args[1])
+			return errors.Join(k.Remove(ctx, args[1]), prepareTrips(ctx, k))
 		}
 		return errors.New(transitUsage)
 	})
+}
+
+// prepareTrips tells the trip planner's build what there is now, if this server has a trip planner.
+func prepareTrips(ctx context.Context, k *transit.Keeper) error {
+	dir := filepath.Join(dataDir(), "trips")
+	if _, err := os.Stat(dir); err != nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	roads, err := trips.FetchRoads(ctx, k.Fetch, dir, os.Getenv("TRIPS_EXTRACT"), k.Log)
+	if err != nil {
+		return fmt.Errorf("trip planner: %w", err)
+	}
+	feeds, err := k.Store.TransitFeeds(ctx)
+	if err != nil {
+		return err
+	}
+	var all []trips.Timetable
+	for _, f := range feeds {
+		var s gtfs.Summary
+		if err := json.Unmarshal(f.Summary, &s); err != nil {
+			return err
+		}
+		all = append(all, trips.Timetable{ID: f.ID, Version: f.Version, Routes: f.Routes, Until: s.Last, Realtime: len(f.Realtime) > 0})
+	}
+	changed, err := trips.WriteInput(dir, roads, all, time.Now())
+	if err == nil && changed {
+		k.Log("trip planner: there is something new; run docker compose run --rm openplaces-trips-build")
+	}
+	return err
 }
 
 func transitList(ctx context.Context, k *transit.Keeper, feeds []store.TransitFeed) error {

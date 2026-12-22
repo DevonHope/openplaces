@@ -43,8 +43,7 @@ Set up by the server's owner: [TRANSIT.md](TRANSIT.md). In short:
 - **Live.** Agencies offer GTFS-Realtime for polling only. One loop per feed asks for everybody, while
   somebody looks at its area, at the pace its messages change (15 s to 2 min), and backs off after errors.
   Pages hear about it over `/events`. Nothing live is stored.
-- **Trip planning** will use MOTIS beside the router for car, bike and walking ([DIRECTIONS.md](DIRECTIONS.md)),
-  as the mode `transit` of `/directions`.
+- **Trip planning** is part of directions, with MOTIS: see [ROUTING.md](ROUTING.md#trips-by-public-transit).
 
 ## Meshtastic nodes
 

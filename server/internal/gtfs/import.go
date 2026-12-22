@@ -181,12 +181,12 @@ func (im *importer) readRoutes() error {
 		id, agency, short, long, kind = c("route_id"), c("agency_id"), c("route_short_name"), c("route_long_name"), c("route_type")
 		color, text, url, sort = c("route_color"), c("route_text_color"), c("route_url"), c("route_sort_order")
 	}, func(r *row) error {
-		k := kindOf(r.num(kind, 3))
+		k := KindOf(r.num(kind, 3))
 		if !im.wants(r.str(id), r.str(short)) {
 			return nil
 		}
 		x := Route{ID: r.str(id), Agency: im.agencyAt[r.str(agency)], Short: r.text(short), Long: r.text(long), Kind: k, URL: r.str(url), Sort: r.num(sort, 0)}
-		x.Color, x.TextColor = colors(k, r.str(color), r.str(text))
+		x.Color, x.TextColor = Colors(k, r.str(color), r.str(text))
 		im.routeAt[x.ID] = int32(len(im.routes))
 		im.routes = append(im.routes, impRoute{Route: x})
 		return nil

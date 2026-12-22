@@ -56,3 +56,45 @@ func TestDamagedRealtime(t *testing.T) { // must never panic
 		ParseRealtime(bad)
 	}
 }
+
+func TestStopsLeftAheadOfTime(t *testing.T) {
+	t0 := time.Unix(1750000000, 0)
+	var calls []Call
+	for i := range 4 {
+		s := t0.Add(time.Duration(i*10) * time.Minute)
+		calls = append(calls, Call{Stop: &Stop{ID: string(rune('a' + i))}, Seq: int64(i + 1), Arrive: s, Depart: s})
+	}
+	at := func(m int) TripUpdate {
+		return TripUpdate{Stops: []StopUpdate{{Seq: 3, Stop: "c", Arrive: Moment{Time: t0.Add(time.Duration(m) * time.Minute), OK: true}}}}
+	}
+	for minutes, want := range map[int]int{12: 2, 20: 0, 30: 0, 5: 2} { // c is planned after 20
+		u := at(minutes)
+		if got := u.left(calls); got != want {
+			t.Errorf("at the third stop after %d minutes: left %d stops, want %d", minutes, got, want)
+		}
+	}
+	u := at(12)
+	if e := u.Apply(calls); !e[1].Gone || e[2].Gone || !e[2].Live {
+		t.Errorf("%+v", e)
+	}
+}
+
+func TestEncodeForAPlanner(t *testing.T) {
+	f, _ := imported(t, springfield())
+	now := at(t, 1, "01:20") // the night trip of the day before
+	b := f.EncodeTrips(ctx, now, []TripUpdate{
+		{TripRef: TripRef{ID: "n1"}, Stops: []StopUpdate{{Seq: 2, Stop: "E", Arrive: Moment{Delay: -60, OK: true}}}},
+		{TripRef: TripRef{ID: "gone", Status: TripCancelled}},
+		{TripRef: TripRef{ID: "extra", Status: TripUnscheduled}, Stops: []StopUpdate{{Seq: 1, Stop: "E", Arrive: Moment{Delay: 60, OK: true}}}},
+	}, now)
+	r, err := ParseRealtime(b)
+	if err != nil || len(r.Trips) != 2 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if x := r.Trips[0]; x.Date != d(0) || len(x.Stops) != 1 || x.Stops[0].Arrive.Delay != -60 {
+		t.Errorf("the day is missing or wrong: %+v", x)
+	}
+	if r.Trips[1].Status != TripCancelled {
+		t.Errorf("%+v", r.Trips[1])
+	}
+}

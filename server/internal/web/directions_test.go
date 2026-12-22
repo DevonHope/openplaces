@@ -45,7 +45,7 @@ func TestDirectionsInput(t *testing.T) {
 	s.trips = newLimiter(1, 1000)
 	a, b := `{"lat":51.5,"lon":-0.12}`, `{"lat":51.6,"lon":-0.12}`
 	for body, want := range map[string]string{
-		`{"mode":"transit","points":[` + a + `,` + b + `]}`:                       "mode",
+		`{"mode":"plane","points":[` + a + `,` + b + `]}`:                         "mode",
 		`{"mode":"car","points":[` + a + `]}`:                                     "2-10",
 		`{"mode":"car","points":[` + strings.Repeat(a+`,`, 10) + b + `]}`:         "2-10",
 		`{"mode":"car","points":[` + a + `,` + a + `]}`:                           "same place",

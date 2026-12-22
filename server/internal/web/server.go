@@ -29,6 +29,7 @@ import (
 	"openplaces/internal/routing"
 	"openplaces/internal/store"
 	"openplaces/internal/transit"
+	"openplaces/internal/trips"
 )
 
 //go:embed templates static
@@ -124,6 +125,7 @@ type Server struct {
 	pages   *pages
 	contrib *contrib
 	router  *routing.Router
+	planner *trips.Planner
 	closed  *closures.Service
 	trips   *limiter // directions, per user
 	colours *trafficColours
@@ -135,8 +137,10 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 		return nil, err
 	}
 	router := routing.New(filepath.Join(cfg.DataDir, "routing"), routerHost)
-	return &Server{router: router, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
-		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: transit.New(st, filepath.Join(cfg.DataDir, "transit")), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
+	timetables := transit.New(st, filepath.Join(cfg.DataDir, "transit"))
+	planner := trips.New(filepath.Join(cfg.DataDir, "trips"), plannerHost, timetables)
+	return &Server{router: router, planner: planner, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}, nil
 }
 
 func (s *Server) Handler() http.Handler {

@@ -393,23 +393,56 @@ type Expected struct {
 	Live               bool // the times below come from the vehicle, not the timetable
 	ArriveAt, DepartAt time.Time
 	Skipped            bool
+	Gone               bool // the vehicle has left, ahead of its time
+}
+
+// fits tells whether an update is about a call.
+func (u *StopUpdate) fits(c *Call) bool {
+	return u.Seq >= 0 && u.Seq == c.Seq || u.Seq < 0 && u.Stop == c.Stop.ID
+}
+
+// left counts the calls at the start of a trip that its vehicle has left. Publishers just leave
+// those out, which would mean "as planned". That can't be when the first stop they do mention is
+// reached much sooner than one could get there from the stop before.
+func (t *TripUpdate) left(calls []Call) int {
+	for i := range calls {
+		for j := range t.Stops {
+			u := &t.Stops[j]
+			if !u.fits(&calls[i]) || u.NoData || u.Skipped {
+				continue
+			}
+			at, ok := u.Arrive.when(calls[i].Arrive)
+			if !ok {
+				if at, ok = u.Depart.when(calls[i].Depart); !ok {
+					continue
+				}
+			}
+			for n := i - 1; n >= 0; n-- {
+				if at.Sub(calls[n].Depart) < calls[i].Arrive.Sub(calls[n].Depart)*6/10 {
+					return n + 1
+				}
+			}
+			return 0
+		}
+	}
+	return 0
 }
 
 // Apply moves planned calls by what a trip update says. A delay counts for the stops after
 // it until the next one, as the specification wants.
 func (t *TripUpdate) Apply(calls []Call) []Expected {
 	out := make([]Expected, len(calls))
-	used := 0
+	used, left := 0, t.left(calls)
 	var delay time.Duration
 	known := t.HasDelay
 	if known {
 		delay = time.Duration(t.Delay) * time.Second
 	}
 	for i, c := range calls {
-		e := Expected{Call: c, Live: known, ArriveAt: c.Arrive.Add(delay), DepartAt: c.Depart.Add(delay)}
+		e := Expected{Call: c, Live: known, ArriveAt: c.Arrive.Add(delay), DepartAt: c.Depart.Add(delay), Gone: i < left}
 		for j := used; j < len(t.Stops); j++ {
 			u := &t.Stops[j]
-			if u.Seq >= 0 && u.Seq != c.Seq || u.Seq < 0 && u.Stop != c.Stop.ID {
+			if !u.fits(&c) {
 				continue
 			}
 			used = j + 1

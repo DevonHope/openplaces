@@ -39,33 +39,10 @@ func fakeRouter(t *testing.T, status int, answer string) (*Router, *map[string]a
 	return New(dir, host), &last
 }
 
-// encode writes a line the way Valhalla does.
-func encode(l []Point) string {
-	var b strings.Builder
-	var lat, lon int64
-	put := func(v int64) {
-		v <<= 1
-		if v < 0 {
-			v = ^v
-		}
-		for ; v >= 32; v >>= 5 {
-			b.WriteByte(byte(v&31|32) + 63)
-		}
-		b.WriteByte(byte(v) + 63)
-	}
-	for _, p := range l {
-		y, x := int64(math.Round(p[1]*1e6)), int64(math.Round(p[0]*1e6))
-		put(y - lat)
-		put(x - lon)
-		lat, lon = y, x
-	}
-	return b.String()
-}
-
 var london = []Point{{-0.1276, 51.5072}, {-0.1276, 51.5100}, {-0.1200, 51.5100}}
 
 func TestLine(t *testing.T) {
-	got, err := decodeLine(encode(london))
+	got, err := DecodeLine(EncodeLine(london))
 	if err != nil || len(got) != 3 {
 		t.Fatal(got, err)
 	}
@@ -75,7 +52,7 @@ func TestLine(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"_", "_p~iF~ps|U_", strings.Repeat("~", 30)} {
-		if _, err := decodeLine(bad); err == nil {
+		if _, err := DecodeLine(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
 	}
@@ -92,7 +69,7 @@ func answer(line string) string {
 }
 
 func TestDirections(t *testing.T) {
-	r, asked := fakeRouter(t, 200, answer(encode(london)))
+	r, asked := fakeRouter(t, 200, answer(EncodeLine(london)))
 	stops := []Stop{{Lat: 51.5072, Lon: -0.1276}, {Lat: 51.51, Lon: -0.12}}
 	got, err := r.Directions(context.Background(), Request{Stops: stops, Mode: "bike", Avoid: []string{"tolls", "ferries"}, Hills: "avoid", Miles: true, Alternatives: 2, Language: "en-US"})
 	if err != nil {

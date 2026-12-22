@@ -62,7 +62,7 @@ What a client needs at start-up. Read it once per launch (no timers).
     "sha256": "…",
     "downloadPath": "/api/v1/app/apk"
   },
-  "directions": {"modes": ["car", "bike", "walk"], "maxStops": 10},
+  "directions": {"modes": ["car", "bike", "walk", "transit"], "maxStops": 10},
   "closures": {"credits": ["Example Roads"]},
   "trafficColors": {"tiles": "/api/v1/traffic-colors/{z}/{x}/{y}", "tileSize": 512, "minZoom": 8, "maxZoom": 17,
                     "attribution": "Traffic © 2026 HERE", "terms": "https://legal.here.com/…"}
@@ -450,7 +450,7 @@ malformed id, 404 when the node isn't there or wasn't heard for 8 hours, 503 as 
 | Field | Required | Notes |
 |---|---|---|
 | `points` | yes | 2–10 stops in order, each with `placeId` or with `lat` and `lon` |
-| `mode` | yes | one of `config.directions.modes`. Offer exactly those: `transit` may join them later |
+| `mode` | yes | one of `config.directions.modes`. Offer exactly those |
 | `avoid` | no | any of `tolls`, `highways`, `ferries`. A strong wish; see `has` in the answer |
 | `hills` | no | `avoid` or `welcome`, for bikes |
 | `units` | no | `km` (default) or `mi`, for the distances inside texts |
@@ -488,7 +488,7 @@ time (closures are fetched first), at most 30 s.
 - **`traffic`: `"none"` means the duration ignores traffic. Say so next to every car time** ("without
   traffic"). Other values may come later; show no such label for those.
 - `legs`: one per stretch between two points. Take the mode from the leg, not from the request:
-  a transit route will have walking legs.
+  a trip by public transit has walking legs, and more legs than stretches.
 - `line`: an encoded polyline with **6** decimals (MapLibre and Google helpers often assume 5).
 - `at`: index in the leg's `line` where the step begins; it reaches to the next step's `at`. `bearing`: direction
   after the step, degrees from north; may be absent.
@@ -513,6 +513,49 @@ second); 503 no router right now.
 **To another app.** To hand a trip to Google Maps, open
 `https://www.google.com/maps/dir/?api=1&origin=51.5,-0.12&destination=51.52,-0.09&travelmode=driving` (`driving`,
 `bicycling`, `walking` or `transit`; stops as `waypoints=lat,lon|lat,lon`, URL-encoded). Only when the user taps it.
+
+#### Mode `transit`
+
+Exactly two `points`, at most 1000 km apart. `avoid`, `hills`, `alternatives` and `language` have no effect (texts are English). More fields:
+
+| Field | Notes |
+|---|---|
+| `time` | when to leave, or to arrive with `arriveBy`. RFC 3339, or without an offset (`2026-12-31T08:30`): the clock where the trip starts. Without it: now |
+| `arriveBy` | `true`: be there by `time` |
+| `prefer` | `changes` or `walking`: less of them |
+| `wheelchair` | step-free, as far as known. Show the `notes` of the answer |
+| `bikeToStop` | go to the first stop by bike and leave it there. Not together with `wheelchair` |
+| `page` | `earlier` or `later` from an answer, with everything else as in that request: more trips to add before or after |
+
+```json
+{"mode": "transit", "timezone": "Europe/London", "liveAt": "2026-12-21T17:30:02Z", "best": 1, "notes": [],
+ "earlier": "EARLIER|1797899580", "later": "LATER|1797901440", "credits": ["© OpenStreetMap contributors", "Timetable: Springfield Transit"],
+ "points": […], "language": "en-US",
+ "routes": [{
+   "departs": "2026-12-21T17:32:00Z", "arrives": "2026-12-21T18:01:00Z", "duration": 1740, "distance": 8240, "changes": 0, "walking": 420,
+   "bbox": […], "has": {…}, "traffic": "none", "avoidedClosures": [], "crossedClosures": [], "elevation": null,
+   "legs": [
+     {"mode": "walk", "distance": 280, "duration": 240, "departs": "…", "arrives": "…", "line": "…", "steps": [Step, …]},
+     {"mode": "transit", "distance": 7820, "duration": 1320, "departs": "…", "arrives": "…", "line": "…", "steps": [],
+      "ride": {
+        "route": {"feed": "mdb-123", "id": "12", "short": "12", "long": "Harbour line", "kind": "tram", "color": "#b91c1c", "textColor": "#ffffff"},
+        "agency": "Springfield Transit", "headsign": "Harbour", "trip": "t81", "date": "20261221", "start": "17:05:00", "live": true,
+        "from": {"stop": Stop, "platform": "2", "planned": "2026-12-21T17:34:00Z", "expected": "2026-12-21T17:36:00Z", "delay": 120},
+        "to": {…}, "between": [{…}, …], "alerts": [{"title": "…", "text": "…", "url": "…", "until": null}]}},
+     {"mode": "walk", …}]
+ }, …]}
+```
+
+- `routes` are in order of departure, not of merit: select `best`. There can be none for a `page`. They can include walking all the way.
+- `departs`, `arrives`, `planned` and `expected` carry the offset of the place, so their digits are the local time to show. `departs` and `arrives`
+  include delays. `expected` and `delay` (seconds) are `null` without live data.
+- `ride` is there when the leg's mode is `transit`. `Stop`, `route` and `alerts` are those of [Public transit](#public-transit): open a
+  stop with its `feed` and `id`, and the run with `trip`, `date` and `start`. `"stay": true`: no change, the vehicle goes on as this line.
+- `liveAt` is `null` when only planned times were used. Say which it is, and offer to look again; there is no event for it.
+- `earlier` and `later` can be `null`. `walking` is in metres. Leave out walks of a few metres between platforms.
+- 422 with a sentence to show: no stop near one end, no timetable for that day (it names the one that ended), nothing around
+  that time. 400 for more than two points. 503 when there is no planner right now.
+- An answer takes about a second, up to 10 s after a quiet time.
 
 ### `GET /api/v1/closures`
 

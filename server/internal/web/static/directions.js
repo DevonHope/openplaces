@@ -1,6 +1,7 @@
 // Directions: from, to and stops between, routes on the map, steps, and the bike's climbs.
 // Everything comes from the server's /directions. Nothing here runs on a timer.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
+import { createTrips } from "/static/trips.js";
 
 const MODES = { car: ["Car", "driving"], bike: ["Bike", "bicycling"], walk: ["Walk", "walking"], transit: ["Transit", "transit"] };
 const AVOID = { tolls: "Tolls", highways: "Highways", ferries: "Ferries" };
@@ -29,9 +30,10 @@ const metres = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 
 
 export function createDirections(ctx, config) {
   const { el, get, post, root } = ctx;
-  let map, stops = [null, null], active = -1, mode = "car", chosen = 0, results = {}, asking = null, typing = 0, looking = null, markers = [];
+  let map, stops = [null, null], active = -1, mode = config.modes[0], chosen = 0, results = {}, asking = null, typing = 0, looking = null, markers = [];
   let miles = localStorage.getItem("directions.units") ? localStorage.getItem("directions.units") === "mi" : /^en-(US|GB)$/i.test(navigator.language);
   const wishes = { avoid: new Set(), hills: "" };
+  const trips = createTrips(ctx, { plan: () => plan(), more: (which) => more(which), choose: (i) => choose(i), far: (m) => far(m), long: (s) => long(s), steps: (t) => steps(t), go: (at) => map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 16) }) });
 
   // ---------------------------------------------------------------- the form
   const list = el("ol", { class: "stops" }), tips = el("ul", { class: "tips", role: "listbox", hidden: "" }), tabs = el("div", { class: "tabs", role: "tablist" });
@@ -157,6 +159,7 @@ export function createDirections(ctx, config) {
     options.replaceChildren(el("summary", { text: "Options" }), el("div", { class: "keys" },
       ...avoidable.map((k) => box("Avoid " + AVOID[k].toLowerCase(), wishes.avoid.has(k), (on) => { wishes.avoid[on ? "add" : "delete"](k); plan(); })),
       mode === "bike" ? select("Hills", [["", "as they come"], ["avoid", "avoid"], ["welcome", "welcome"]], wishes.hills, (v) => { wishes.hills = v; plan(); }) : null,
+      ...(mode === "transit" ? trips.options(box, select) : []),
       select("Distances in", [["km", "km"], ["mi", "miles"]], miles ? "mi" : "km", (v) => { miles = v === "mi"; localStorage.setItem("directions.units", v); plan(); })));
   }
 
@@ -172,15 +175,34 @@ export function createDirections(ctx, config) {
     // The mode in view first; the others for the times on their tabs.
     await Promise.all([mode, ...config.modes.filter((m) => m !== mode)].map(async (m) => {
       const body = { points: stops.map((s) => (s.placeId ? { placeId: s.placeId } : { lat: s.lat, lon: s.lon })), mode: m, units: miles ? "mi" : "km", language: navigator.language.slice(0, 20),
-        avoid: [...wishes.avoid], ...(m === "bike" && wishes.hills ? { hills: wishes.hills } : {}) };
+        avoid: [...wishes.avoid], ...(m === "bike" && wishes.hills ? { hills: wishes.hills } : {}), ...(m === "transit" ? trips.wishes() : {}) };
       let r;
       try { r = await post("/directions", body, mine.signal); } catch (e) { r = { error: e.message }; }
       if (mine.signal.aborted) return;
-      for (const t of r.routes || []) t.path = t.legs.flatMap((l) => (l.path = decode(l.line)));
+      unpack(r);
       results[m] = r;
+      if (m === mode) chosen = r.best || 0;
       draw();
       if (m === mode && r.routes) fit();
     }));
+  }
+
+  const unpack = (r) => { for (const t of r.routes || []) t.path = t.legs.flatMap((l) => (l.path = decode(l.line))); };
+
+  // Earlier or later trips, added to those in view.
+  async function more(which) {
+    const now = results.transit, mine = asking;
+    note.textContent = "Finding more…";
+    let r;
+    try { r = await post("/directions", { points: stops.map((s) => (s.placeId ? { placeId: s.placeId } : { lat: s.lat, lon: s.lon })), mode: "transit", ...trips.wishes(), page: now[which] }, mine.signal); } catch (e) { if (e.name !== "AbortError") note.textContent = e.message; return; }
+    if (results.transit !== now) return;
+    unpack(r);
+    const key = (t) => t.departs + t.arrives + t.legs.map((l) => l.ride?.trip || l.mode).join(), had = new Set(now.routes.map(key)), fresh = r.routes.filter((t) => !had.has(key(t)));
+    now[which] = r[which];
+    now.credits = [...new Set([...now.credits, ...r.credits])];
+    if (which === "earlier") { now.routes.unshift(...fresh); chosen += fresh.length; now.best += fresh.length; } else now.routes.push(...fresh);
+    draw();
+    if (!fresh.length) note.textContent = "None found.";
   }
 
   const routes = () => results[mode]?.routes || [];
@@ -202,8 +224,8 @@ export function createDirections(ctx, config) {
   function draw() {
     drawLines();
     tabs.replaceChildren(...config.modes.map((m) => {
-      const r = results[m], b = button(MODES[m][0], "tab", () => { mode = m; chosen = 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode) });
-      b.append(el("span", { text: r?.routes ? long(r.routes[0].duration) : r ? "–" : stops.every(Boolean) ? "…" : "" }));
+      const r = results[m], b = button(MODES[m][0], "tab", () => { mode = m; chosen = results[m]?.best || 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode) });
+      b.append(el("span", { text: r?.routes?.length ? long(r.routes[r.best || 0].duration) : r ? "–" : stops.every(Boolean) ? "…" : "" }));
       return b;
     }));
     const r = results[mode];
@@ -213,6 +235,7 @@ export function createDirections(ctx, config) {
   }
 
   function show(r) {
+    if (mode === "transit") return trips.show(r, chosen);
     const t = r.routes[chosen], out = [];
     if (mode === "car" && t.traffic === "none") out.push(el("p", { class: "notice", text: "Times are without traffic. In busy hours it takes longer." }));
     if (r.routes.length > 1) {
@@ -302,10 +325,11 @@ export function createDirections(ctx, config) {
 
   function drawLines() {
     if (!map?.getSource("directions")) return;
-    const rs = routes(), t = rs[chosen], features = rs.map((r, i) => line(r.path, { i, part: i === chosen ? "main" : "other" }));
+    const rs = routes(), t = rs[chosen], features = mode === "transit" ? trips.features(t, line) : rs.map((r, i) => line(r.path, { i, part: i === chosen ? "main" : "other" }));
     if (t) { // from each stop to the road, and what is closed
       stops.forEach((s, i) => {
-        const l = t.legs[Math.min(i, t.legs.length - 1)].path, end = i < t.legs.length ? l[0] : l.at(-1);
+        // By transit there are more legs than stretches between stops.
+        const last = i === stops.length - 1, l = (last ? t.legs.at(-1) : t.legs[i]).path, end = last ? l.at(-1) : l[0];
         if (s && metres([s.lon, s.lat], end) > 8) features.push(line([[s.lon, s.lat], end], { part: "access" }));
       });
       for (const c of [...t.avoidedClosures, ...t.crossedClosures]) if (c.line.length > 1) features.push(line(c.line, { part: "closed" }));
@@ -343,6 +367,10 @@ export function createDirections(ctx, config) {
       put("other", "other", { "line-color": "#94a3b8", "line-width": wide(0.9) });
       put("edge", "main", { "line-color": "#fff", "line-width": wide(1.7) });
       put("main", "main", { "line-color": BLUE, "line-width": wide(1) });
+      put("ride-edge", "ride", { "line-color": "#fff", "line-width": wide(1.7) });
+      put("ride", "ride", { "line-color": ["get", "color"], "line-width": wide(1) });
+      put("foot", "foot", { "line-color": "#334155", "line-width": wide(0.8), "line-dasharray": [0.1, 1.7] });
+      map.addLayer({ id: "directions-calls", type: "circle", source: "directions", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": ["case", ["get", "end"], 6, 3], "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": ["case", ["get", "end"], 3, 1.5] } }, before);
       put("access", "access", { "line-color": "#334155", "line-width": 3, "line-dasharray": [0.1, 2] });
       put("closed", "closed", { "line-color": "#dc2626", "line-width": wide(1), "line-dasharray": [1.2, 1] }, { "line-cap": "butt" });
       map.addLayer({ id: "directions-part", type: "line", source: "directions-here", filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#f59e0b", "line-width": wide(1) } }, before);
