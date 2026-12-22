@@ -25,6 +25,9 @@ func TestSearchUnderstandsWishes(t *testing.T) {
 	add("Burger Barn", "Hamburger restaurant", 51.561, -0.201, 30)
 	add("Burger Hut", "Hamburger restaurant", 51.500, -0.120, 3000)
 	add("Big Grocer", "Supermarket", 51.500, -0.120, 9000, "Walk-in clinic")
+	add("Trapezium Private Dining", "Event venue", 51.560, -0.200, 3)
+	add("Quiet Cabins", "Office furniture store", 51.500, -0.120, 3)
+	add("Bright Desks", "Office furniture store", 51.500, -0.120, 3)
 	add("Town Clinic", "Walk-in clinic", 51.503, -0.120, 50)
 	for i := range 25 {
 		add("Starbucks", "Coffee shop", 51.6+float64(i)/100, -0.3, 10)
@@ -36,6 +39,7 @@ func TestSearchUnderstandsWishes(t *testing.T) {
 	for q, want := range map[string]string{
 		"place to stay": "Example Inn", "hotels": "Example Inn", "mall": "Springfield Centre", "springfield center": "Springfield Centre", "park": "Old Park",
 		"burger near old park": "Burger Barn", "burgers": "Burger Hut", "doctor": "Town Clinic", "starbuks": "Starbucks", "parking": "Lot 5",
+		"trapezium restaurant": "Trapezium Private Dining", "quiet hotel": "Example Inn", "somewhere bright to stay": "Example Inn",
 	} {
 		got, err := st.Search(ctx, SearchParams{Text: q, Near: near, Limit: 5})
 		if err != nil || len(got) == 0 || got[0].Name != want {

@@ -110,6 +110,28 @@ func TestLiveSearchIsStoredAndCached(t *testing.T) {
 	}
 }
 
+func TestLiveSearchFinishesWithoutItsUser(t *testing.T) {
+	ctx, leave := context.WithCancel(context.Background())
+	started, answer := make(chan struct{}, 9), make(chan struct{})
+	c, f, _ := setup(t, func(scrape.Job, string) int {
+		started <- struct{}{}
+		<-answer
+		return 1
+	})
+	first := make(chan error, 1)
+	go func() { _, err := c.Live(ctx, "example dining", 51.5, -0.12); first <- err }()
+	<-started
+	leave()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("still waiting after leaving: %v", err)
+	}
+	close(answer)
+	got, err := c.Live(context.Background(), "example dining", 51.5, -0.12)
+	if err != nil || len(got) != 1 || f.n() != 1 {
+		t.Fatalf("asked again: %v %v, %d runs", got, err, f.n())
+	}
+}
+
 func TestViewIsCollectedOnceAndSplitsWhenFull(t *testing.T) {
 	ctx := context.Background()
 	c, f, _ := setup(t, func(j scrape.Job, in string) int {

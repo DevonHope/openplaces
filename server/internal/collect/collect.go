@@ -35,6 +35,7 @@ const (
 	fresh       = 30 * 24 * time.Hour // searched areas count as known this long
 	freshDetail = 90 * 24 * time.Hour
 	freshLive   = 24 * time.Hour
+	liveLimit   = 90 * time.Second
 	pages       = 3  // per search; the source gives at most ~60 places
 	fullAnswer  = 45 // from this many results on, a search may have been cut off
 	busyTile    = 15 // ... if at least this many of them lie in the tile itself
@@ -78,6 +79,13 @@ type sub struct {
 	ch   chan Event
 }
 
+// asked is a live search under way; done is closed once ids and err are set.
+type asked struct {
+	done chan struct{}
+	ids  []int64
+	err  error
+}
+
 type Collector struct {
 	st     *store.Store
 	run    Runner
@@ -86,7 +94,8 @@ type Collector struct {
 	wakeV  chan struct{}
 	wakeR  chan struct{}
 	livers chan struct{}
-	turn   bool // whose turn it is in the region lane: the backlog's or a background region's
+	asked  map[string]*asked // live searches under way
+	turn   bool              // whose turn it is in the region lane: the backlog's or a background region's
 
 	mu       sync.Mutex
 	views    []*view // most recent last
@@ -104,7 +113,7 @@ func New(st *store.Store, run Runner) *Collector {
 			}
 			return time.Duration((0.5 + rand.Float64()) * avg * float64(time.Second))
 		},
-		wakeV: make(chan struct{}, 1), wakeR: make(chan struct{}, 1), livers: make(chan struct{}, 2), subs: map[*sub]bool{}}
+		wakeV: make(chan struct{}, 1), wakeR: make(chan struct{}, 1), livers: make(chan struct{}, 2), asked: map[string]*asked{}, subs: map[*sub]bool{}}
 }
 
 func wake(c chan struct{}) {
@@ -227,13 +236,50 @@ func (c *Collector) Live(ctx context.Context, text string, lat, lon float64) ([]
 		if err := c.remember(ctx, tileAt(lat, lon, minZoom)); err != nil {
 			return nil, err
 		}
+		c.mu.Lock()
+		a := c.asked[key]
+		if a == nil {
+			a = &asked{done: make(chan struct{})}
+			c.asked[key] = a
+			// It goes on when nobody waits any more: the answer is there when they ask again.
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), liveLimit)
+				defer cancel()
+				a.ids, a.err = c.askSource(ctx, key, text, lat, lon)
+				c.mu.Lock()
+				delete(c.asked, key)
+				c.mu.Unlock()
+				close(a.done)
+			}()
+		}
+		c.mu.Unlock()
 		select {
-		case c.livers <- struct{}{}:
-			defer func() { <-c.livers }()
+		case <-a.done:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		out, err := c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1})
+		if a.err != nil {
+			return nil, a.err
+		}
+		ids = a.ids
+	}
+	return c.st.Summaries(ctx, ids)
+}
+
+// askSource runs a live search and stores what it finds.
+func (c *Collector) askSource(ctx context.Context, key, text string, lat, lon float64) (ids []int64, err error) {
+	select {
+	case c.livers <- struct{}{}:
+		defer func() { <-c.livers }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// The same search may have ended between the look at the cache and this one.
+	if ids, ok := c.st.CachedSearch(ctx, key, time.Now().Add(-freshLive)); ok {
+		return ids, nil
+	}
+	for _, browse := range []bool{false, true} { // the name of just one place needs the browser
+		out, err := c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1, Browse: browse})
 		if err != nil {
 			return nil, err
 		}
@@ -241,24 +287,14 @@ func (c *Collector) Live(ctx context.Context, text string, lat, lon float64) ([]
 		if err != nil {
 			return nil, err
 		}
-		if len(found) == 0 { // perhaps the name of just one place
-			if out, err = c.run.Run(ctx, scrape.Job{Inputs: []string{text}, Lat: lat, Lon: lon, Zoom: 14, Pages: 1, Browse: true}); err != nil {
-				return nil, err
-			}
-			if found, err = c.store(ctx, out, "search"); err != nil {
-				return nil, err
-			}
-		}
 		for _, f := range found {
 			ids = append(ids, f.ID)
 		}
 		if len(ids) > 0 {
-			if err := c.st.CacheSearch(ctx, key, ids); err != nil {
-				return nil, err
-			}
+			return ids, c.st.CacheSearch(ctx, key, ids)
 		}
 	}
-	return c.st.Summaries(ctx, ids)
+	return nil, nil
 }
 
 func searchKey(text string, lat, lon float64) string {

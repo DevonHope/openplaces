@@ -107,6 +107,7 @@ source answered to the same search around there before comes first.
 Searches the source right now (1-10 s, or about 20 s for the name of a single place nobody has looked for before), stores what it finds, and returns it in the
 source's order. Show the stored results of `/places/search` first and replace or extend
 them when this answers. Repeating a search nearby within a day is answered from the store.
+A search goes on when the client leaves, so asking again soon gets its answer.
 
 Body: `{"q": "ramen", "lat": 51.5, "lon": -0.12}` (`lat`/`lon`: the map centre, required).
 Answer: `{"places": [PlaceSummary, …]}`. 503 when the server has no collector or the

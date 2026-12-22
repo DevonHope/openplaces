@@ -328,6 +328,33 @@ func (v *Vocabulary) Correct(ws []string) []string {
 	return out
 }
 
+// moods describe a place without being its name.
+var moods = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(`quiet calm cosy cozy romantic fancy elegant upscale casual trendy hip cool cute fun lively loud busy relaxed relaxing chill intimate hidden
+		unique unusual authentic traditional modern local family kid kids child children friendly pet dog outdoor outside indoor patio rooftop terrace view views scenic
+		waterfront healthy fresh fast quick tasty delicious spicy sweet vegan vegetarian halal kosher organic glutenfree gluten free small large huge tiny clean safe
+		expensive luxury decent amazing excellent famous hipster accessible wheelchair private group groups date study work working wifi late early breakfast brunch lunch dinner`) {
+		m[w] = true
+	}
+	return m
+}()
+
+// Names are the words of rest that few places use and that don't describe a mood: more likely
+// somebody's name than a wish. Whole wishes, as in "somewhere bright to eat", have none.
+// They stand for themselves only, without corrections.
+func (v *Vocabulary) Names(ws, rest []string) (out []Term) {
+	if len(meaningful(ws)) < len(ws) {
+		return nil
+	}
+	for _, w := range rest {
+		if len([]rune(w)) >= 4 && v.count[w] < common && !moods[w] {
+			out = append(out, Term{Any: []string{w}, Same: 1})
+		}
+	}
+	return out
+}
+
 func quoted(ws []string) string {
 	q := make([]string, len(ws))
 	for i, w := range ws {

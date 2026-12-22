@@ -299,6 +299,12 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 		if err := take(ask.OfKind(kinds, more), more, 1.2, true); err != nil {
 			return nil, err
 		}
+		if names := v.Names(ws, rest); len(names) > 0 && len(best) < 5 {
+			// "Sunnyside restaurant" may be filed as an event venue. A name beats any other restaurant.
+			if err := take(ask.All(names), names, 20, false); err != nil {
+				return nil, err
+			}
+		}
 		if len(more) > 0 && len(best) < 5 { // the kind matters more than the other words
 			if err := take(ask.OfKind(kinds, nil), nil, 0.5, true); err != nil {
 				return nil, err
