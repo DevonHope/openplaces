@@ -6,6 +6,7 @@ import app.openplaces.data.ApiJson
 import app.openplaces.data.Appearance
 import app.openplaces.data.LatLon
 import app.openplaces.data.Look
+import app.openplaces.data.LookTiles
 import app.openplaces.data.Looks
 import app.openplaces.data.PlaceSummary
 import app.openplaces.data.PlaceViews
@@ -14,6 +15,7 @@ import app.openplaces.ui.Palette
 import app.openplaces.ui.linesAnchor
 import app.openplaces.ui.palette
 import app.openplaces.ui.scheme
+import app.openplaces.ui.tileSet
 import app.openplaces.ui.withHighContrast
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LooksTest {
+    /** With MapLibre's own class: its way to set four bounds never returned, and the app died. */
+    @Test fun picturesWithBounds() {
+        val t = tileSet(LookTiles("https://tiles.example.org/{z}/{x}/{y}", maxZoom = 21, bounds = listOf(-0.5, 51.25, 0.25, 51.75)))
+        assertEquals(listOf(-0.5f, 51.25f, 0.25f, 51.75f), t.bounds!!.toList())
+        assertEquals(21f, t.maxZoom)
+        assertNull(tileSet(LookTiles("https://tiles.example.org/{z}/{x}/{y}")).bounds)
+    }
+
     // As docs/API.md describes /config's looks (made-up tile hosts).
     private val config = ApiJson.decodeFromString(ServerConfig.serializer(), """{"mapStyleUrl": "https://tiles.example.org/styles/liberty", "looks": [
     {"id": "standard", "name": "Standard", "styleUrl": "https://tiles.example.org/styles/liberty", "dark": false},
