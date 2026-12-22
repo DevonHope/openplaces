@@ -1,6 +1,8 @@
 // The user's own lists of places: where they live and work, want to go, have been, and
 // lists of their making. Only they can see them. The server sends word of a change made
 // elsewhere; nothing here runs on a timer.
+import { button as iconed, icon, row as uiRow } from "/static/ui.js";
+
 const ICONS = ["⭐", "❤️", "🍽️", "☕", "🍺", "🛍️", "🎁", "🏖️", "🌳", "🥾", "🎬", "🎵", "🏛️", "✈️", "🧳", "👪", "🐶", "🏥", "🔧", "📌"];
 const WORDS = { home: ["home", "homes", "house"], work: ["work", "works", "workplace", "workplaces", "work places", "office"] };
 const HINTS = {
@@ -49,12 +51,7 @@ export const lists = (() => {
   const button = (text, cls, fn, more = {}) => { const b = ctx.el("button", { type: "button", class: cls, text, ...more }); b.addEventListener("click", fn); return b; };
   const sub = (i) => [i.address && i.address !== i.name ? i.address : i.category, i.date, i.note].filter(Boolean).join(" · ");
 
-  function row(i, open) {
-    const li = ctx.el("li", { class: "saved", tabindex: "0" }, ctx.el("div", { class: "name", text: `${i.icon} ${i.name}` }), sub(i) ? ctx.el("div", { class: "sub", text: sub(i) }) : null);
-    li.addEventListener("click", open);
-    li.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === li) open(); });
-    return li;
-  }
+  const row = (i, open) => uiRow(i.icon, i.name, [sub(i)], open, "saved");
 
   function open(i, back) {
     if (i.placeId) return ctx.openPlace(i.placeId, true, back);
@@ -62,7 +59,7 @@ export const lists = (() => {
     const root = ctx.el("div");
     const s = saver({ lat: i.lat, lon: i.lon, address: i.address }, i.name);
     const actions = ctx.el("div", { class: "actions" });
-    if (ctx.directions()) actions.append(button("Directions", "btn small primary", () => ctx.directions().open({ name: i.name, lat: i.lat, lon: i.lon })));
+    if (ctx.directions()) actions.append(iconed("Directions", "filled", "directions", () => ctx.directions().open({ name: i.name, lat: i.lat, lon: i.lon })));
     actions.append(s.button);
     root.append(actions, s.section);
     ctx.panel([ctx.el("h2", { text: i.name }), i.address && i.address !== i.name ? ctx.el("div", { class: "sub", text: i.address }) : null, root].filter(Boolean), null, back);
@@ -83,7 +80,7 @@ export const lists = (() => {
   function listForm(text, name, icon, done) {
     const input = ctx.el("input", { type: "text", maxlength: "60", placeholder: "Name of the list", "aria-label": "Name of the list", required: "" }), pick = iconChoice(icon);
     input.value = name;
-    const f = ctx.el("form", { class: "row" }, pick, input, ctx.el("button", { type: "submit", class: "btn small", text }));
+    const f = ctx.el("form", { class: "line" }, pick, input, ctx.el("button", { type: "submit", class: "btn tonal", text }));
     f.addEventListener("submit", (e) => { e.preventDefault(); if (input.value.trim()) done({ name: input.value.trim(), icon: pick.value }, () => { input.value = ""; }); });
     return f;
   }
@@ -94,8 +91,8 @@ export const lists = (() => {
     const note = el("textarea", { rows: "2", maxlength: "1000", placeholder: "Note", "aria-label": "Note" });
     const where = el("select", { "aria-label": "List" }, ...all.map((x) => el("option", { value: x.id, text: `${x.icon} ${x.name}` })));
     name.value = i.name === i.placeName ? "" : i.name; date.value = i.date || ""; note.value = i.note; where.value = l.id;
-    const f = el("form", { class: "edit" }, name, note, el("div", { class: "row" }, el("label", {}, "Date ", date), where),
-      el("div", { class: "row" }, el("button", { type: "submit", class: "btn small primary", text: "Save" }), button("Cancel", "textbtn", close),
+    const f = el("form", { class: "edit" }, name, note, el("div", { class: "line" }, el("label", {}, "Date ", date), where),
+      el("div", { class: "line" }, el("button", { type: "submit", class: "btn filled", text: "Save" }), button("Cancel", "textbtn", close),
         button("Remove from list", "textbtn danger", () => attempt(status, async () => { await ctx.send("DELETE", "/list-items/" + i.id); close(); }))));
     f.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -108,13 +105,13 @@ export const lists = (() => {
   function saver(t, title) {
     const { el } = ctx, status = el("p", { class: "sub", role: "status" }), on = el("div"), choose = el("div", { hidden: "" });
     const section = el("section", { class: "lists" }, on, choose, status);
-    const press = button("", "btn small", () => { choose.hidden = !choose.hidden; draw(); });
+    const press = iconed("Save", "tonal", "bookmark", () => { choose.hidden = !choose.hidden; draw(); });
     const add = (l) => ctx.send("POST", `/lists/${l.id}/items`, t.placeId ? { placeId: t.placeId } : { lat: t.lat, lon: t.lon, address: t.address, name: t.name });
     let editing = 0;
 
     function draw() {
       const mine = at(t);
-      press.textContent = mine.length ? "★ Saved" : "☆ Save";
+      press.replaceChildren(icon(mine.length ? "bookmark-fill" : "bookmark"), el("span", { text: mine.length ? "Saved" : "Save" }));
       press.setAttribute("aria-expanded", String(!choose.hidden));
       section.hidden = !mine.length && choose.hidden && !status.textContent;
       on.replaceChildren(...mine.map(([l, i]) => {
@@ -149,32 +146,27 @@ export const lists = (() => {
   function show(id) {
     const { el } = ctx, root = el("div", { class: "lists" });
     const status = el("p", { class: "sub", role: "status" });
-    let current = id, editing = 0, adding = null;
-    const go = (to) => { current = to; editing = 0; adding = null; status.textContent = ""; draw(true); };
+    let editing = 0, adding = null;
     const attemptHere = (act) => attempt(status, act);
 
     function overview() {
-      return [el("h2", { text: "My lists" }), el("p", { class: "sub", text: "Only you can see these." }),
-        el("ul", { class: "results" }, ...all.map((l) => {
-          const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: `${l.icon} ${l.name}` }), el("div", { class: "sub", text: l.items.length === 1 ? "1 place" : l.items.length + " places" }));
-          li.addEventListener("click", () => go(l.id));
-          li.addEventListener("keydown", (e) => { if (e.key === "Enter") go(l.id); });
-          return li;
-        })), listForm("New list", "", ICONS[0], (l) => attemptHere(async () => { current = (await ctx.send("POST", "/lists", l)).id; })), status];
+      return [el("h2", { text: "Saved" }), el("p", { class: "sub", text: "Only you can see these lists." }),
+        el("ul", { class: "rows" }, ...all.map((l) => uiRow(l.icon, l.name, [l.items.length === 1 ? "1 place" : l.items.length + " places"], () => show(l.id)))),
+        el("h3", { text: "New list" }), listForm("Create", "", ICONS[0], (l) => attemptHere(async () => show((await ctx.send("POST", "/lists", l)).id))), status];
     }
 
     function one(l) {
       adding ??= adder(l, status);
       const head = el("h2", { text: `${l.icon} ${l.name}` });
-      const tools = el("div", { class: "row" });
+      const tools = el("div", { class: "line" });
       tools.append(button("Rename", "textbtn", () => tools.replaceWith(listForm("Save", l.name, l.icon, (x) => attemptHere(() => ctx.send("PATCH", "/lists/" + l.id, x))))));
       if (l.kind === "custom") tools.append(button("Delete list", "textbtn danger", () => {
-        if (confirm(l.items.length ? `Delete “${l.name}” and the ${l.items.length} saved on it?` : `Delete “${l.name}”?`)) attemptHere(async () => { await ctx.send("DELETE", "/lists/" + l.id); current = undefined; });
+        if (confirm(l.items.length ? `Delete “${l.name}” and the ${l.items.length} saved on it?` : `Delete “${l.name}”?`)) attemptHere(async () => { await ctx.send("DELETE", "/lists/" + l.id); show(); });
       }));
-      return [button("← My lists", "back", () => go()), head, tools, !l.items.length && HINTS[l.kind] ? el("p", { class: "sub", text: HINTS[l.kind] }) : null, adding, status,
-        el("ul", { class: "results" }, ...l.items.map((i) => {
+      return [head, tools, !l.items.length && HINTS[l.kind] ? el("p", { class: "sub", text: HINTS[l.kind] }) : null, adding, status,
+        el("ul", { class: "rows" }, ...l.items.map((i) => {
           if (editing === i.id) return el("li", { class: "editing" }, itemForm(l, i, status, () => { editing = 0; draw(true); }));
-          const li = row({ ...i, icon: l.icon }, () => open(i, { text: `← ${l.name}`, go: () => show(l.id) }));
+          const li = row({ ...i, icon: l.icon }, () => open(i, { text: l.name, go: () => show(l.id), at: "saved" }));
           li.append(button("Edit", "textbtn", (e) => { e.stopPropagation(); editing = i.id; draw(true); }));
           return li;
         }))].filter(Boolean);
@@ -182,11 +174,11 @@ export const lists = (() => {
 
     function draw(forced) {
       if (!forced && root.querySelector("form.edit")) return; // don't throw away what is being written
-      const l = all?.find((x) => x.id === current);
-      root.replaceChildren(...(!all ? [el("h2", { text: "My lists" }), el("p", { class: "sub", text: trouble || "Loading…" })] : l ? one(l) : overview()));
+      const l = all?.find((x) => x.id === id);
+      root.replaceChildren(...(!all ? [el("h2", { text: "Saved" }), el("p", { class: "sub", text: trouble || "Loading…" })] : l ? one(l) : overview()));
     }
     draw();
-    ctx.panel([root], () => { view = null; });
+    ctx.panel([root], () => { view = null; }, id ? { text: "Saved", go: () => show(), at: "saved", size: "full" } : { start: "saved" });
     view = draw;
     if (!all) load();
   }

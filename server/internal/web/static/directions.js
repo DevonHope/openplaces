@@ -2,8 +2,9 @@
 // Everything comes from the server's /directions. Nothing here runs on a timer.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { createTrips } from "/static/trips.js";
+import { button as uiButton, icon, iconButton } from "/static/ui.js";
 
-const MODES = { car: ["Car", "driving"], bike: ["Bike", "bicycling"], walk: ["Walk", "walking"], transit: ["Transit", "transit"] };
+const MODES = { car: ["Car", "driving", "directions_car"], bike: ["Bike", "bicycling", "directions_bike"], walk: ["Walk", "walking", "directions_walk"], transit: ["Transit", "transit", "directions_bus"] };
 const AVOID = { tolls: "Tolls", highways: "Highways", ferries: "Ferries" };
 const ARROWS = { start: "●", arrive: "⚑", "arrive-right": "⚑", "arrive-left": "⚑", "slight-right": "↗", right: "→", "sharp-right": "↘", "u-turn-right": "↷", "u-turn-left": "↶",
   "sharp-left": "↙", left: "←", "slight-left": "↖", "ramp-right": "↗", "ramp-left": "↖", "exit-right": "↗", "exit-left": "↖", "keep-right": "↗", "keep-left": "↖",
@@ -39,10 +40,9 @@ export function createDirections(ctx, config) {
   const list = el("ol", { class: "stops" }), tips = el("ul", { class: "tips", role: "listbox", hidden: "" }), tabs = el("div", { class: "tabs", role: "tablist" });
   const note = el("p", { class: "hint", role: "status" }), answer = el("div", { class: "answer" }), options = el("details", { class: "wishes" });
   const button = (text, cls, fn, more = {}) => { const b = el("button", { type: "button", class: cls, text, ...more }); b.addEventListener("click", fn); return b; };
-  const add = button("+ Add stop", "textbtn", () => { stops.splice(-1, 0, null); active = stops.length - 2; drawStops(true); });
-  const close = button("← Close", "back", () => api.close());
-  root.append(close, el("h2", { text: "Directions" }), list, tips,
-    el("div", { class: "row" }, add, button("⇅ Swap", "textbtn", () => { stops.reverse(); changed(); }, { title: "Swap start and end" })), tabs, options, note, answer);
+  const add = uiButton("Add stop", "text", "add", () => { stops.splice(-1, 0, null); active = stops.length - 2; drawStops(true); });
+  root.append(el("div", { class: "head" }, el("h2", { text: "Directions" }), iconButton("close", "End directions", () => api.close())), list, tips,
+    el("div", { class: "line" }, add, uiButton("Swap start and end", "text", "swap_vert", () => { stops.reverse(); changed(); })), tabs, options, note, answer);
 
   function drawStops(focus) {
     add.hidden = stops.length >= config.maxStops;
@@ -58,7 +58,7 @@ export function createDirections(ctx, config) {
         if (e.key === "Enter") { e.preventDefault(); clearTimeout(typing); enter(input, i); }
       });
       const li = el("li", {}, el("i", { class: "badge", text: letter(i) }), input);
-      if (stops.length > 2) li.append(button("×", "textbtn", () => { stops.splice(i, 1); changed(); }, { "aria-label": "Remove " + what }));
+      if (stops.length > 2) li.append(iconButton("close", "Remove " + what, () => { stops.splice(i, 1); changed(); }));
       return li;
     }));
     mark();
@@ -76,6 +76,7 @@ export function createDirections(ctx, config) {
   }
 
   function changed() {
+    ctx.planned(stops.every(Boolean));
     drawStops();
     drawMarkers();
     plan();
@@ -240,8 +241,8 @@ export function createDirections(ctx, config) {
   function draw() {
     drawLines();
     tabs.replaceChildren(...config.modes.map((m) => {
-      const r = results[m], b = button(MODES[m][0], "tab", () => { mode = m; chosen = results[m]?.best || 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode) });
-      b.append(el("span", { text: r?.routes?.length ? long(r.routes[r.best || 0].duration) : r ? "–" : stops.every(Boolean) ? "…" : "" }));
+      const r = results[m], b = button("", "tab", () => { mode = m; chosen = results[m]?.best || 0; drawOptions(); draw(); fit(); }, { role: "tab", "aria-selected": String(m === mode), "aria-label": MODES[m][0], title: MODES[m][0] });
+      b.append(icon(MODES[m][2]), el("span", { text: r?.routes?.length ? long(r.routes[r.best || 0].duration) : r ? "–" : stops.every(Boolean) ? "…" : MODES[m][0] }));
       return b;
     }));
     const r = results[mode];
@@ -324,7 +325,7 @@ export function createDirections(ctx, config) {
     const q = new URLSearchParams({ api: "1", origin: at(stops[0]), destination: at(stops.at(-1)), travelmode: MODES[mode][1] });
     if (stops.length > 2) q.set("waypoints", stops.slice(1, -1).map(at).join("|"));
     const a = ctx.link("https://www.google.com/maps/dir/?" + q, "Open in Google Maps");
-    a.className = "btn small";
+    a.className = "btn tonal";
     return el("p", { class: "google" }, a, el("span", { class: "sub", text: " Knows live traffic. Google sees this trip once you click." }));
   }
 
@@ -371,14 +372,13 @@ export function createDirections(ctx, config) {
 
   const api = {
     // Adds the map layers; again whenever the base style is replaced.
-    add(m) {
+    add(m, names) {
       map = m;
       map.addSource("directions", { type: "geojson", data: none() });
       map.addSource("directions-here", { type: "geojson", data: none() });
-      const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id; // street names stay readable
       const wide = (f) => ["interpolate", ["linear"], ["zoom"], 8, 3 * f, 14, 5.5 * f, 18, 10 * f];
       const put = (id, part, paint, layout = {}) => map.addLayer({ id: "directions-" + id, type: "line", source: "directions", filter: ["==", ["get", "part"], part],
-        layout: { "line-cap": "round", "line-join": "round", ...layout }, paint }, before);
+        layout: { "line-cap": "round", "line-join": "round", ...layout }, paint }, names); // street names stay readable
       put("other-edge", "other", { "line-color": "#475569", "line-width": wide(1.35) });
       put("other", "other", { "line-color": "#94a3b8", "line-width": wide(0.9) });
       put("edge", "main", { "line-color": "#fff", "line-width": wide(1.7) });
@@ -386,10 +386,10 @@ export function createDirections(ctx, config) {
       put("ride-edge", "ride", { "line-color": "#fff", "line-width": wide(1.7) });
       put("ride", "ride", { "line-color": ["get", "color"], "line-width": wide(1) });
       put("foot", "foot", { "line-color": "#334155", "line-width": wide(0.8), "line-dasharray": [0.1, 1.7] });
-      map.addLayer({ id: "directions-calls", type: "circle", source: "directions", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": ["case", ["get", "end"], 6, 3], "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": ["case", ["get", "end"], 3, 1.5] } }, before);
+      map.addLayer({ id: "directions-calls", type: "circle", source: "directions", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": ["case", ["get", "end"], 6, 3], "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": ["case", ["get", "end"], 3, 1.5] } }, names);
       put("access", "access", { "line-color": "#334155", "line-width": 3, "line-dasharray": [0.1, 2] });
       put("closed", "closed", { "line-color": "#dc2626", "line-width": wide(1), "line-dasharray": [1.2, 1] }, { "line-cap": "butt" });
-      map.addLayer({ id: "directions-part", type: "line", source: "directions-here", filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#f59e0b", "line-width": wide(1) } }, before);
+      map.addLayer({ id: "directions-part", type: "line", source: "directions-here", filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#f59e0b", "line-width": wide(1) } }, names);
       map.addLayer({ id: "directions-here", type: "circle", source: "directions-here", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#b45309", "circle-stroke-width": 4 } });
       drawLines();
     },
@@ -403,23 +403,23 @@ export function createDirections(ctx, config) {
       }
       root.hidden = false;
       active = stops.findIndex((s) => !s);
-      ctx.opened(true);
-      root.scrollIntoView({ block: "start" });
+      ctx.opened();
       if (place || !results[mode]) changed(); else drawMarkers();
       if (active >= 0) list.children[active].querySelector("input").focus({ preventScroll: true });
     },
 
     // Puts the panel away but keeps the trip on the map.
-    hide() { root.hidden = true; active = -1; tips.hidden = true; drawMarkers(); ctx.opened(false); },
+    hide() { root.hidden = true; active = -1; tips.hidden = true; drawMarkers(); },
 
     close() {
       asking?.abort(); looking?.abort();
       stops = [null, null]; results = {}; note.textContent = "";
+      ctx.planned(false);
       api.hide();
       draw();
+      ctx.closed();
     },
 
-    get trip() { return stops.every(Boolean); },
     // Whether the next click on the map is an answer to "from where, to where?"
     picking: () => !root.hidden && active >= 0,
 

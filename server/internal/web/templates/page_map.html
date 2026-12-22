@@ -1,24 +1,46 @@
 {{define "title"}}Map · OpenPlaces{{end}}
 {{define "bodyclass"}}mappage{{end}}
 {{define "head"}}<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">{{end}}
+{{define "header"}}<!-- the map has its own frame -->{{end}}
+{{define "icon"}}<svg class="icon" aria-hidden="true"><use href="/static/icons.svg#{{.}}"/></svg>{{end}}
 {{define "content"}}
-<div class="mapshell">
-  <aside class="panel" id="panel">
-    <form id="search" class="search" role="search">
-      <input id="q" type="search" placeholder="Search places and addresses" autocomplete="off" aria-label="Search places and addresses">
-    </form>
-    <button id="go" class="btn small" type="button" hidden>Directions</button>
-    <button id="mine" class="btn small" type="button">My lists</button>
-    <section id="directions" class="directions" hidden></section>
-    <ul id="chips" class="chips small" aria-label="Categories"></ul>
-    <fieldset id="layers" class="layers" hidden><legend>Layers</legend></fieldset>
-    <p id="searching" class="hint" role="status"></p>
-    <p id="hint" class="hint"></p>
-    <p id="collecting" class="hint" role="status"></p>
-    <ol id="results" class="results"></ol>
-    <article id="detail" class="detail" hidden></article>
-  </aside>
-  <div id="map" class="map" role="application" aria-label="Map"></div>
+<div class="shell" id="shell" data-user="{{.User}}"{{if .Admin}} data-admin="1"{{end}}>
+  <nav class="nav" aria-label="Main">
+    <img class="logo" src="/static/icon.svg" alt="OpenPlaces" width="40" height="40">
+    <button type="button" data-to="explore" data-icon="explore" aria-current="page"><span class="pill">{{template "icon" "explore-fill"}}</span>Explore</button>
+    <button type="button" data-to="directions" data-icon="directions" hidden><span class="pill">{{template "icon" "directions"}}</span>Directions</button>
+    <button type="button" data-to="saved" data-icon="bookmark"><span class="pill">{{template "icon" "bookmark"}}</span>Saved</button>
+    <button type="button" data-to="settings" data-icon="settings"><span class="pill">{{template "icon" "settings"}}</span>Settings</button>
+  </nav>
+  <div class="side">
+    <div class="finder" id="finder">
+      <form id="search" class="searchbar" role="search">
+        {{template "icon" "search"}}
+        <input id="q" type="search" enterkeyhint="search" placeholder="Search places and addresses" autocomplete="off" aria-label="Search places and addresses">
+        <button id="clear" class="iconbtn" type="button" aria-label="Clear the search" hidden>{{template "icon" "close"}}</button>
+      </form>
+      <div class="kinds"><div id="chips" class="chips" role="group" aria-label="Kinds of places"></div>
+        <button id="allchips" class="iconbtn" type="button" aria-label="All kinds" aria-expanded="false" aria-controls="chips" hidden>{{template "icon" "keyboard_arrow_down"}}</button></div>
+    </div>
+    <div class="sheet" id="sheet">
+      <button class="grip" id="grip" type="button" aria-controls="panel" aria-expanded="false" aria-label="Show more"></button>
+      <main class="panel" id="panel">
+        <p id="searching" class="hint" role="status"></p>
+        <p id="hint" class="hint" role="status"></p>
+        <section id="here" class="here"></section>
+        <p id="collecting" class="hint" role="status"></p>
+        <ol id="results" class="rows" hidden></ol>
+        <article id="detail" class="detail" hidden></article>
+        <section id="directions" class="directions" hidden></section>
+        <section id="settings" class="settings" hidden></section>
+      </main>
+    </div>
+  </div>
+  <div class="stage">
+    <div id="map" class="map" role="application" aria-label="Map"></div>
+    <button id="openlayers" class="mapbtn" type="button" aria-label="Looks and layers" title="Looks and layers" aria-expanded="false" aria-controls="layers">{{template "icon" "layers"}}</button>
+    <dialog id="layers" class="layers" aria-label="Looks and layers"></dialog>
+  </div>
 </div>
 <script type="module" src="/static/map.js"></script>
 {{end}}

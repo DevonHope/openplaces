@@ -41,13 +41,12 @@ export default {
     if (map.getSource("bike-lanes")) return;
     map.addSource("bike-lanes", { type: "vector", tiles: [location.origin + info.tiles], minzoom: info.minZoom, maxzoom: info.maxZoom, attribution: info.attribution });
     // Under the base map's names, so streets stay readable, and never above our places.
-    const before = map.getStyle().layers.find((l) => l.type === "symbol")?.id || ctx.before;
     const line = (id, kind, paint, dash) => map.addLayer({ id, type: "line", source: "bike-lanes", "source-layer": "lanes", minzoom: info.minZoom,
       filter: ["==", ["get", "class"], kind], layout: { visibility: "none", "line-join": "round", "line-cap": !dash || dash[0] < 1 ? "round" : "butt" },
-      paint: dash ? { ...paint, "line-dasharray": dash } : paint }, before);
+      paint: dash ? { ...paint, "line-dasharray": dash } : paint }, ctx.names);
     // A white edge under everything lifts the lines off coloured roads and parks.
     map.addLayer({ id: "bike-lanes-edge", type: "line", source: "bike-lanes", "source-layer": "lanes", minzoom: 11, layout: { visibility: "none", "line-join": "round" },
-      paint: { "line-color": "#fff", "line-opacity": 0.8, "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 3, 13, 5, 16, 9, 19, 17] } }, before);
+      paint: { "line-color": "#fff", "line-opacity": 0.8, "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 11, 3, 13, 5, 16, 9, 19, 17] } }, ctx.names);
     for (const [k, , color, dash, f] of KINDS) line("bike-lanes-" + k, k, { "line-color": color, "line-width": width(f) }, dash);
     this.show(map, wanted);
   },

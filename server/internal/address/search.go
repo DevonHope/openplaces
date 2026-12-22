@@ -798,7 +798,7 @@ func (ix *index) Search(ctx context.Context, q Query) (Answer, error) {
 		case Exact, Near, CrossingOf, PostcodeArea:
 			out.Likely = b.text < 1.3
 		case Street:
-			out.Likely = b.text < 0.45 && saysStreet(q.Text)
+			out.Likely = b.text < 0.45 && saysStreet(q.Text, b.Street)
 		}
 	}
 	return out, nil
@@ -812,9 +812,17 @@ func (r *Result) far(near *[2]float64) float64 {
 	return distanceCost(meters(near[0], near[1], r.Lat, r.Lon))
 }
 
-func saysStreet(text string) bool {
+// saysStreet reports whether text gives the street with its type. "Something Park" doesn't
+// mean "Something Park Lane": it is more likely a park.
+func saysStreet(text, street string) bool {
+	typ := ""
+	for _, t := range tokens(street) {
+		if typeShown[t.word] != "" {
+			typ = t.word
+		}
+	}
 	ts := tokens(text)
-	return slices.ContainsFunc(ts, func(t token) bool { return typeShown[t.word] != "" && !t.after && len(ts) > 1 })
+	return typ != "" && len(ts) > 1 && slices.ContainsFunc(ts, func(t token) bool { return t.word == typ && !t.after })
 }
 
 func (r *Result) same(o *Result) bool {

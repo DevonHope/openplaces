@@ -12,7 +12,7 @@
     {{with .App}}
       <div class="download">
         <div>
-          <a class="btn primary" href="/download/openplaces.apk">Download OpenPlaces {{.VersionName}}</a>
+          <a class="btn filled" href="/download/openplaces.apk">Download OpenPlaces {{.VersionName}}</a>
           <p class="meta">Android 8.0 or newer · {{kb .Size}} KB · version code {{.VersionCode}}{{if .BuiltAt}} · built {{date .BuiltAt}}{{end}}</p>
           <details class="meta"><summary>Checksums</summary>
             <p>APK SHA-256: <code class="wrapcode">{{.SHA256}}</code></p>
@@ -33,7 +33,7 @@
     <form method="post" action="/tokens" class="inline">
       <label for="name">Phone name</label>
       <input id="name" name="name" maxlength="60" placeholder="e.g. Pixel 8" autocomplete="off">
-      <button class="btn primary" type="submit">Make a connect link</button>
+      <button class="btn filled" type="submit">Make a connect link</button>
     </form>
     {{if .Tokens}}
     <table class="tokens">
@@ -42,7 +42,7 @@
       {{range .Tokens}}
         <tr>
           <td>{{.Name}}</td><td>{{date .CreatedAt}}</td><td>{{if .LastUsedAt}}{{date .LastUsedAt}}{{else}}never{{end}}</td>
-          <td><form method="post" action="/tokens/{{.ID}}/revoke"><button class="btn small danger" type="submit">Disconnect</button></form></td>
+          <td><form method="post" action="/tokens/{{.ID}}/revoke"><button class="btn outlined danger" type="submit">Disconnect</button></form></td>
         </tr>
       {{end}}
       </tbody>

@@ -74,8 +74,8 @@ export function contributions(placeId, { get, post, el }) {
   function form() {
     const text = el("textarea", { rows: "2", maxlength: "2000", placeholder: "Add a note", "aria-label": "Note" });
     const files = el("input", { type: "file", multiple: "", accept: "image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm", "aria-label": "Photos and videos" });
-    const who = choice(), add = el("button", { class: "btn small primary", type: "submit", text: "Add" });
-    const f = el("form", {}, text, files, el("div", { class: "row" }, who, add));
+    const who = choice(), add = el("button", { class: "btn filled", type: "submit", text: "Add" });
+    const f = el("form", {}, text, files, el("div", { class: "line" }, who, add));
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       const words = text.value.trim(), chosen = [...files.files], visibility = who.value;
@@ -127,7 +127,7 @@ export function contributions(placeId, { get, post, el }) {
       const text = el("textarea", { rows: "3", maxlength: "2000", "aria-label": "Note" }), who = choice(n.visibility);
       text.value = n.text;
       const save = button("Save", () => attempt(() => send("PATCH", "/notes/" + n.id, { text: text.value, visibility: who.value })));
-      body.replaceWith(el("div", { class: "edit" }, text, el("div", { class: "row" }, who, save, button("Cancel", () => box.replaceWith(showNote(n))))));
+      body.replaceWith(el("div", { class: "edit" }, text, el("div", { class: "line" }, who, save, button("Cancel", () => box.replaceWith(showNote(n))))));
     }));
     if (n.mine || admin) head.append(" ", button("Delete", () => {
       if (confirm(n.media.length ? "Delete this note and its photos and videos?" : "Delete this note?")) attempt(() => send("DELETE", "/notes/" + n.id));

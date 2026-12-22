@@ -3,10 +3,15 @@
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
 import { layers as allLayers } from "/static/layers/index.js";
 import { createAddresses } from "/static/addresses.js";
+import { createBrowse } from "/static/browse.js";
 import { contributions } from "/static/contributions.js";
 import { createDirections } from "/static/directions.js";
 import { lists } from "/static/lists.js";
+import { createLooks } from "/static/looks.js";
 import { osmSection } from "/static/osm.js";
+import { drawSettings } from "/static/settings.js";
+import { createShell } from "/static/shell.js";
+import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
 
 {
   const API = "/web/api/v1";
@@ -15,55 +20,99 @@ import { osmSection } from "/static/osm.js";
   // Names this page to the server, which sends news about its view to it alone.
   const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const pushed = []; // [event name, function] of layers that follow live data
-  let map, cfg, layers = [], directions = null, addresses = null, category = "", lastResults = [], moveTimer = 0, inflight = null;
-
-  const get = async (path, signal) => {
-    const r = await fetch(API + path, { signal, credentials: "same-origin" });
-    if (r.status === 401 || r.redirected) { location.reload(); throw new Error("signed out"); }
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
-    return r.json();
-  };
+  let map, cfg, looks, layers = [], directions = null, addresses = null, category = "", lastResults = [], moveTimer = 0, inflight = null, me = null;
 
   const send = async (method, path, body, signal) => {
-    const r = await fetch(API + path, { method, body: body && JSON.stringify(body), headers: { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
+    const r = await fetch(API + path, { method, body: body && JSON.stringify(body), headers: body && { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
     if (r.status === 401 || r.redirected) { location.reload(); throw new Error("signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
     return r.status === 204 ? null : r.json();
   };
+  const get = (path, signal) => send("GET", path, undefined, signal);
   const post = (path, body, signal) => send("POST", path, body, signal);
 
-  const el = (tag, props = {}, ...kids) => {
-    const n = document.createElement(tag);
-    for (const [k, v] of Object.entries(props)) {
-      if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
-    }
-    for (const k of kids) if (k) n.append(k);
-    return n;
-  };
-  const safeURL = (u) => { try { const x = new URL(u); return x.protocol === "https:" || x.protocol === "http:" ? x.href : null; } catch { return null; } };
-  const link = (u, text) => { const h = safeURL(u); return h ? el("a", { href: h, target: "_blank", rel: "noopener noreferrer", text }) : null; };
+  const count = new Intl.NumberFormat();
   const stars = (r) => el("span", { class: "stars", text: "★".repeat(Math.round(r)) + "☆".repeat(5 - Math.round(r)) });
-  const subline = (p) => [p.category, p.rating ? `${p.rating.toFixed(1)} ★ (${p.reviewCount})` : null, p.address].filter(Boolean).join(" · ");
+
+  // ---------------------------------------------------------------- the frame
+  const shell = createShell({
+    at: { explore: () => explore(), directions: () => directions.open(), saved: () => lists.show(), settings: () => settings() },
+    again(place) {
+      if (place === "explore") { forget(); explore(); } else if (place === "saved") lists.show();
+      $("panel").scrollTo({ top: 0, behavior: "smooth" });
+    },
+    moved: () => writeSpot(),
+  });
+  const browse = createBrowse({ kindOf: (p) => kindOf(p), openPlace: (id) => openPlace(id, true), shell, filtered: () => draw(),
+    middle: () => { if (me) return { ...me, mine: true }; const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; } });
+
+  const listed = () => lastResults.length || lines.results.length || saved.length || addresses?.items().length;
+  // Explore: the results if something was searched for, else the places around.
+  function explore() {
+    leavePanel(); leaveDirections();
+    selectedId = null; draw();
+    if (listed()) return showResults();
+    shell.back = null;
+    shell.show("here");
+  }
+  function forget() {
+    searching?.abort(); clearTimeout(typed); guessing?.abort();
+    $("q").value = ""; $("clear").hidden = true; $("searching").textContent = "";
+    lastResults = []; saved = []; lines = { likely: false, results: [] }; addresses?.clear();
+  }
+
+  function settings() {
+    leavePanel(); leaveDirections();
+    drawSettings($("settings"), { ...$("shell").dataset, layers: () => showLayers(true) });
+    shell.back = explore;
+    shell.show("settings", "settings", "full");
+  }
+
+  // Where the map is stands in the address, to share it and to find it again after a reload.
+  const spotOf = (hash) => { const m = hash.match(/^#(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)/); return m && Math.abs(m[2]) <= 90 ? { zoom: +m[1], center: [+m[3], +m[2]] } : null; };
+  function writeSpot() {
+    if (!map) return;
+    const c = map.getCenter().wrap();
+    history.replaceState(history.state, "", `#${+map.getZoom().toFixed(2)}/${c.lat.toFixed(5)}/${c.lng.toFixed(5)}`);
+  }
+  addEventListener("hashchange", () => {
+    const s = spotOf(location.hash), c = map?.getCenter();
+    if (s && c && Math.hypot(s.center[0] - c.lng, s.center[1] - c.lat) > 1e-4) map.jumpTo(s);
+  });
+
+  // Moves the map so that its target is seen, not hidden by the sheet or the panel.
+  function mindful(m) {
+    const fly = m.flyTo.bind(m), fit = m.fitBounds.bind(m);
+    let fitting = false;
+    m.flyTo = (o, data) => { const c = shell.covered(); return fly(fitting ? o : { offset: [c.left / 2, (c.top - c.bottom) / 2], ...o }, data); };
+    m.fitBounds = (b, o, data) => {
+      const c = shell.covered(), p = o.padding;
+      fitting = true;
+      try { return fit(b, { ...o, padding: { top: p + c.top, bottom: p + c.bottom, left: p + c.left, right: p } }, data); } finally { fitting = false; }
+    };
+  }
 
   // ---------------------------------------------------------------- map
   async function start() {
     cfg = await get("/config");
+    looks = createLooks(cfg.looks);
     layers = allLayers.filter((l) => !l.needs || cfg[l.needs]);
     lists.start({ el, get, send, panel, openPlace, fly: (p) => map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16) }), addresses: () => addresses, directions: () => directions,
       search: async (q, signal) => { const c = map.getCenter().wrap(); return (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&limit=5`, signal)).places; } });
     pushed.push(["lists", lists.load], ["open", lists.load]);
-    $("mine").addEventListener("click", () => lists.show());
     if (cfg.addresses) addresses = createAddresses({ el, link, get, openPlace, directions: () => directions, saver: lists.saver, panel }, cfg.addresses);
     if (cfg.directions) startDirections();
     map = new maplibregl.Map({
-      container: "map", style: cfg.mapStyleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat],
-      zoom: cfg.defaultZoom, hash: true, attributionControl: { compact: true },
+      container: "map", style: looks.now.styleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat], zoom: cfg.defaultZoom, ...spotOf(location.hash),
+      attributionControl: { compact: true },
       refreshExpiredTiles: false, // MapLibre would load tiles again on a timer
     });
+    mindful(map);
+    looks.use(map);
     map.addControl(new maplibregl.NavigationControl(), "top-right");
-    const me = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true } });
-    map.addControl(me, "top-right");
-    me.on("geolocate", (e) => addresses?.at(e.coords.latitude, e.coords.longitude, true));
+    const here = new maplibregl.GeolocateControl({ positionOptions: { enableHighAccuracy: true }, trackUserLocation: false });
+    map.addControl(here, "top-right");
+    here.on("geolocate", (e) => { me = { lat: e.coords.latitude, lon: e.coords.longitude }; browse.draw(); addresses?.at(me.lat, me.lon, true); });
     map.on("style.load", decorate);
     map.on("load", () => {
       map.on("click", clicked);
@@ -71,9 +120,10 @@ import { osmSection } from "/static/osm.js";
       map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
       listen();
       viewChanged();
-      addresses?.start(map);
+      const id = new URLSearchParams(location.search).get("place");
+      if (/^\d+$/.test(id || "")) openPlace(id, true); else addresses?.start(map);
     });
-    layerSwitches();
+    layerSheet();
     loadCategories();
   }
 
@@ -111,6 +161,10 @@ import { osmSection } from "/static/osm.js";
   let base = new Set(); // sources of the base map
   function decorate() {
     base = new Set(Object.keys(map.getStyle().sources));
+    // The lowest of the names that lie above all roads and buildings; lines of ours go under it.
+    const drawn = map.getStyle().layers, names = drawn[drawn.findLastIndex((l) => l.type !== "symbol") + 1]?.id;
+    looks.dress(names);
+    for (const s of Object.keys(map.getStyle().sources)) base.add(s);
     const style = map.getStyle().layers;
     // Label with a font the style already uses: tile hosts only serve their own fonts.
     const fonts = style.map((l) => l.layout?.["text-font"]).filter((f) => Array.isArray(f) && typeof f[0] === "string");
@@ -120,6 +174,7 @@ import { osmSection } from "/static/osm.js";
     for (const [kind, color] of KINDS) map.addImage("dot-" + kind, dot(color), { pixelRatio: 2 });
     map.addSource("places", { type: "geojson", data: empty(), attribution: '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>' });
     const color = ["match", ["get", "kind"], ...KINDS.slice(0, -1).flatMap(([k, c]) => [k, c]), KINDS.at(-1)[1]];
+    const ink = looks.ink;
     const image = ["concat", "dot-", ["get", "kind"]];
     map.addLayer({ id: "places-all", type: "symbol", source: "places", minzoom: ALL_ZOOM,
       layout: { "icon-image": image, "icon-allow-overlap": true, "icon-ignore-placement": true, "symbol-sort-key": ["-", 0, ["get", "rank"]] } });
@@ -127,20 +182,21 @@ import { osmSection } from "/static/osm.js";
       layout: { "icon-image": image, "text-field": ["get", "name"], "text-font": font, "text-size": ["interpolate", ["linear"], ["zoom"], 12, 11, 17, 13],
         "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.85, "text-justify": "auto", "text-max-width": 9,
         "icon-padding": 1, "text-padding": 2, "symbol-sort-key": ["get", "rank"] },
-      paint: { "text-color": color, "text-halo-color": "#fff", "text-halo-width": 1.6 } });
+      paint: ink(color) });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, before: "places-all", panel, openPlace, cfg,
+    for (const l of layers) { l.add(map, { get, post, el, link, font, ink, names: names || "places-all", before: "places-all", panel, openPlace, cfg,
       placesAt: (pt) => (directions?.picking() ? [0] : placesAt(pt, 4)), // that click is not for the layers
       legend: $("legend-" + l.id), client, on: (name, fn) => pushed.push([name, fn]) }); l.show(map, isOn(l)); }
-    directions?.add(map);
+    directions?.add(map, names);
     draw();
   }
 
   function draw() {
     // What was searched for comes first, so every result has its marker.
-    const found = results.hidden ? [] : lastResults, ids = new Set(found.map((p) => p.id));
-    map.getSource("places")?.setData({ type: "FeatureCollection", features: [...found, ...visible.filter((p) => !ids.has(p.id))].map((p, i) => ({
+    if (!map) return;
+    const found = shell.page === "results" ? lastResults : [], ids = new Set(found.map((p) => p.id));
+    map.getSource("places")?.setData({ type: "FeatureCollection", features: [...found, ...visible.filter((p) => !ids.has(p.id) && (browse.fits(p) || p.id === selectedId))].map((p, i) => ({
       type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] },
       properties: { id: p.id, name: p.name, kind: ids.has(p.id) ? "found" : kindOf(p), rank: i }, // the server sends the best known first
     })) });
@@ -171,15 +227,13 @@ import { osmSection } from "/static/osm.js";
 
   // ---------------------------------------------------------------- directions
   function startDirections() {
-    const root = $("directions"), go = $("go"), rest = ["search", "mine", "chips", "hint", "collecting", "searching"].map($);
-    go.hidden = false;
-    directions = createDirections({ el, link, get, post, root, addresses, saved: (q) => (q ? lists.find(q).items : lists.shortcuts()), opened: (open) => {
-      go.textContent = directions?.trip ? "← Back to the directions" : "Directions";
-      go.hidden = open;
-      for (const n of rest) n.hidden = open;
-      if (open) { leavePanel(); selectedId = null; draw(); detail.hidden = results.hidden = true; }
-    } }, cfg.directions);
-    go.addEventListener("click", () => directions.open());
+    const entry = document.querySelector('.nav [data-to="directions"]');
+    entry.hidden = false;
+    directions = createDirections({ el, link, get, post, root: $("directions"), addresses, saved: (q) => (q ? lists.find(q).items : lists.shortcuts()),
+      opened() { leavePanel(); selectedId = null; draw(); shell.back = () => directions.close(); shell.show("directions", "directions"); },
+      closed: explore,
+      planned: (is) => entry.classList.toggle("live", is), // a trip is on the map
+    }, cfg.directions);
     pushed.push(["closures", (e) => directions.closuresChanged(JSON.parse(e.data).bbox)]);
   }
 
@@ -189,37 +243,46 @@ import { osmSection } from "/static/osm.js";
   const boxes = {}; // the switches, by layer
   const turnOn = (id) => { if (boxes[id] && !boxes[id].checked) boxes[id].click(); };
 
-  function layerSwitches() {
-    if (!layers.length) return;
-    $("layers").hidden = false;
-    for (const l of layers) {
-      const box = el("input", { type: "checkbox" });
+  const sheet = $("layers"), opener = $("openlayers");
+  function showLayers(on) {
+    if (on === sheet.open) return;
+    if (on) sheet.show(); else sheet.close();
+    opener.setAttribute("aria-expanded", String(on));
+    (on ? sheet.querySelector("[aria-checked=true]") : opener)?.focus({ preventScroll: true });
+  }
+  opener.addEventListener("click", () => showLayers(!sheet.open));
+  sheet.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); showLayers(false); } });
+
+  function layerSheet() {
+    const rows = layers.map((l) => {
+      const box = el("input", { type: "checkbox", class: "switch", role: "switch" });
       box.checked = isOn(l);
       boxes[l.id] = box;
       box.addEventListener("change", () => { localStorage.setItem("layer." + l.id, box.checked ? "1" : "0"); l.show(map, box.checked); });
-      $("layers").append(el("label", {}, box, " " + l.label), el("div", { class: "legend", id: "legend-" + l.id, hidden: "" }));
-    }
+      return el("div", {}, el("label", { class: "switchrow" }, el("span", { class: "name", text: l.label }), box), el("div", { class: "legend", id: "legend-" + l.id, hidden: "" }));
+    });
+    sheet.append(el("div", { class: "head" }, el("h2", { text: "Map" }), iconButton("close", "Close", () => showLayers(false))),
+      el("h3", { text: "Look" }), looks.picker(), el("h3", { text: "Layers" }), ...rows);
   }
 
   let panelClosed = null; // tells a layer that its details are gone
   const leavePanel = () => { const f = panelClosed; panelClosed = null; f?.(); };
-  const leaveDirections = () => { if (directions && !$("directions").hidden) directions.hide(); };
+  const leaveDirections = () => { if (shell.page === "directions") directions.hide(); };
 
-  // from, if given, says where the panel was opened from: { text, go }.
+  // from, if given, says where the panel was opened from: { text, go, at }, or that it is
+  // the start of a place of its own: { start }. at is the entry of the navigation it belongs to.
   function panel(nodes, closed, from) {
     leavePanel(); leaveDirections();
     panelClosed = closed;
-    const back = backButton(from);
     selectedId = null; draw();
-    results.hidden = true; detail.hidden = false;
-    detail.replaceChildren(back, ...nodes);
-    detail.scrollIntoView({ block: "start" });
+    const back = backButton(from);
+    detail.replaceChildren(...(from?.start ? [] : [back]), ...nodes);
+    shell.show("detail", from?.at || from?.start, from?.start ? "full" : from?.size);
   }
 
   function backButton(from) {
-    const listed = lastResults.length || lines.results.length || saved.length || addresses?.items().length;
-    const b = el("button", { class: "back", type: "button", text: from?.text || (listed ? "← Results" : "← Close") });
-    b.addEventListener("click", () => { leavePanel(); selectedId = null; draw(); from ? from.go() : listed ? showResults() : (detail.hidden = true); });
+    const b = button(from?.text || (listed() ? "Results" : "Explore"), "text back", "arrow_back", () => (from?.go || explore)());
+    shell.back = from?.go || explore;
     return b;
   }
 
@@ -231,7 +294,8 @@ import { osmSection } from "/static/osm.js";
     try {
       const r = await get(`/places/in-bbox?bbox=${bbox}&limit=1000${category ? "&category=" + encodeURIComponent(category) : ""}`, inflight.signal);
       visible = r.places;
-      hint.textContent = r.truncated ? "Zoom in to see more places." : "";
+      hint.textContent = "";
+      browse.set(visible, r.truncated);
       draw();
     } catch (e) { if (e.name !== "AbortError") hint.textContent = "Couldn't load places: " + e.message; }
   }
@@ -249,6 +313,7 @@ import { osmSection } from "/static/osm.js";
   };
 
   function viewChanged() {
+    writeSpot();
     loadVisible();
     // Wait until the map has rested a moment, so passing over places doesn't collect them.
     clearTimeout(collectTimer);
@@ -277,16 +342,17 @@ import { osmSection } from "/static/osm.js";
   async function loadCategories() {
     const { categories } = await get("/categories?limit=14");
     for (const c of categories) {
-      const chip = el("li", { role: "button", tabindex: "0", "aria-pressed": "false", text: c.name });
-      const toggle = () => {
+      const chip = el("button", { type: "button", class: "chip", "aria-pressed": "false" }, icon("check"), el("span", { text: c.name }));
+      chip.addEventListener("click", () => {
         category = category === c.name ? "" : c.name;
         for (const x of chips.children) x.setAttribute("aria-pressed", String(x.textContent === category));
         loadVisible();
-      };
-      chip.addEventListener("click", toggle);
-      chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+      });
       chips.append(chip);
     }
+    const all = $("allchips");
+    all.hidden = chips.scrollWidth <= chips.clientWidth + 4;
+    all.addEventListener("click", () => { const on = chips.classList.toggle("all"); all.setAttribute("aria-expanded", String(on)); all.setAttribute("aria-label", on ? "Fewer kinds" : "All kinds"); });
   }
 
   // ---------------------------------------------------------------- search
@@ -303,7 +369,7 @@ import { osmSection } from "/static/osm.js";
     let stored = [];
     const own = lists.find(q);
     saved = own.items;
-    if (saved.length) { lastResults = []; showResults(); }
+    lastResults = []; showResults(true);
     try {
       // What the text looks like decides which comes first.
       const [address] = await Promise.all([addresses?.search(q, mine.signal), findLines(q, mine.signal)]);
@@ -323,12 +389,12 @@ import { osmSection } from "/static/osm.js";
       const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
       lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];
       // Don't pull the page away from someone already reading a place.
-      if (detail.hidden) { showResults(); if (fresh.length) fit(fresh); }
+      if (shell.page === "results") { showResults(); if (fresh.length) fit(fresh); }
       $("searching").textContent = "";
     } catch (err) {
       if (err.name === "AbortError") return;
       lastResults = stored;
-      if (detail.hidden) showResults();
+      if (shell.page === "results") showResults();
       $("searching").textContent = "Showing saved places only: " + err.message;
     }
   });
@@ -346,9 +412,12 @@ import { osmSection } from "/static/osm.js";
 
   // Addresses and lines are found while typing.
   let typed = 0, guessing = null;
+  $("clear").addEventListener("click", () => { forget(); explore(); $("q").focus(); });
   $("q").addEventListener("input", () => {
+    $("clear").hidden = !$("q").value;
     clearTimeout(typed);
     guessing?.abort();
+    if (!$("q").value) { forget(); explore(); return; }
     typed = setTimeout(async () => {
       const q = $("q").value.trimStart();
       if (!q.trim()) return;
@@ -370,23 +439,15 @@ import { osmSection } from "/static/osm.js";
     map.fitBounds(b, { padding: 60, maxZoom: 16 });
   }
 
-  function showResults() {
-    queueMicrotask(draw);
+  function showResults(waiting) {
     leavePanel(); leaveDirections();
-    detail.hidden = true; results.hidden = false;
+    shell.back = () => { forget(); explore(); };
+    shell.show("results");
+    draw();
     const streets = addresses?.items(lastResults.length) || [], first = addresses?.likely;
-    const rows = lines.results.slice(0, lines.likely ? 8 : 2).map((r) => {
-      const li = transit.item(r), go = () => { turnOn(transit.id); transit.open(r); };
-      li.addEventListener("click", go);
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-      return li;
-    });
-    results.replaceChildren(...saved.map((i) => lists.row(i, () => lists.open(i))), ...rows, ...(first ? streets : []), ...(lastResults.length ? lastResults.map((p) => {
-      const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: subline(p) }));
-      li.addEventListener("click", () => openPlace(p.id, true));
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") openPlace(p.id, true); });
-      return li;
-    }) : streets.length || rows.length || saved.length ? [] : [el("li", { class: "sub", text: "No places found." })]), ...(first ? [] : streets));
+    const rows = [...saved.map((i) => lists.row(i, () => lists.open(i))), ...lines.results.slice(0, lines.likely ? 8 : 2).map((r) => transit.item(r, () => { turnOn(transit.id); transit.open(r); })),
+      ...(first ? streets : []), ...lastResults.map((p) => browse.item(p)), ...(first ? [] : streets)];
+    results.replaceChildren(...(rows.length ? rows : [el("li", { class: "empty", text: waiting ? "Searching…" : "Nothing found. Check the spelling, or try the name of a street or a kind of place." })]));
   }
 
   // ---------------------------------------------------------------- details
@@ -396,42 +457,41 @@ import { osmSection } from "/static/osm.js";
     leavePanel(); leaveDirections();
     selectedId = p.id;
     if (!visible.some((v) => v.id === p.id)) visible.push(p);
-    draw();
-    if (fly) map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 16) });
-    results.hidden = true;
-    detail.hidden = false;
     detail.replaceChildren(...renderDetail(p, from));
-    detail.scrollIntoView({ block: "start" });
+    shell.show("detail", from?.at);
+    draw();
+    const c = shell.covered(), { x, y } = map.project([p.lon, p.lat]), size = map.getCanvas();
+    const seen = x > c.left + 20 && y > c.top + 20 && x < size.clientWidth - 20 && y < size.clientHeight - c.bottom - 20;
+    if (fly || !seen) map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), fly ? 16 : 0) });
   }
 
   function renderDetail(p, from) {
     const save = lists.saver({ placeId: p.id });
     const out = [backButton(from), el("h2", { text: p.name })];
     const sub = el("div", { class: "sub" });
-    if (p.rating) sub.append(stars(p.rating), ` ${p.rating.toFixed(1)} (${p.reviewCount}) · `);
+    if (p.rating) sub.append(el("strong", { text: p.rating.toFixed(1) }), " ", stars(p.rating), ` (${count.format(p.reviewCount)}) · `);
     sub.append([p.category, p.priceRange].filter(Boolean).join(" · "));
     out.push(sub);
     if (p.status) out.push(el("p", { class: "sub", text: p.status }));
 
     const actions = el("div", { class: "actions" });
-    const dir = directions ? el("button", { type: "button", text: "Directions" }) : link(`https://www.openstreetmap.org/directions?route=%3B${p.lat}%2C${p.lon}`, "Directions");
-    if (directions) dir.addEventListener("click", () => directions.open(p));
-    dir.className = "btn small primary";
-    actions.append(dir, save.button);
-    for (const [u, t] of [[p.website, "Website"], [p.links?.menu, "Menu"]]) { const a = u && link(u, t); if (a) { a.className = "btn small"; actions.append(a); } }
-    if (p.phone) actions.append(el("a", { class: "btn small", href: "tel:" + p.phone.replace(/[^\d+]/g, ""), text: p.phone }));
+    actions.append(directions ? button("Directions", "filled", "directions", () => directions.open(p)) : button("Directions", "filled", "directions", `https://www.openstreetmap.org/directions?route=%3B${p.lat}%2C${p.lon}`), save.button);
+    if (p.phone) actions.append(button("Call", "tonal", "call", "tel:" + p.phone.replace(/[^\d+]/g, "")));
+    if (safeURL(p.website)) actions.append(button("Website", "tonal", "language", safeURL(p.website)));
+    actions.append(shareButton(p));
+    if (safeURL(p.links?.menu)) actions.append(button("Menu", "tonal", "menu_book", safeURL(p.links.menu)));
     out.push(actions, save.section);
 
-    const info = el("section");
+    const info = el("section", { class: "facts" }), fact = (name, ...kids) => info.append(el("div", {}, icon(name), el("div", {}, ...kids)));
     if (p.description) info.append(el("p", { text: p.description }));
-    if (p.address) info.append(el("p", { text: "📍 " + p.address }));
-    if (p.plusCode) info.append(el("p", { class: "sub", text: "Plus code " + p.plusCode }));
-    out.push(info);
+    if (p.address) fact("location_on", el("div", { text: p.address }), p.plusCode ? el("div", { class: "sub", text: "Plus code " + p.plusCode }) : null);
+    if (p.phone) fact("call", el("div", { text: p.phone }));
+    if (info.childElementCount) out.push(info);
 
     if (p.hours?.length) {
-      const t = el("table");
-      for (const h of p.hours) t.append(el("tr", {}, el("td", { text: h.day }), el("td", { text: h.hours.join(", ") })));
-      out.push(el("section", {}, el("h3", { text: "Hours" }), t));
+      const today = new Intl.DateTimeFormat("en", { weekday: "long" }).format(new Date()), now = p.hours.find((h) => h.day === today), t = el("table");
+      for (const h of p.hours) t.append(el("tr", h === now ? { class: "today" } : {}, el("td", { text: h.day }), el("td", { text: h.hours.join(", ") })));
+      out.push(el("section", {}, el("h3", { text: "Hours" }), now ? el("details", {}, el("summary", { text: `Today: ${now.hours.join(", ")}` }), t) : t));
     }
     const ext = [...(p.links?.reservations || []).map((l) => [l, "Book"]), ...(p.links?.orderOnline || []).map((l) => [l, "Order"])];
     if (ext.length) {
@@ -474,10 +534,21 @@ import { osmSection } from "/static/osm.js";
     }
     const osm = osmSection(p, { el, link });
     if (osm) out.push(osm);
-    const src = p.links?.source && link(p.links.source, "View the original listing");
+    const src = safeURL(p.links?.source) && link(p.links.source, "View the original listing");
     out.push(el("section", { class: "sub" }, src, el("div", { text: "Updated " + p.updatedAt.slice(0, 10) })));
     return out;
   }
 
+  function shareButton(p) {
+    const b = button("Share", "tonal", "share", async () => {
+      const url = `${location.origin}/map?place=${p.id}#17/${p.lat.toFixed(5)}/${p.lon.toFixed(5)}`, text = b.lastChild;
+      if (navigator.share && shell.small()) { navigator.share({ title: p.name, url }).catch(() => {}); return; }
+      try { await navigator.clipboard.writeText(url); text.textContent = "Link copied"; } catch { text.textContent = "Couldn't copy"; }
+      setTimeout(() => (text.textContent = "Share"), 2000);
+    });
+    return b;
+  }
+
+  shell.show("here");
   start().catch((e) => { hint.textContent = "Couldn't start the map: " + e.message; });
 }

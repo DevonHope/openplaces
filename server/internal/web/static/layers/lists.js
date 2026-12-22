@@ -35,7 +35,7 @@ export default {
     map.addLayer({ id: "lists-items", type: "symbol", source: "lists-items",
       layout: { "icon-image": ["get", "icon"], "icon-anchor": "bottom", "icon-allow-overlap": true, "icon-ignore-placement": true,
         "text-field": ["get", "name"], "text-font": ctx.font, "text-size": 12, "text-anchor": "top", "text-offset": [0, 0.2], "text-optional": true, "text-max-width": 9 },
-      paint: { "text-color": "#0f766e", "text-halo-color": "#fff", "text-halo-width": 1.6 } });
+      paint: ctx.ink("#0f766e") });
     if (!wired) lists.onChange(draw);
     wired = true;
     draw();

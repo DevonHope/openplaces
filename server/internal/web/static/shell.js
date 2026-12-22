@@ -1,0 +1,102 @@
+// The frame around the map: where the user is, the sheet on small screens, the views, and
+// what "back" means. docs/DESIGN.md has the rules.
+const PAGES = ["here", "results", "detail", "directions", "settings"];
+
+// at: { explore, directions, saved, settings } go there; again() is called for the entry the user is at already.
+export function createShell({ at, again, moved }) {
+  const $ = (id) => document.getElementById(id);
+  const shell = $("shell"), sheet = $("sheet"), grip = $("grip"), panel = $("panel"), nav = [...document.querySelectorAll(".nav [data-to]")];
+  const small = matchMedia("(max-width: 839px)");
+  let page = "here", place = "explore", back = null;
+
+  // ---------------------------------------------------------------- pages
+  // size is how much of a small screen it takes.
+  function show(name, to = "explore", size = "half") {
+    page = name; place = to;
+    for (const p of PAGES) $(p).hidden = p !== name;
+    shell.dataset.page = name; shell.dataset.at = to;
+    for (const b of nav) {
+      const on = b.dataset.to === to;
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+      b.querySelector("use").setAttribute("href", "/static/icons.svg#" + b.dataset.icon + (on ? "-fill" : ""));
+    }
+    snap(name !== "here" ? size : view() === "list" ? "full" : "peek");
+    panel.scrollTop = 0;
+    remember();
+  }
+
+  for (const b of nav) b.addEventListener("click", () => (b.dataset.to === place ? again(place) : at[b.dataset.to]()));
+
+  // ---------------------------------------------------------------- back
+  // Anything but the start of Explore is one step into the browser's history; its Back
+  // button does what the arrow on the page does.
+  let deep = false, leaving = false;
+  function remember() {
+    if (page !== "here" && !deep) { deep = true; history.pushState({ deep: true }, ""); }
+    else if (page === "here" && deep) { deep = false; leaving = true; history.back(); }
+  }
+  addEventListener("popstate", () => {
+    if (leaving) { leaving = false; moved(); return; }
+    if (!deep) return;
+    deep = false;
+    (back || at.explore)();
+    if (page !== "here" && !deep) remember();
+    moved();
+  });
+
+  // ---------------------------------------------------------------- views
+  const views = small.matches ? ["map", "list"] : ["map", "split", "list"];
+  const view = () => { const v = localStorage.getItem("view"); return views.includes(v) ? v : small.matches ? "map" : "split"; };
+  let viewMark = () => {};
+  function setView(v) {
+    localStorage.setItem("view", v);
+    shell.dataset.view = v;
+    viewMark(v);
+    if (page === "here") snap(v === "list" ? "full" : "peek");
+    moved();
+  }
+  small.addEventListener("change", () => location.reload()); // another layout; the map's place is in the address
+  shell.dataset.view = view();
+
+  // ---------------------------------------------------------------- the sheet
+  const tall = (s) => ({ peek: 96, half: $("map").clientHeight / 2, full: $("map").clientHeight - ($("finder").offsetHeight || 8) })[s]; // as in site.css
+  function snap(s) {
+    sheet.dataset.snap = s;
+    sheet.style.removeProperty("height");
+    grip.setAttribute("aria-expanded", String(s !== "peek"));
+    grip.setAttribute("aria-label", s === "full" ? "Show the map" : "Show more");
+    moved();
+  }
+  let drag = null;
+  grip.addEventListener("pointerdown", (e) => { drag = { y: e.clientY, h: sheet.offsetHeight, moved: false }; grip.setPointerCapture(e.pointerId); sheet.style.transition = "none"; });
+  grip.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const by = drag.y - e.clientY;
+    if (Math.abs(by) > 6) drag.moved = true;
+    if (drag.moved) sheet.style.height = Math.max(96, Math.min(tall("full"), drag.h + by)) + "px";
+  });
+  const settle = (s) => { if (page === "here" && (s === "full") !== (view() === "list")) setView(s === "full" ? "list" : "map"); snap(s); };
+  grip.addEventListener("pointerup", (e) => {
+    if (!drag) return;
+    const d = drag, h = sheet.offsetHeight; drag = null; sheet.style.removeProperty("transition");
+    if (!d.moved) return;
+    grip.dataset.dragged = "1"; // the click that follows is part of the drag
+    const flung = d.y - e.clientY, order = ["peek", "half", "full"];
+    settle(order.reduce((a, b) => (Math.abs(tall(b) - h - Math.sign(flung) * 40) < Math.abs(tall(a) - h - Math.sign(flung) * 40) ? b : a)));
+  });
+  grip.addEventListener("pointercancel", () => { drag = null; sheet.style.removeProperty("height"); sheet.style.removeProperty("transition"); });
+  grip.addEventListener("click", () => {
+    if (grip.dataset.dragged) { delete grip.dataset.dragged; return; }
+    settle({ peek: "half", half: "full", full: page === "here" ? "peek" : "half" }[sheet.dataset.snap]);
+  });
+
+  return {
+    show, snap, setView, view, views, small: () => small.matches,
+    get page() { return page; },
+    get place() { return place; },
+    set back(f) { back = f; },
+    onView(f) { viewMark = f; },
+    // How much of the map lies under something, in pixels.
+    covered: () => ({ top: small.matches ? $("finder").offsetHeight : 0, bottom: small.matches ? Math.min(tall(sheet.dataset.snap), tall("half")) : 0, left: !small.matches && view() === "map" ? 416 : 0 }),
+  };
+}

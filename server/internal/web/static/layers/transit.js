@@ -1,6 +1,8 @@
 // Public transit: lines and stops as vector tiles, departures, and vehicles on their way.
 // The server follows the agencies' live data for the area on screen and pushes news over
 // /events; this module only asks when the camera stops, or when such news says so.
+import { row } from "/static/ui.js";
+
 const ID = "transit", MIN_ZOOM = 8;
 const KINDS = { // drawn from the last to the first
   rail: ["Trains", "#475569", 3.2], subway: ["Subway", "#1d4ed8", 3.6], ferry: ["Ferries", "#0369a1", 2.4],
@@ -102,7 +104,7 @@ function addToMap() {
   map.addSource("transit-vehicles", { type: "geojson", data: vehicles() });
   const add = (l, before) => { layerIds.push(l.id); map.addLayer({ ...l, layout: { visibility: "none", ...l.layout } }, before); };
   // Lines lie under the base map's names, so streets stay readable.
-  const names = map.getStyle().layers.find((l) => l.type === "symbol")?.id || ctx.before;
+  const { names } = ctx;
   const round = { "line-join": "round", "line-cap": "round" };
   for (const edge of [true, false]) for (const k of [...ORDER].reverse()) {
     const f = KINDS[k][2], stops = wide(f);
@@ -125,7 +127,7 @@ function addToMap() {
     add({ id: `transit-stops-${k}`, type: "symbol", source: ID, "source-layer": "stops", minzoom: big, filter: ["==", ["get", "kind"], k],
       layout: { "icon-image": `transit-badge-${k}`, "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.7, 14, 1], "icon-allow-overlap": true, "icon-padding": 1,
         "text-field": ["step", ["zoom"], "", big < 14 ? 13 : 17, ["get", "name"]], "text-font": ctx.font, "text-size": 11.5, "text-optional": true, "text-anchor": "top", "text-offset": [0, 0.95], "text-max-width": 9 },
-      paint: { "text-color": KINDS[k][1], "text-halo-color": "#fff", "text-halo-width": 1.6 } });
+      paint: ctx.ink(KINDS[k][1]) });
   }
   add({ id: "transit-chosen", type: "circle", source: "transit-course", filter: ["==", ["get", "chosen"], true], paint: { "circle-radius": 15, "circle-color": "#dc2626", "circle-opacity": 0.22, "circle-stroke-color": "#dc2626", "circle-stroke-width": 2 } }, "transit-stops-bus");
   add({ id: "transit-arrows", type: "symbol", source: "transit-vehicles", filter: ["has", "bearing"], layout: { "icon-image": "transit-arrow", "icon-size": ["interpolate", ["linear"], ["zoom"], 11, 0.6, 14, 1], "icon-rotate": ["get", "bearing"], "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true } });
@@ -251,7 +253,7 @@ function begin(next) {
   const mine = open, nodes = [];
   const last = trail.at(-1);
   if (last) {
-    const back = el("button", { class: "back", type: "button", text: "‹ " + (last.title || "Back") });
+    const back = el("button", { class: "btn text back", type: "button", text: "‹ " + (last.title || "Back") });
     back.addEventListener("click", () => { trail.pop(); begin(last); });
     nodes.push(back);
   }
@@ -460,11 +462,10 @@ export default {
 
   // Lines that fit a text, to list among the search results.
   find: (q, near, signal) => ctx.get(`/transit/search?q=${encodeURIComponent(q)}&${near}`, signal),
-  item(r) {
+  item(r, open) {
     const { el } = ctx, far = r.distance > 3000 ? `${Math.round(r.distance / 1000)} km away` : null;
     const name = r.short && r.long ? r.long : r.long || r.short;
-    return el("li", { class: "line", tabindex: "0" }, el("div", { class: "name" }, signOf(r), " " + name),
-      el("div", { class: "sub", text: [KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ") }));
+    return row("train", el("div", { class: "name" }, signOf(r), " " + name), [[KINDS[r.kind]?.[0] || "Line", r.agency, r.vehicles ? `${r.vehicles} on the road` : null, far].filter(Boolean).join(" · ")], open, "line");
   },
   open(r) { show({ type: "route", feed: r.feed, id: r.id }, true); },
 

@@ -2,23 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="same-origin">
 <title>{{block "title" .}}OpenPlaces{{end}}</title>
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/site.css">
+<script src="/static/theme.js"></script>
 {{block "head" .}}{{end}}
+<link rel="stylesheet" href="/static/themes.css">
+<link rel="stylesheet" href="/static/site.css">
 </head>
 <body class="{{block "bodyclass" .}}{{end}}">
+{{block "header" .}}
 <header class="top">
-  <a class="brand" href="/"><img src="/static/icon.svg" alt="" width="28" height="28"> OpenPlaces</a>
-  <nav>
-    <a href="/">Get the app</a>
+  <a class="brand" href="/map"><img src="/static/icon.svg" alt="" width="32" height="32"> OpenPlaces</a>
+  <nav aria-label="Main">
     <a href="/map">Map</a>
+    <a href="/">App and phones</a>
     {{if .Admin}}<a href="/admin">Admin</a>{{end}}
   </nav>
   <span class="who" title="Signed in">{{.User}}</span>
 </header>
+{{end}}
 {{block "content" .}}{{end}}
 {{block "footer" .}}
 <footer class="foot">

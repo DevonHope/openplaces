@@ -188,7 +188,7 @@ function render({ system, station, vehicle }) {
   const { el, link } = ctx, out = [];
   const number = (n, what) => el("div", {}, el("strong", { text: String(n) }), what);
   const name = (t) => [KINDS[t.kind]?.[0], t.name].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ");
-  const button = (u, text, cls = "btn small") => { const a = u && link(u, text); if (a) a.className = cls; return a; };
+  const button = (u, text, cls = "btn tonal") => { const a = u && link(u, text); if (a) a.className = cls; return a; };
   const rent = (station || vehicle).rent;
   if (station) {
     out.push(el("h2", { text: station.name || "Station" }), el("div", { class: "sub", text: [system.name, station.address].filter(Boolean).join(" · ") }));
@@ -209,7 +209,7 @@ function render({ system, station, vehicle }) {
   out.push(el("p", { class: "sub age" }));
   const actions = el("div", { class: "actions" });
   const ua = navigator.userAgent, app = /android/i.test(ua) ? rent.android : /iphone|ipad/i.test(ua) ? rent.ios : null;
-  for (const a of [button(rent.web || app, "Rent", "btn small primary"), button(system.androidApp, "Android app"), button(system.iosApp, "iPhone app"), button(system.url, "Website")]) if (a) actions.append(a);
+  for (const a of [button(rent.web || app, "Rent", "btn filled"), button(system.androidApp, "Android app"), button(system.iosApp, "iPhone app"), button(system.url, "Website")]) if (a) actions.append(a);
   if (actions.children.length) out.push(actions);
   if (system.plans.length) {
     const box = el("details", {}, el("summary", { text: "Prices" }));

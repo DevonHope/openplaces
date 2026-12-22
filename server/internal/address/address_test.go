@@ -135,6 +135,23 @@ func TestSearch(t *testing.T) {
 	}
 }
 
+func TestSaysStreet(t *testing.T) {
+	for _, c := range []struct {
+		text, street string
+		want         bool
+	}{
+		{"mill lane", "Mill Lane", true},
+		{"queen street west", "Queen St W", true},
+		{"mill park", "Mill Park Lane", false},
+		{"mill", "Mill Lane", false},
+		{"cafe, mill lane", "Mill Lane", false},
+	} {
+		if got := saysStreet(c.text, c.street); got != c.want {
+			t.Errorf("%q for %q: %v", c.text, c.street, got)
+		}
+	}
+}
+
 func TestHonestAboutMissingNumbers(t *testing.T) {
 	ix := springfield(t)
 	get := func(text string) Result {

@@ -51,7 +51,19 @@ git push -u origin main
 On GitHub, look through the files once and check that **Actions → CI** is green.
 The `leaks` job scans the whole history with gitleaks and the built-in rules.
 
-## 3. Turn on GitHub's protections
+## 3. Go public
+
+```bash
+gh repo edit <login>/openplaces --visibility public --accept-visibility-change-consequences
+```
+
+Set `SOURCE_URL=https://github.com/<login>/openplaces` in your `.env` and restart
+(`docker compose up -d`) so the portal links to the source, as the AGPL expects.
+
+## 4. Turn on GitHub's protections
+
+Do this straight after going public. On GitHub's free plan, rulesets, CodeQL and secret
+scanning only exist for public repositories.
 
 ```bash
 scripts/github-hardening.sh <login>/openplaces
@@ -67,15 +79,6 @@ This turns on:
 - A "Protect main" ruleset: no force-push or deletion, and changes go through pull requests with green CI.
 
 After this, work on a branch and open PRs. `main` no longer takes direct pushes.
-
-## 4. Go public
-
-```bash
-gh repo edit <login>/openplaces --visibility public --accept-visibility-change-consequences
-```
-
-Set `SOURCE_URL=https://github.com/<login>/openplaces` in your `.env` and restart
-(`docker compose up -d`) so the portal links to the source, as the AGPL expects.
 
 ## 5. Releases
 

@@ -20,7 +20,7 @@ export default {
     const t = ctx.cfg.trafficColors;
     map.addSource("traffic", { type: "raster", tiles: tiles(), tileSize: t.tileSize, minzoom: t.minZoom, maxzoom: t.maxZoom, attribution: t.attribution });
     map.addLayer({ id: "traffic-colors", type: "raster", source: "traffic", minzoom: t.minZoom, layout: { visibility: on ? "visible" : "none" }, paint: { "raster-fade-duration": 0 } },
-      map.getStyle().layers.find((l) => l.type === "symbol")?.id || ctx.before);
+      ctx.names);
     if (wired) return;
     wired = true;
     legend();

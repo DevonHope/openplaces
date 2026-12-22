@@ -22,7 +22,7 @@
           {{if and (not .Next.IsZero) (ne .State "running") (ne .State "waiting")}} · next {{when .Next}}{{end}}</p>
         {{if .Log}}<details><summary>What it said</summary><pre>{{.Log}}</pre></details>{{end}}
       </div>
-      <form method="post" action="/admin/jobs/{{.Name}}"><button class="btn small" type="submit"{{if or (eq .State "running") (eq .State "waiting")}} disabled{{end}}>Refresh now</button></form>
+      <form method="post" action="/admin/jobs/{{.Name}}"><button class="btn tonal" type="submit"{{if or (eq .State "running") (eq .State "waiting")}} disabled{{end}}>Refresh now</button></form>
     </div>
     {{else}}<p class="empty">Nothing to refresh yet: no timetables, OpenStreetMap areas or directions are set up.</p>{{end}}
   </section>
@@ -34,9 +34,9 @@
     <form method="post" action="/admin/keys/here" class="inline">
       <label for="key">{{if .HereHint}}New key{{else}}HERE API key{{end}}</label>
       <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" maxlength="100" required>
-      <button class="btn primary" type="submit">Test and save</button>
+      <button class="btn filled" type="submit">Test and save</button>
     </form>
-    {{if .HereHint}}<form method="post" action="/admin/keys/here"><button class="btn small danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
+    {{if .HereHint}}<form method="post" action="/admin/keys/here"><button class="btn outlined danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
     <details class="meta"><summary>How to get one</summary>
       <ol>
         <li>Sign up for the free Base Plan at <a href="https://platform.here.com" target="_blank" rel="noopener noreferrer">platform.here.com</a>.</li>
@@ -54,9 +54,9 @@
     <form method="post" action="/admin/keys/transit/{{.Name}}" class="inline">
       <label for="{{.Name}}">{{if .Hint}}New key{{else}}Key{{end}}</label>
       <input id="{{.Name}}" name="key" type="password" autocomplete="off" spellcheck="false" maxlength="200" required>
-      <button class="btn primary" type="submit">Test and save</button>
+      <button class="btn filled" type="submit">Test and save</button>
     </form>
-    {{if .Hint}}<form method="post" action="/admin/keys/transit/{{.Name}}"><button class="btn small danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
+    {{if .Hint}}<form method="post" action="/admin/keys/transit/{{.Name}}"><button class="btn outlined danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
   </section>
   {{end}}
 </main>

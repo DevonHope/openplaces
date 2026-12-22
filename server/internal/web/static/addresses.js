@@ -1,6 +1,7 @@
 // Street addresses: in the search results, as a pin with a small panel, and for any spot on
 // the map. They come from the server's own address lists; nothing looked up is kept.
 import * as maplibregl from "/static/vendor/maplibre-gl.mjs";
+import { button as iconed, row } from "/static/ui.js";
 
 const KIND = { exact: "Address", near: "Address", street: "Street", crossing: "Crossing", postcode: "Postcode", area: "Area" };
 const ZOOM = { exact: 17, near: 17, crossing: 17 };
@@ -35,13 +36,7 @@ export function createAddresses(ctx, config) {
   function items(places = 0) {
     const some = likely ? found : found.filter((a) => a.match === "area" || places < 5).slice(0, 2);
     if (!some.length) return [];
-    const out = some.map((a) => {
-      const li = el("li", { class: "address", tabindex: "0" }, el("div", { class: "name", text: a.name }),
-        el("div", { class: "sub", text: [KIND[a.match], a.detail].filter(Boolean).join(" · ") }), doubt(a) ? el("div", { class: "sub", text: doubt(a) }) : null);
-      li.addEventListener("click", () => open(a));
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") open(a); });
-      return li;
-    });
+    const out = some.map((a) => row("location_on", a.name, [[KIND[a.match], a.detail].filter(Boolean).join(" · "), doubt(a)], () => open(a), "address"));
     out.push(el("li", { class: "credit sub" }, "Addresses: ", ...credits(true)));
     return out;
   }
@@ -80,18 +75,17 @@ export function createAddresses(ctx, config) {
   }
 
   function show(s) {
-    const button = (text, cls, fn) => { const b = el("button", { type: "button", class: "btn small " + cls, text }); b.addEventListener("click", fn); return b; };
     const copy = (text) => async (e) => {
-      const b = e.currentTarget, was = b.textContent;
+      const b = e.currentTarget.lastChild, was = b.textContent;
       try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Couldn't copy"; }
       setTimeout(() => (b.textContent = was), 1500);
     };
     const place = `${s.lat.toFixed(6)},${s.lon.toFixed(6)}`;
     const actions = el("div", { class: "actions" });
-    if (ctx.directions()) actions.append(button(s.me ? "Directions from here" : "Directions", "primary", () => ctx.directions().open({ name: s.title, lat: s.lat, lon: s.lon }, s.me)));
+    if (ctx.directions()) actions.append(iconed(s.me ? "Directions from here" : "Directions", "filled", "directions", () => ctx.directions().open({ name: s.title, lat: s.lat, lon: s.lon }, s.me)));
     const save = ctx.saver({ lat: s.lat, lon: s.lon, address: s.label });
     actions.append(save.button);
-    actions.append(button("Copy address", "", copy(s.label)), button("Copy link", "", copy(`${location.origin}/map?at=${place}#17/${s.lat.toFixed(5)}/${s.lon.toFixed(5)}`)));
+    actions.append(iconed("Copy address", "tonal", "content_copy", copy(s.label)), iconed("Copy link", "tonal", "link", copy(`${location.origin}/map?at=${place}#17/${s.lat.toFixed(5)}/${s.lon.toFixed(5)}`)));
     const here = el("section", { hidden: "" });
     ctx.panel([el("h2", { text: s.title }), el("div", { class: "sub", text: s.detail }), s.note ? el("p", { class: "sub", text: s.note }) : null, actions, save.section, here,
       el("section", { class: "sub" }, el("div", { text: place.replace(",", ", ") }), el("div", { class: "credit" }, ...credits(false)))].filter(Boolean), lift);
@@ -104,12 +98,7 @@ export function createAddresses(ctx, config) {
     let places;
     try { ({ places } = await get(`/places/in-bbox?bbox=${[s.lon - x, s.lat - y, s.lon + x, s.lat + y].map((v) => v.toFixed(6)).join(",")}&limit=8`, mine.signal)); } catch { return; }
     if (!places.length) return;
-    section.append(el("h3", { text: "Places here" }), el("ul", { class: "results" }, ...places.map((p) => {
-      const li = el("li", { tabindex: "0" }, el("div", { class: "name", text: p.name }), el("div", { class: "sub", text: p.category || "" }));
-      li.addEventListener("click", () => ctx.openPlace(p.id));
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") ctx.openPlace(p.id); });
-      return li;
-    })));
+    section.append(el("h3", { text: "Places here" }), el("ul", { class: "rows" }, ...places.map((p) => row("location_on", p.name, [p.category], () => ctx.openPlace(p.id)))));
     section.hidden = false;
   }
 

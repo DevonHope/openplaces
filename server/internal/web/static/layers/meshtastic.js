@@ -53,7 +53,7 @@ function add(m, c) {
     layout: { "icon-image": ["concat", ID + "-", ["get", "kind"], "-", ["get", "status"]], "icon-allow-overlap": true, // on top: place names make room
       "text-field": ["step", ["zoom"], "", 10, ["get", "short"], 14, ["get", "long"]], "text-font": ctx.font, "text-size": 11, "text-optional": true,
       "text-anchor": "top", "text-offset": [0, 0.9], "text-max-width": 9, "symbol-sort-key": ["-", 0, ["get", "rank"]] },
-    paint: { "text-color": "#4c1d95", "text-halo-color": "#fff", "text-halo-width": 1.6 } });
+    paint: ctx.ink("#4c1d95") });
   if (!watching) { // the listeners and the note outlive a change of base style
     watching = true;
     note = ctx.el("p", { class: "hint", role: "status" });
