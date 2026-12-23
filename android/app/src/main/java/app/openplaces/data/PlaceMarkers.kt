@@ -62,7 +62,7 @@ object PlaceMarkers {
     fun withoutTransitStops(places: List<PlaceSummary>, keep: Long?): List<PlaceSummary> =
         places.filter { it.id == keep || !TRANSIT_STOP.containsMatchIn(it.category.orEmpty()) }
 
-    /** GeoJSON for the places source; each point carries `id`, `name`, `kind` and `rank`. */
+    /** GeoJSON for the places source; each point carries `id`, `key`, `name`, `kind` and `rank`. */
     fun geoJson(places: List<PlaceSummary>, found: Set<Long> = emptySet()): String = buildJsonObject {
         put("type", "FeatureCollection")
         putJsonArray("features") {
@@ -75,6 +75,7 @@ object PlaceMarkers {
                     }
                     putJsonObject("properties") {
                         put("id", p.id)
+                        put("key", p.id.toString()) // to compare with: the map does so only up to 7 digits for numbers
                         put("name", p.name)
                         put("kind", if (p.id in found) "found" else kindOf(p.category).id)
                         put("rank", rank)

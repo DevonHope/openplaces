@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +55,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -78,26 +76,26 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import app.openplaces.data.Hit
 import app.openplaces.data.PlaceSummary
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.graphics.Brush
-import app.openplaces.data.TransitText
 import app.openplaces.data.Saved
 import app.openplaces.data.SavedPlaces
 import androidx.compose.material.icons.filled.Bookmarks
-import app.openplaces.data.TransitLine
 import app.openplaces.data.Looks
 import app.openplaces.data.PlaceViews
 import androidx.compose.foundation.layout.BoxScope
@@ -114,8 +112,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import app.openplaces.data.AddressResult
-import app.openplaces.data.AddressText
 import app.openplaces.data.PlaceLinksText
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -158,7 +154,10 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         if (granted.values.any { it }) showLocation() else say("Location permission was not granted.")
     }
 
-    BackHandler(enabled = vm.searchResults != null || vm.savedResults.isNotEmpty()) { vm.closeResults() }
+    // Back: the results sheet small again, then the search away; while typing, the suggestions.
+    BackHandler(enabled = vm.resultsShown || vm.savedResults.isNotEmpty()) {
+        if (!vm.resultsShown) vm.closeResults() else if (vm.resultsStop > 0) vm.resultsStop = 0 else vm.clearSearch()
+    }
     BackHandler(enabled = vm.directions.open && vm.directions.following == null) { vm.directions.close() }
 
     val d = vm.directions
@@ -181,7 +180,22 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
     }
 
     val detailOpen = vm.sheet != null || vm.addressSheet != null || vm.transitOverlay.showing
-    val view = if (directionsShown) PlaceViews.View.MAP else PlaceViews.shown(vm.placesView, wide)
+    // What a search found is looked at on the map, also by those who like the list otherwise.
+    val results = vm.resultsShown && !directionsShown
+    val chosenView = PlaceViews.shown(vm.placesView, wide)
+    val view = if (directionsShown || (results && chosenView == PlaceViews.View.LIST)) PlaceViews.View.MAP else chosenView
+    val resultsSheet = results && view == PlaceViews.View.MAP && !detailOpen
+    var resultsPeek by remember { mutableIntStateOf(0) }
+    val onPickHit: (Hit) -> Unit = { h ->
+        when (h) {
+            is Hit.OfPlace -> vm.openPlace(h.place, flyTo = true)
+            is Hit.OfSaved -> vm.openSaved(h.saved.item)
+        }
+    }
+    val askToSort = rememberLocationAsker(onDenied = { say("Location permission was not granted.") }) {
+        if (!locationEnabled(context)) say("Location is turned off on this phone.")
+        vm.findMe()
+    }
     val darkMap = vm.look.dark
 
     // The search bar with what belongs under it: results, or the chips, and the banners.
@@ -198,43 +212,20 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
                     focus.clearFocus()
                     // With an address likely, Enter means the first one.
                     val first = vm.addressResults.firstOrNull()
-                    if (vm.addressLikely && first != null && vm.searchResults == null) vm.openAddress(first) else vm.search()
+                    if (vm.addressLikely && first != null && !vm.resultsShown) vm.openAddress(first) else vm.search()
                 },
                 onClear = vm::clearSearch,
             )
             if (directionsShown) {
                 if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
-            } else if (vm.searching || vm.searchResults != null || (vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely || vm.savedResults.isNotEmpty()) {
-                SearchResults(
-                    saved = vm.savedResults,
-                    onPickSaved = {
-                        focus.clearFocus()
-                        vm.openSaved(it.item)
-                    },
-                    lines = TransitText.linesToList(vm.lineLikely, vm.lineResults),
-                    miles = vm.directions.miles,
-                    onPickLine = {
-                        focus.clearFocus()
-                        vm.openLine(it)
-                    },
-                    results = vm.searchResults,
-                    searching = vm.searching,
-                    liveSearching = vm.liveSearching,
-                    liveNote = vm.liveNote,
-                    addresses = AddressText.toList(vm.addressLikely, vm.addressResults, vm.searchResults?.size ?: 0),
-                    addressesFirst = vm.addressLikely,
-                    addressNote = vm.addressNote,
-                    addressCredits = vm.addressCredits,
-                    onPickAddress = {
-                        focus.clearFocus()
-                        vm.openAddress(it)
-                    },
-                    onPick = {
-                        focus.clearFocus()
-                        vm.openPlace(it, flyTo = true)
-                    },
+            } else if (!results && ((vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely || vm.savedResults.isNotEmpty())) {
+                Suggestions(
+                    vm,
+                    onPickSaved = { focus.clearFocus(); vm.openSaved(it.item) },
+                    onPickLine = { focus.clearFocus(); vm.openLine(it) },
+                    onPickAddress = { focus.clearFocus(); vm.openAddress(it) },
                 )
-            } else if (vm.connection is Connection.Connected || vm.hasOfflineData) {
+            } else if (!results && (vm.connection is Connection.Connected || vm.hasOfflineData)) {
                 FilterRow(vm, showSort = view != PlaceViews.View.MAP)
             }
             UpdateBanner(vm)
@@ -260,6 +251,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
             cameraCommands = vm.cameraCommands,
             handle = mapHandle,
             onCameraIdle = vm::onCameraIdle,
+            onGesture = vm::onMapMoved,
             onTap = vm::onMapTap,
             onPick = { lat, lon, placeId -> d.pick(lat, lon, placeId) },
             onLongPress = { lat, lon -> if (vm.addressesOn && d.following == null) vm.addressAt(lat, lon) },
@@ -292,7 +284,8 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
 
         if (d.following == null && !(view == PlaceViews.View.LIST && !detailOpen)) MapButtons(
             vm, darkMap, showLayersButton = !directionsShown && (vm.looks.size > 1 || vm.overlays.any { it.listed && it.available }),
-            showViews = !directionsShown, wide = wide,
+            showViews = !directionsShown && !results, wide = wide,
+            above = if (resultsSheet) with(LocalDensity.current) { resultsPeek.toDp() } else 0.dp,
             onLayers = { showLayers = true }, onCredits = { showCredits = true },
             onLocate = {
                 if (hasLocationPermission(context)) showLocation()
@@ -308,6 +301,10 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         } else if (d.open) {
             DirectionsPanel(vm, onLocate = { i -> locateIndex = i; askToLocate() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
+
+        if (resultsSheet) ResultsSheet(
+            vm, onPeek = { resultsPeek = it }, onPick = onPickHit, onPickLine = vm::openLine, onPickAddress = vm::openAddress, onUseLocation = askToSort,
+        )
 
         // Details over the map, which stays usable above them.
         vm.sheet?.let { sheet ->
@@ -336,7 +333,9 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
     Row(Modifier.fillMaxSize()) {
         if (wide && view == PlaceViews.View.SPLIT && d.following == null) {
             Surface(Modifier.width(380.dp).fillMaxHeight(), color = MaterialTheme.colorScheme.surface) {
-                Column(Modifier.statusBarsPadding()) {
+                if (results) ResultsPanel(
+                    vm, Modifier.statusBarsPadding(), onPick = onPickHit, onPickLine = vm::openLine, onPickAddress = vm::openAddress, onUseLocation = askToSort,
+                ) else Column(Modifier.statusBarsPadding()) {
                     Text("In view", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 16.dp, bottom = 4.dp).semantics { heading() })
                     PlacesList(vm, Modifier.weight(1f)) { focus.clearFocus(); vm.openPlace(it, flyTo = true) }
                 }
@@ -362,6 +361,8 @@ private fun BoxScope.MapButtons(
     showLayersButton: Boolean,
     showViews: Boolean,
     wide: Boolean,
+    /** What lies along the bottom of the map; the buttons go above it. */
+    above: Dp,
     onLayers: () -> Unit,
     onCredits: () -> Unit,
     onLocate: () -> Unit,
@@ -372,24 +373,24 @@ private fun BoxScope.MapButtons(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.9f),
             shadowElevation = 2.dp,
-            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, bottom = 20.dp).size(48.dp),
+            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding().padding(start = 12.dp, bottom = 20.dp + above).size(48.dp),
         ) {
             IconButton(onClick = onCredits) {
                 Icon(Icons.Outlined.Info, contentDescription = "Map data and credits", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Column(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp, start = 72.dp, end = 88.dp),
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 20.dp + above, start = 72.dp, end = 88.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // Quiet: the best-known places are already on the map.
-            if (vm.truncated) MapHint("Zoom in to see more places")
-            if (vm.loadingPlaces) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            if (showViews && vm.truncated) MapHint("Zoom in to see more places")
+            if (showViews && vm.loadingPlaces) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             if (showViews && (vm.connection is Connection.Connected || vm.hasOfflineData)) ViewSwitch(vm, wide)
         }
         Column(
-            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp),
+            Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 16.dp + above),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -545,7 +546,7 @@ private fun locationEnabled(context: Context): Boolean {
     return LocationManagerCompat.isLocationEnabled(lm)
 }
 
-/** The search bar: 56 dp, full corners; results come while typing, Enter takes the first. */
+/** The search bar: 56 dp, full corners; suggestions come while typing, Enter searches. */
 @Composable
 private fun SearchField(
     query: String,
@@ -575,101 +576,6 @@ private fun SearchField(
             ),
         )
     }
-}
-
-@Composable
-private fun SearchResults(
-    saved: List<Saved>,
-    onPickSaved: (Saved) -> Unit,
-    lines: List<TransitLine>,
-    miles: Boolean,
-    onPickLine: (TransitLine) -> Unit,
-    results: List<PlaceSummary>?,
-    searching: Boolean,
-    liveSearching: Boolean,
-    liveNote: String?,
-    addresses: List<AddressResult>,
-    addressesFirst: Boolean,
-    addressNote: String?,
-    addressCredits: List<app.openplaces.data.AddressCredit>,
-    onPickAddress: (AddressResult) -> Unit,
-    onPick: (PlaceSummary) -> Unit,
-) {
-    Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
-        Column {
-            // Live search still asking the source: a thin bar over the stored results.
-            if (liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-            val places = results.orEmpty()
-            when {
-                searching && results == null && addresses.isEmpty() && lines.isEmpty() && saved.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(28.dp))
-                }
-                places.isEmpty() && addresses.isEmpty() && lines.isEmpty() && saved.isEmpty() -> Text(
-                    if (liveSearching) "Searching more widely…" else if (searching) "Searching…" else "No places match.",
-                    Modifier.padding(20.dp),
-                )
-                else -> LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    // The user's own first: what is saved under this text.
-                    items(saved, key = { "saved-${SavedPlaces.key(it.item)}" }) { s ->
-                        SavedRow(s) { onPickSaved(s) }
-                        HorizontalDivider()
-                    }
-                    // Lines first (all of them when one is likely meant, else two).
-                    items(lines, key = { "line-${it.feed}-${it.id}" }) { l ->
-                        LineRow(l, miles) { onPickLine(l) }
-                        HorizontalDivider()
-                    }
-                    // Addresses first when the text reads like one; else one or two after the places.
-                    if (addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
-                    items(places, key = { it.id }) { p ->
-                        PlaceRow(p, null, onClick = { onPick(p) })
-                    }
-                    if (!addressesFirst) addressItems(addresses, addressCredits, onPickAddress)
-                }
-            }
-            addressNote?.let {
-                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            }
-            liveNote?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-    }
-}
-
-/** A transit line in the results: its coloured sign, name, and kind · agency · on the road · how far. */
-@Composable
-private fun LineRow(l: TransitLine, miles: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.widthIn(min = 44.dp), contentAlignment = Alignment.Center) { LineSign(l.route) }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(TransitText.lineName(l), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(TransitText.lineSub(l, miles), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-private fun androidx.compose.foundation.lazy.LazyListScope.addressItems(
-    addresses: List<AddressResult>,
-    credits: List<app.openplaces.data.AddressCredit>,
-    onPick: (AddressResult) -> Unit,
-) {
-    if (addresses.isEmpty()) return
-    items(AddressText.rows(addresses), key = { "addr-" + AddressText.rowKey(it) }) { a ->
-        AddressRow(a) { onPick(a) }
-        HorizontalDivider()
-    }
-    item(key = "addr-credits") { AddressCreditsBrief(credits) }
 }
 
 @Composable

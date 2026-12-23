@@ -66,6 +66,7 @@ import org.maplibre.geojson.Point
 
 private const val SOURCE = "op-places-src"
 private const val PLACES_ALL = "op-places-all"
+private const val FOUND = "op-places-found"
 private const val PLACES = "op-places"
 private const val SELECTED = "op-places-selected"
 private val mapHttp by lazy { Http.client.newBuilder().addInterceptor(TileAuth.interceptor).build() }
@@ -138,6 +139,8 @@ fun PlacesMap(
     cameraCommands: Flow<CameraCommand>,
     handle: MapHandle,
     onCameraIdle: (Viewport) -> Unit,
+    /** The user started to drag, zoom or turn the map (not a move of ours). */
+    onGesture: () -> Unit,
     onTap: (TapSelection.Result) -> Unit,
     /** A tap that picks a directions stop takes precedence: (lat, lon, the place there). */
     onPick: (Double, Double, Long?) -> Boolean,
@@ -152,6 +155,7 @@ fun PlacesMap(
     val context = LocalContext.current
     val density = LocalDensity.current
     val idleCallback by rememberUpdatedState(onCameraIdle)
+    val gestureCallback by rememberUpdatedState(onGesture)
     val tapCallback by rememberUpdatedState(onTap)
     val pickCallback by rememberUpdatedState(onPick)
     val longPressCallback by rememberUpdatedState(onLongPress)
@@ -173,6 +177,9 @@ fun PlacesMap(
             m.cameraPosition = initialCamera()?.let {
                 CameraPosition.Builder().target(LatLng(it.lat, it.lon)).zoom(it.zoom).build()
             } ?: CameraPosition.Builder().target(LatLng(20.0, 0.0)).zoom(1.0).build()
+            m.addOnCameraMoveStartedListener { why ->
+                if (why == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) gestureCallback()
+            }
             m.addOnCameraIdleListener {
                 val r = m.projection.visibleRegion.latLngBounds
                 val target = m.cameraPosition.target ?: return@addOnCameraIdleListener
@@ -245,7 +252,7 @@ fun PlacesMap(
     }
 
     LaunchedEffect(style, selectedId) {
-        (style?.getLayer(SELECTED) as? CircleLayer)?.setFilter(Expression.eq(Expression.get("id"), Expression.literal(selectedId ?: -1L)))
+        (style?.getLayer(SELECTED) as? CircleLayer)?.setFilter(Expression.eq(Expression.get("key"), Expression.literal(selectedId?.toString().orEmpty())))
     }
 
     LaunchedEffect(style, overlaysOn) {
@@ -282,6 +289,15 @@ fun PlacesMap(
                     } else {
                         lift()
                     }
+                }
+                is CameraCommand.Overview -> {
+                    val b = cmd.bbox
+                    val d = density.density
+                    // One place, or several in one spot, are no box: then a few streets around it.
+                    val up = maxOf(0.0, 0.004 - b.height) / 2
+                    val aside = maxOf(0.0, 0.004 - b.width) / 2
+                    val bounds = org.maplibre.android.geometry.LatLngBounds.from(b.maxLat + up, b.maxLon + aside, b.minLat - up, b.minLon - aside)
+                    m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, (40 * d).toInt(), (128 * d).toInt(), (40 * d).toInt(), (120 * d).toInt()), 700)
                 }
                 is CameraCommand.Fit -> {
                     val b = cmd.bbox
@@ -334,7 +350,7 @@ private fun enableLocation(context: Context, map: MapLibreMap, style: Style) {
 private fun placesAt(map: MapLibreMap, latLng: LatLng, density: Float): TapSelection.Result {
     val p = map.projection.toScreenLocation(latLng)
     val reach = TAP_REACH_DP * density
-    val features = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), SELECTED, PLACES, PLACES_ALL)
+    val features = map.queryRenderedFeatures(RectF(p.x - reach, p.y - reach, p.x + reach, p.y + reach), SELECTED, PLACES, FOUND, PLACES_ALL)
     val hits = features.mapNotNull { f ->
         val id = f.getNumberProperty("id")?.toLong() ?: return@mapNotNull null
         val point = f.geometry() as? Point ?: return@mapNotNull null
@@ -426,6 +442,15 @@ private fun decorate(style: Style, density: Float, dark: Boolean): Array<String>
             PropertyFactory.symbolSortKey(Expression.subtract(Expression.literal(0), Expression.get("rank"))),
         ).apply { minZoom = PlaceMarkers.ALL_ZOOM },
     )
+    // What a search found has its dot at every zoom, however crowded; names still give way.
+    style.addLayer(
+        SymbolLayer(FOUND, SOURCE).withFilter(Expression.eq(Expression.get("kind"), Expression.literal("found"))).withProperties(
+            PropertyFactory.iconImage(image),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.symbolSortKey(Expression.subtract(Expression.literal(0), Expression.get("rank"))),
+        ),
+    )
     // Dot and name; where they would collide the lower rank (better known) wins.
     style.addLayer(
         SymbolLayer(PLACES, SOURCE).withProperties(
@@ -449,7 +474,7 @@ private fun decorate(style: Style, density: Float, dark: Boolean): Array<String>
         ),
     )
     style.addLayer(
-        CircleLayer(SELECTED, SOURCE).withFilter(Expression.eq(Expression.get("id"), Expression.literal(-1L))).withProperties(
+        CircleLayer(SELECTED, SOURCE).withFilter(Expression.eq(Expression.get("key"), Expression.literal(""))).withProperties(
             PropertyFactory.circleColor("#DC2626"),
             PropertyFactory.circleRadius(9f),
             PropertyFactory.circleStrokeWidth(3f),
