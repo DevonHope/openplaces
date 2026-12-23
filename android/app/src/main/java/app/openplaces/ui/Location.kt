@@ -9,10 +9,12 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationListenerCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.location.LocationRequestCompat
+import app.openplaces.data.LatLon
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -53,6 +55,18 @@ object PhoneLocation {
                 }
             }
         }
+    }
+
+    /** The last fix the phone already has, if it is not older than five minutes; asks for none. */
+    fun recent(context: Context): LatLon? {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        if (!LocationManagerCompat.isLocationEnabled(lm)) return null
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED
+        ) return null
+        val last = lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.elapsedRealtimeNanos } ?: return null
+        val age = SystemClock.elapsedRealtimeNanos() - last.elapsedRealtimeNanos
+        return if (age < 5 * 60_000_000_000L) LatLon(last.latitude, last.longitude) else null
     }
 
     /**

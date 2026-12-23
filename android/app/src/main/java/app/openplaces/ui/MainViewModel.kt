@@ -2,7 +2,9 @@ package app.openplaces.ui
 
 import android.app.Application
 import android.os.SystemClock
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -30,6 +32,8 @@ import app.openplaces.data.AndroidSqlDb
 import app.openplaces.data.OfflineDbHelper
 import app.openplaces.data.OfflineStore
 import app.openplaces.data.PlacesResponse
+import app.openplaces.data.Hit
+import app.openplaces.data.SearchHits
 import app.openplaces.data.SearchMerge
 import app.openplaces.data.TransitLine
 import app.openplaces.data.AddressResult
@@ -103,6 +107,8 @@ sealed interface CameraCommand {
     data class Reveal(val lat: Double, val lon: Double, val zoom: Double?) : CameraCommand
     /** Show the box [bbox] (minLon, minLat, maxLon, maxLat), with room around it. */
     data class Fit(val bbox: Bbox) : CameraCommand
+    /** Show all of [bbox] between the search bar and the small results sheet, no closer than a few streets. */
+    data class Overview(val bbox: Bbox) : CameraCommand
 }
 
 data class PlaceSheet(
@@ -228,7 +234,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** "Directions": ours, to [place] (from here when location is already allowed). */
     fun openDirections(place: PlaceSummary?) {
         closeSheet()
-        searchResults = null
         directions.openTo(place)
         val app = getApplication<Application>()
         if (place != null && directions.stops.firstOrNull() == null && hasLocationPermission(app)) {
@@ -362,7 +367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             TapSelection.Result.Nothing -> Unit
             is TapSelection.Result.Open -> openPlaceById(result.id)
             is TapSelection.Result.Choose -> {
-                val byId = places.associateBy { it.id } + listOfNotNull(sheet?.summary).associateBy { it.id }
+                val byId = (places + foundPlaces + listOfNotNull(sheet?.summary)).associateBy { it.id }
                 chooser = result.ids.mapNotNull { byId[it] }.takeIf { it.isNotEmpty() }
             }
         }
@@ -372,12 +377,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         chooser = null
     }
 
-    /** What the map draws: the loaded places plus the open one, if it came from elsewhere. */
+    /**
+     * What the map draws: the loaded places plus the open one, if it came from elsewhere. After a
+     * search only what it found, all of it.
+     */
     val shownPlaces: List<PlaceSummary>
         get() {
             val layers = effectiveOverlays
-            var all = PlaceMarkers.shown(PlaceViews.filter(places, fourPlus), sheet?.summary, searchResults.orEmpty())
-            if (layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
+            val found = foundPlaces
+            var all = PlaceMarkers.shown(if (found.isEmpty()) PlaceViews.filter(places, fourPlus) else emptyList(), sheet?.summary, found)
+            if (found.isEmpty() && layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
             // A saved place has its list's badge and name on top: no second marker under it.
             if (layers[ListsOverlay.ID] == true) {
                 val saved = SavedPlaces.placeIds(lists.lists)
@@ -386,8 +395,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return all
         }
 
-    /** Search results get their own (red) marker while the results list shows. */
-    val foundIds: Set<Long> get() = searchResults.orEmpty().mapTo(HashSet()) { it.id }
+    /** Search results get their own (red) marker while they show. */
+    val foundIds: Set<Long> get() = foundPlaces.mapTo(HashSet()) { it.id }
+
     /**
      * Where a new map starts (at launch, and again after Saved or Settings): where the last one
      * stopped, else the stored position, else the server's default once config arrives.
@@ -403,6 +413,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var query by mutableStateOf(""); private set
     var searchResults by mutableStateOf<List<PlaceSummary>?>(null); private set
+    /** A search was sent off: its results are on the map and in the sheet under it, until it is cleared or the text changes. */
+    var resultsShown by mutableStateOf(false); private set
+    /** How far that sheet is drawn up: 0 its header alone, 1 half, 2 full. */
+    var resultsStop by mutableIntStateOf(0)
+    /** Where the phone is, for the nearest first; null when it isn't known or not allowed. */
+    var me by mutableStateOf<LatLon?>(null); private set
+    /** The middle of the map when the search was sent off; the order must not change while the map moves. */
+    private var searchedAt by mutableStateOf<LatLon?>(null)
+    val hitsFrom: LatLon? get() = me ?: searchedAt
+    /** Everything found that has a spot on the map, the nearest first. */
+    val hits: List<Hit> by derivedStateOf {
+        if (resultsShown) SearchHits.order(searchResults.orEmpty(), savedResults, hitsFrom) else emptyList()
+    }
+    private val foundPlaces: List<PlaceSummary> by derivedStateOf {
+        if (directions.open || directions.following != null) emptyList() else hits.mapNotNull { h ->
+            when (h) {
+                is Hit.OfPlace -> h.place
+                is Hit.OfSaved -> h.saved.item.let { i -> i.placeId?.let { PlaceSummary(it, i.placeName ?: i.name, i.category, i.lat, i.lon, i.address) } }
+            }
+        }
+    }
+    /** The user moved the map since the search: it is not moved for them any more. */
+    private var mapMoved = false
+    private var meJob: Job? = null
     var searching by mutableStateOf(false); private set
     /** `/places/search/live` is still working; the stored results are already shown. */
     var liveSearching by mutableStateOf(false); private set
@@ -479,7 +513,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Map tiles from our own server (bike lanes) carry the token; no other host gets it.
         TileAuth.use(settings?.serverUrl, settings?.token)
         places = emptyList(); categories = emptyList(); selectedCategory = null
-        searchResults = null; sheet = null; update = UpdateState.None
+        resultsShown = false; searchResults = null; me = null; sheet = null; update = UpdateState.None
         lists.restore()
         refreshConfig()
     }
@@ -630,7 +664,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Stored results from `/places/search` at once; meanwhile `/places/search/live` asks the
-     * source and, when it answers, its places go first (its order), then the rest.
+     * source and, when it answers, its places join them. All go on the map, which moves to show them.
      */
     fun search() {
         val q = query.trim()
@@ -642,8 +676,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         cancelSearch()
         searching = true
+        searchResults = null
         liveNote = null
         val near = lastViewport?.center
+        searchedAt = near
+        resultsStop = 0
+        resultsShown = true
+        mapMoved = false
+        closeSheet()
+        closeAddress()
+        transitOverlay.closeAll()
+        findMe()
         searchJob = viewModelScope.launch {
             // What the text looks like decides which comes first; an address is never sent to
             // the source (somebody's address is nobody else's business).
@@ -664,8 +707,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             var stored: List<PlaceSummary> = emptyList()
             try {
-                stored = remoteOrSaved({ client.search(q, near = near, limit = 60) }, { offline.search(q, near, limit = 60) })
+                stored = remoteOrSaved({ client.search(q, near = near, limit = 100) }, { offline.search(q, near, limit = 100) })
                 searchResults = stored
+                if (!street && !line) showAllFound()
             } catch (e: ApiException) {
                 noteError(e)
             } finally {
@@ -677,10 +721,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (found != null) {
                     searchResults = PlaceMarkers.dropReplaced(SearchMerge.merge(found, stored))
                     liveNote = null
+                    showAllFound()
                 }
                 else if (searchResults == null) searchResults = stored
             }
         }
+    }
+
+    /** Moves the map to show everything found, unless the user has moved it or opened something since. */
+    private fun showAllFound() {
+        if (mapMoved || sheet != null || addressSheet != null || transitOverlay.showing || directions.open) return
+        SearchHits.frame(hits, hitsFrom)?.let { cameraChannel.trySend(CameraCommand.Overview(it)) }
+    }
+
+    /** The user drags or zooms the map: the results make room for it. */
+    fun onMapMoved() {
+        mapMoved = true
+        if (sheet == null) resultsStop = 0
+    }
+
+    /** Where the phone is: what it knows already, then a fresh fix. Never asks for permission. */
+    fun findMe() {
+        val app = getApplication<Application>()
+        me = PhoneLocation.recent(app)
+        meJob?.cancel()
+        meJob = viewModelScope.launch { PhoneLocation.current(app)?.let { me = LatLon(it.latitude, it.longitude) } }
     }
 
     /** Null when live search could not run; the stored results then stand. */
@@ -701,7 +766,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Typing a new query cancels the search still running for the old one. */
     fun onQueryChange(text: String) {
         query = text
-        if (searching || liveSearching) cancelSearch()
+        cancelSearch()
+        resultsShown = false
+        searchResults = null
+        liveNote = null
         // What is saved under this text: from the phone, at once.
         val found = if (lists.supported) SavedPlaces.find(lists.lists, text) else SavedPlaces.Found(emptyList(), false)
         savedResults = found.items
@@ -729,7 +797,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Something saved chosen (in the search, on the map, in the lists): a place opens its sheet, a point its address page. */
     fun openSaved(i: app.openplaces.data.ListItem) {
-        closeResults()
+        if (!resultsShown) closeResults()
         val placeId = i.placeId
         if (placeId != null) {
             closeAddress()
@@ -834,7 +902,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A search result chosen: the map goes there, a pin drops, the address sheet opens. */
     fun openAddress(a: AddressResult) {
-        closeResults()
+        if (!resultsShown) closeResults()
         closeSheet()
         transitOverlay.closeAll()
         showView(AddressText.view(a))
@@ -871,9 +939,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         directionsLayer.draw()
     }
 
-    /** A tap on nothing: closes the search list, or shows the address of the spot. */
+    /** A tap on nothing: closes what lies over the map, or shows the address of the spot. */
     fun onEmptyTap(lat: Double, lon: Double): Boolean {
-        if (searchResults != null || addressLikely || lineLikely || savedResults.isNotEmpty()) {
+        if (!resultsShown && (addressLikely || lineLikely || savedResults.isNotEmpty())) {
             closeResults()
             return true
         }
@@ -882,6 +950,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             closeSheet()
             closeAddress()
             transitOverlay.closeAll()
+            return true
+        }
+        if (resultsShown && !directions.open) {
+            resultsStop = 0
             return true
         }
         if (!addressesOn || directions.open || directions.following != null) return false
@@ -902,22 +974,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearSearch() {
-        cancelSearch()
-        typingJob?.cancel()
-        searchResults = null
-        liveNote = null
+        closeResults()
         query = ""
-        addressResults = emptyList()
-        addressLikely = false
         addressNote = null
-        lineResults = emptyList()
-        lineLikely = false
-        savedResults = emptyList()
-        savedExact = false
     }
 
     fun closeResults() {
+        cancelSearch()
+        typingJob?.cancel()
+        resultsShown = false
         searchResults = null
+        liveNote = null
         addressLikely = false
         addressResults = emptyList()
         lineLikely = false
@@ -932,7 +999,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The place stays visible above its sheet.
         val zoom = if (flyTo) (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0) else null
         cameraChannel.trySend(CameraCommand.Reveal(summary.lat, summary.lon, zoom))
-        searchResults = null
         transitOverlay.closeAll()
         closeAddress()
         sheet = PlaceSheet(summary)
@@ -943,7 +1009,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** A tap on a marker: the map only knows the id, the list has the rest. */
     fun openPlaceById(id: Long) {
         chooser = null
-        val summary = places.firstOrNull { it.id == id } ?: sheet?.summary?.takeIf { it.id == id } ?: return
+        val summary = (foundPlaces + places).firstOrNull { it.id == id } ?: sheet?.summary?.takeIf { it.id == id } ?: return
         openPlace(summary, flyTo = false)
     }
 
@@ -1117,6 +1183,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             uploads.clear()
             lists.forget()
         }
+        clearSearch()
         connect(s)
         if (change.forgetsRegions) viewModelScope.launch { regions.clearAll() }
     }
@@ -1158,6 +1225,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.clearServer()
         store.camera = null
         testResult = null
+        clearSearch()
         connect(null)
     }
 

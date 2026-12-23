@@ -39,7 +39,7 @@ a pill behind it, not by colour alone.
 - Order of actions on a place: Directions, Save, Call, Website, Share, then the rest.
 - Deleting asks first, or offers *Undo*. Nothing else asks.
 - Every list says what to do when it is empty. Loading shows within 100 ms, an error says what to do next, in words.
-- Results come in while typing; Enter takes the first.
+- Results come in while typing; Enter takes the first. In the app Enter searches (below).
 
 ## Views of the places
 
@@ -50,6 +50,20 @@ a pill behind it, not by colour alone.
 | List | the places of the visible map as rows (on wide screens in columns), sorted by best known, rating or distance |
 
 The choice is remembered on the device. The list follows the map; a filter (kind, rating of 4 and more) counts for both.
+
+### Search in the app
+
+The map comes first. While typing, what is saved, transit lines and addresses are offered under the search bar. Enter
+closes that list, and:
+
+- the map shows only what was found, all of it, and moves so that it fits. Once the user moves the map it stays theirs;
+- a small header at the bottom says how many there are and which is the nearest. Drawn up, or tapped, it becomes the
+  list at half and then full height; moving the map, tapping it, or Back makes it small again;
+- the list starts with the nearest to the user. Without the phone's position it goes by the middle of the map, says so,
+  and offers *Use my location*;
+- a place opens over the results, and Back leads to them again. Back once more, or the ✕, ends the search.
+
+From 840 dp, in the split view, the results take the place of the list beside the map.
 
 ## Looks of the map
 

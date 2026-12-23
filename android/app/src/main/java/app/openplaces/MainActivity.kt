@@ -150,6 +150,7 @@ class MainActivity : ComponentActivity() {
                         back = BackTo(Tab.SAVED)
                         tab = Tab.MAP
                         if (d.open) d.close()
+                        vm.clearSearch()
                         vm.openSaved(item)
                     },
                 )

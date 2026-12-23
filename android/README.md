@@ -177,19 +177,20 @@ they or a friend run.
     below zoom 14 (the biggest counts stay). Credits
     name the Mobility Database and each timetable with its terms.
   Offline, the layers say that they need a connection; none of them stores anything.
-- Search (biased towards the map centre), with a results list that flies the map to the
-  place you pick. Stored results from `/places/search` show at once; at the same time
-  `/places/search/live` asks the source (up to 30 s, thin progress bar). When it answers,
-  its places go first in its order, then the stored ones it didn't return. If it is
-  unavailable (503), times out or the phone is offline, the stored results stay with a
-  quiet note. Typing a new query cancels the search still running.
+- Search (biased towards the map centre), looked at on the map: Enter shows everything found
+  (up to 100 from `/places/search`) as red markers, only those, and moves the map so that they
+  fit. A small header at the bottom draws up to the list, the nearest to the user first (see
+  [`docs/DESIGN.md`](../docs/DESIGN.md), Search in the app). At the same time
+  `/places/search/live` asks the source (up to 30 s, thin progress bar); its places join them.
+  If it is unavailable (503), times out or the phone is offline, the stored results stay with a
+  quiet note. Typing a new query cancels the search still running. The phone's position is used
+  on the phone only, to sort: it is not sent with the search.
 - Category chips from the server (everyday kinds such as "Hotels" or "Shopping malls");
-  picking one filters the markers. Search asks for 60 results, and while the list shows
-  they get their own red marker on the map. Transit lines are searched too, from the first
+  picking one filters the markers. Transit lines are searched too, from the first
   character typed (only when the server has timetables): rows with the line's coloured
   sign, name, kind · agency · how many on the road · how far (over 3 km). When a line is
   probably meant, lines come first and nothing goes to live search; otherwise the first two
-  sit above the places. Choosing one switches the transit layer on and opens the route with
+  sit below the places. Choosing one switches the transit layer on and opens the route with
   its course; closing it returns to the results. Live search can take about 20 s for a
   place nobody here looked for before; after 4 s the list says so.
 - Place details sheet: rating and review count, address, status line, description, hours,
@@ -355,7 +356,8 @@ app/src/main/java/app/openplaces/
   data/SettingsStore.kt   app-private SharedPreferences
   ui/MainViewModel.kt     app state; debounced place loading; update download
   ui/PlacesMap.kt         MapLibre MapView in Compose: place markers, taps, overlays, location
-  ui/MainScreen.kt        Explore: search bar, chips, results, map or list, Layers, banners
+  ui/MainScreen.kt        Explore: search bar, chips, map or list, Layers, banners
+  ui/SearchViews.kt       suggestions while typing, the results sheet under the map
   ui/PlaceSheet.kt        place details
   ui/Design.kt            shared pieces: detail sheet, header, actions, kind icons, swatches
   ui/PlacesList.kt        the list of places in view, its sort and filter chips, view switch
