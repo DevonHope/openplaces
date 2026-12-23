@@ -49,6 +49,7 @@ class PlaceMarkersTest {
         val features = Json.parseToJsonElement(PlaceMarkers.geoJson(places)).jsonObject["features"]!!.jsonArray
         val props = features.map { it.jsonObject["properties"]!!.jsonObject }
         assertEquals(listOf(30L, 10L, 20L), props.map { it["id"]!!.jsonPrimitive.long })
+        assertEquals(listOf("30", "10", "20"), props.map { it["key"]!!.jsonPrimitive.content })
         assertEquals(listOf(0, 1, 2), props.map { it["rank"]!!.jsonPrimitive.int })
         assertEquals(listOf("food", "nature", "other"), props.map { it["kind"]!!.jsonPrimitive.content })
         assertEquals("Place 30", props[0]["name"]!!.jsonPrimitive.content)

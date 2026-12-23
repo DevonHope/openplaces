@@ -52,5 +52,6 @@ class SearchHitsTest {
     @Test fun counts() {
         assertEquals("1 place", SearchHits.count(1))
         assertEquals("24 places", SearchHits.count(24))
+        assertEquals("100+ places", SearchHits.count(130))
     }
 }

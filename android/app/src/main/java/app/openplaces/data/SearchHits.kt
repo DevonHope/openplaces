@@ -39,6 +39,9 @@ object SearchHits {
         return Bbox(shown.minOf { it.lon }, shown.minOf { it.lat }, shown.maxOf { it.lon }, shown.maxOf { it.lat })
     }
 
-    /** "1 place", "24 places". */
-    fun count(n: Int) = if (n == 1) "1 place" else "$n places"
+    /** As many as the server gives for one search. */
+    const val LIMIT = 100
+
+    /** "1 place", "24 places", "100+ places" when there may be more. */
+    fun count(n: Int) = if (n == 1) "1 place" else if (n < LIMIT) "$n places" else "$LIMIT+ places"
 }

@@ -707,7 +707,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             var stored: List<PlaceSummary> = emptyList()
             try {
-                stored = remoteOrSaved({ client.search(q, near = near, limit = 100) }, { offline.search(q, near, limit = 100) })
+                stored = remoteOrSaved({ client.search(q, near = near, limit = SearchHits.LIMIT) }, { offline.search(q, near, limit = SearchHits.LIMIT) })
                 searchResults = stored
                 if (!street && !line) showAllFound()
             } catch (e: ApiException) {

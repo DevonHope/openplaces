@@ -1,6 +1,6 @@
 package app.openplaces.ui
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,7 +43,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -75,6 +77,8 @@ import app.openplaces.data.SearchHits
 import app.openplaces.data.TransitLine
 import app.openplaces.data.TransitText
 import app.openplaces.data.metres
+import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** What comes up under the search bar while typing: what is saved, transit lines, addresses. Gone once the search is sent off. */
@@ -148,7 +152,7 @@ private fun first(vm: MainViewModel): String? {
         vm.addressLikely && address != null -> address
         hit != null -> "Nearest: $hit"
         vm.searching || vm.liveSearching -> vm.liveNote
-        else -> line ?: address ?: "Try other words, or move the map and search again."
+        else -> line ?: address ?: "Try other words or another area."
     }
 }
 
@@ -172,34 +176,43 @@ fun ResultsSheet(
         val scope = rememberCoroutineScope()
         var header by remember { mutableIntStateOf(0) }
         var below by remember { mutableIntStateOf(0) } // the system's bar, where ours doesn't lie over it
-        val full = with(density) { (maxHeight * 0.85f).toPx() }
+        val full = with(density) { (maxHeight * 0.83f).toPx() }
         val peek = (header + below).toFloat().coerceAtMost(full)
         val stops by rememberUpdatedState(listOf(peek, (full * 0.55f).coerceAtLeast(peek), full))
-        val height = remember { Animatable(0f) }
+        // Set at once while dragged: a flick is judged by where the sheet is when the finger leaves.
+        var height by remember { mutableFloatStateOf(0f) }
+        var moving by remember { mutableStateOf<Job?>(null) }
+        val flick = with(density) { 350.dp.toPx() } // a second
         val list = rememberLazyListState()
 
+        fun glide(to: Float) {
+            moving?.cancel()
+            moving = scope.launch { animate(height, to, animationSpec = tween(250)) { v, _ -> height = v } }
+        }
         LaunchedEffect(header) { onPeek(header) }
         LaunchedEffect(vm.resultsStop, stops) {
-            if (height.value == 0f) height.snapTo(stops[vm.resultsStop]) else height.animateTo(stops[vm.resultsStop], tween(250))
+            if (height == 0f) height = stops[vm.resultsStop] else glide(stops[vm.resultsStop])
             if (vm.resultsStop == 0) list.scrollToItem(0)
         }
         // A fast flick goes one stop on, else the nearest one.
-        suspend fun settle(velocity: Float) {
-            val near = stops.indices.minBy { kotlin.math.abs(stops[it] - height.value) }
+        fun settle(velocity: Float) {
             val stop = when {
-                velocity < -1000f -> stops.indexOfFirst { it > height.value }.takeIf { it >= 0 } ?: 2
-                velocity > 1000f -> stops.indexOfLast { it < height.value }.coerceAtLeast(0)
-                else -> near
+                velocity < -flick -> stops.indexOfFirst { it > height }.takeIf { it >= 0 } ?: 2
+                velocity > flick -> stops.indexOfLast { it < height }.coerceAtLeast(0)
+                else -> stops.indices.minBy { abs(stops[it] - height) }
             }
-            if (stop != vm.resultsStop) vm.resultsStop = stop else height.animateTo(stops[stop], tween(250))
+            if (stop != vm.resultsStop) vm.resultsStop = stop else glide(stops[stop])
         }
-        fun drag(by: Float) = scope.launch { height.snapTo((height.value - by).coerceIn(stops[0], stops[2])) }
+        fun drag(by: Float) {
+            moving?.cancel()
+            height = (height - by).coerceIn(stops[0], stops[2])
+        }
         // The list grows the sheet before it scrolls, and shrinks it when it is at its top.
         val nested = remember {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    if (available.y >= 0 || height.value >= stops[2]) return Offset.Zero
-                    val use = available.y.coerceAtLeast(height.value - stops[2])
+                    if (available.y >= 0 || height >= stops[2]) return Offset.Zero
+                    val use = available.y.coerceAtLeast(height - stops[2])
                     drag(use)
                     return Offset(0f, use)
                 }
@@ -211,7 +224,7 @@ fun ResultsSheet(
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (stops.any { kotlin.math.abs(it - height.value) < 1f }) return Velocity.Zero
+                    if (stops.any { abs(it - height) < 1f }) return Velocity.Zero
                     settle(available.y)
                     return available
                 }
@@ -220,7 +233,7 @@ fun ResultsSheet(
 
         Box(Modifier.navigationBarsPadding().onSizeChanged { below = with(density) { maxHeight.roundToPx() } - it.height }.fillMaxSize())
         Surface(
-            modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().height(with(density) { height.value.toDp() }),
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().height(with(density) { height.toDp() }),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             shadowElevation = 8.dp,
@@ -233,7 +246,7 @@ fun ResultsSheet(
                         .onSizeChanged { header = it.height }
                         .draggable(rememberDraggableState { drag(it) }, Orientation.Vertical, onDragStopped = { settle(it) }),
                 )
-                if (height.value > peek + 1f) LazyColumn(
+                if (height > peek + 1f) LazyColumn(
                     Modifier.fillMaxWidth().weight(1f).nestedScroll(nested), state = list,
                     contentPadding = PaddingValues(bottom = 24.dp + with(density) { below.toDp() }),
                 ) { resultItems(vm, onPick, onPickLine, onPickAddress, onUseLocation) }

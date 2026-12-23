@@ -252,7 +252,7 @@ fun PlacesMap(
     }
 
     LaunchedEffect(style, selectedId) {
-        (style?.getLayer(SELECTED) as? CircleLayer)?.setFilter(Expression.eq(Expression.get("id"), Expression.literal(selectedId ?: -1L)))
+        (style?.getLayer(SELECTED) as? CircleLayer)?.setFilter(Expression.eq(Expression.get("key"), Expression.literal(selectedId?.toString().orEmpty())))
     }
 
     LaunchedEffect(style, overlaysOn) {
@@ -294,12 +294,10 @@ fun PlacesMap(
                     val b = cmd.bbox
                     val d = density.density
                     // One place, or several in one spot, are no box: then a few streets around it.
-                    val bounds = org.maplibre.android.geometry.LatLngBounds.from(b.maxLat + 1e-4, b.maxLon + 1e-4, b.minLat - 1e-4, b.minLon - 1e-4)
-                    val room = intArrayOf((40 * d).toInt(), (128 * d).toInt(), (40 * d).toInt(), (120 * d).toInt())
-                    m.getCameraForLatLngBounds(bounds, room)?.let { at ->
-                        val close = at.zoom.coerceAtMost(16.0)
-                        m.animateCamera(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(at).zoom(close).build()), 700)
-                    }
+                    val up = maxOf(0.0, 0.004 - b.height) / 2
+                    val aside = maxOf(0.0, 0.004 - b.width) / 2
+                    val bounds = org.maplibre.android.geometry.LatLngBounds.from(b.maxLat + up, b.maxLon + aside, b.minLat - up, b.minLon - aside)
+                    m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, (40 * d).toInt(), (128 * d).toInt(), (40 * d).toInt(), (120 * d).toInt()), 700)
                 }
                 is CameraCommand.Fit -> {
                     val b = cmd.bbox
@@ -476,7 +474,7 @@ private fun decorate(style: Style, density: Float, dark: Boolean): Array<String>
         ),
     )
     style.addLayer(
-        CircleLayer(SELECTED, SOURCE).withFilter(Expression.eq(Expression.get("id"), Expression.literal(-1L))).withProperties(
+        CircleLayer(SELECTED, SOURCE).withFilter(Expression.eq(Expression.get("key"), Expression.literal(""))).withProperties(
             PropertyFactory.circleColor("#DC2626"),
             PropertyFactory.circleRadius(9f),
             PropertyFactory.circleStrokeWidth(3f),
