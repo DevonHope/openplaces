@@ -4,7 +4,7 @@
 #   docker build -f server/Dockerfile -t openplaces .
 
 # ---- browser libraries, pinned by package-lock.json integrity hashes
-FROM --platform=$BUILDPLATFORM node:22-alpine AS webdeps
+FROM --platform=$BUILDPLATFORM node:26-alpine AS webdeps
 WORKDIR /w
 COPY server/webdeps/package.json server/webdeps/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund \
