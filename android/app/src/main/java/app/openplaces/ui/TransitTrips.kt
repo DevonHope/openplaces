@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -78,7 +79,7 @@ fun TransitOptions(vm: MainViewModel) {
                         d.setTime(LocalDateTime.of(y, mo + 1, day, h, min).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))
                     }, at.hour, at.minute, true).show()
                 }, at.year, at.monthValue - 1, at.dayOfMonth).show()
-            }) { Text(at.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.getDefault())) + "  \u270e") }
+            }) { Text(at.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", LocalLocale.current.platformLocale)) + "  \u270e") }
             Text("On the clock where the trip starts.", style = MaterialTheme.typography.labelSmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

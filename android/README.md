@@ -280,37 +280,43 @@ they or a friend run.
 ## Building
 
 Only Docker is needed. `build.sh` builds a throwaway image (`docker/Dockerfile`: JDK 17,
-Android SDK 35, Gradle 8.11.1) and runs Gradle in it. The Gradle cache lives in
+Android SDK 37.2, Gradle 9.9.4) and runs Gradle in it. The Gradle cache lives in
 `~/.cache/openplaces-gradle`.
 
 ```sh
 ./build.sh                 # lint, unit tests, signed release APK in dist/
 ./build.sh --publish DIR   # the same, then copy it to DIR/openplaces.apk + DIR/info.json
 ./build.sh --debug         # lint, unit tests, debug APK; needs no signing key (for CI)
+./build.sh --checksums     # write the dependency checksums anew
 ```
 
 A release build:
 
-1. runs `lintRelease testReleaseUnitTest assembleRelease` (R8 minify and resource
+1. runs `lintRelease testDebugUnitTest assembleRelease` (R8 minify and resource
    shrinking are on);
 2. copies the APK to `dist/OpenPlaces-<versionName>.apk`;
 3. checks that it is signed (`apksigner`) and aligned, and that it asks for exactly the
-   four permissions above;
+   five permissions above;
 4. writes `dist/info.json`:
    `{"app","versionName","versionCode","size","sha256","certSha256","builtAt"}`.
 
 `--publish DIR` writes both files through a temporary name and `mv`, so a server reading
 `DIR` never sees a half-written APK.
 
-Toolchain: AGP 8.7.3, Kotlin 2.0.21 (with the Compose and serialization compiler plugins),
-compile/target SDK 35, min SDK 26.
+Toolchain: AGP 9.5.3, Kotlin 2.5.0 (with the Compose and serialization compiler plugins),
+compile SDK 37.2, target SDK 35, min SDK 26. The unit tests run against the debug build.
 
 You can also open the folder in Android Studio; it uses its own Gradle and SDK. There is
 no Gradle wrapper in the repo. The image checks the SHA-256 of the Gradle and SDK tools
 downloads, and Gradle checks every dependency against `gradle/verification-metadata.xml`.
-After changing a dependency, write it again with
-`gradle --write-verification-metadata sha256 lintDebug testDebugUnitTest assembleDebug lintRelease testReleaseUnitTest assembleRelease`
-(in the build container) and review the new entries.
+After changing a dependency, run `./build.sh --checksums` and look through the new entries.
+
+Dependabot can't write that list, so CI refuses its Android updates until you do. On its branch:
+
+```sh
+./build.sh --checksums && ./build.sh --debug
+git add gradle/verification-metadata.xml && git commit && git push
+```
 
 ## Signing key
 

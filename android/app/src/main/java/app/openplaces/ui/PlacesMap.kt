@@ -31,6 +31,7 @@ import app.openplaces.data.Bbox
 import app.openplaces.data.CameraSpot
 import app.openplaces.data.Look
 import app.openplaces.data.LookTiles
+import org.maplibre.android.style.layers.FillExtrusionLayer
 import org.maplibre.android.style.layers.HillshadeLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.RasterLayer
@@ -387,6 +388,8 @@ internal fun tileSet(t: LookTiles) = TileSet("2.2.0", t.tiles).apply {
  */
 private fun addLook(style: Style, look: Look) {
     val firstName = style.layers.firstOrNull { it is SymbolLayer }?.id
+    // Drawn buildings would hide the ones in the photos.
+    if (look.imagery.isNotEmpty()) style.layers.filterIsInstance<FillExtrusionLayer>().forEach { it.setProperties(PropertyFactory.visibility(Property.NONE)) }
     look.imagery.forEachIndexed { i, t ->
         if (style.getSource("look-imagery-$i") != null) return@forEachIndexed
         style.addSource(RasterSource("look-imagery-$i", tileSet(t), t.tileSize))
@@ -397,7 +400,7 @@ private fun addLook(style: Style, look: Look) {
         if (style.getSource("look-relief") != null) return
         style.addSource(RasterDemSource("look-relief", tileSet(t).apply { encoding = "terrarium" }, t.tileSize))
         val layer = HillshadeLayer("look-relief", "look-relief").withProperties(
-            PropertyFactory.hillshadeShadowColor("#473B24"),
+            PropertyFactory.hillshadeShadowColor(arrayOf("#473B24")),
             PropertyFactory.hillshadeExaggeration(0.4f),
         )
         val firstLine = style.layers.firstOrNull { it is LineLayer }?.id ?: firstName
