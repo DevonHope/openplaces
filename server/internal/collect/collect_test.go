@@ -22,6 +22,7 @@ type fake struct {
 	jobs  []scrape.Job
 	count func(j scrape.Job, input string) int
 	err   error
+	away  bool // answers with places a degree north
 }
 
 func (f *fake) Available(context.Context) bool { return true }
@@ -33,6 +34,9 @@ func (f *fake) Run(_ context.Context, j scrape.Job) ([]byte, error) {
 		return nil, f.err
 	}
 	var rows []map[string]any
+	if f.away {
+		j.Lat++
+	}
 	if j.Detailed {
 		j.Lat, j.Lon = 10, 10 // answers with places nobody asked for
 	}
@@ -391,27 +395,12 @@ func TestTownsOfAProvince(t *testing.T) {
 
 func TestScoutsDecideHowMuchATileIsWorth(t *testing.T) {
 	for _, busy := range []bool{false, true} {
-		c, f, st := setup(t, func(j scrape.Job, in string) int {
-			if !busy {
-				return 0
-			}
-			return 9
-		})
-		if !busy { // the source answers with something from elsewhere
-			f.count = func(scrape.Job, string) int { return 1 }
-		}
+		c, f, st := setup(t, func(scrape.Job, string) int { return 9 })
+		f.away = !busy // the source always answers, if need be with places from elsewhere
 		ctx := context.Background()
 		r, err := c.AddRegion(ctx, "alice", "Village", small, false)
 		if err != nil || r.SearchesTotal != len(Scouts) {
 			t.Fatal(err, r.SearchesTotal)
-		}
-		if !busy {
-			f.count = func(j scrape.Job, in string) int {
-				if in == Scouts[0] {
-					return 3
-				}
-				return 0
-			}
 		}
 		for range 100 {
 			if r, _ = st.Region(ctx, "alice", r.ID); r.Status == "done" {
@@ -421,9 +410,9 @@ func TestScoutsDecideHowMuchATileIsWorth(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		want := len(Scouts) + worth(3)
+		want := len(Scouts)
 		if busy {
-			want = len(Scouts) + len(closer) // more after every round
+			want += len(closer) // more after every round
 		}
 		if r.Status != "done" || r.SearchesDone != want {
 			t.Errorf("busy %v: %s after %d searches, want %d", busy, r.Status, r.SearchesDone, want)

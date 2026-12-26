@@ -527,7 +527,7 @@ func queueTiles(ctx context.Context, st *store.Store, r store.Region, tiles []st
 // worth is how many of the closer searches a tile with n known places gets.
 func worth(n int) int {
 	switch {
-	case n < 5:
+	case n == 0:
 		return 0
 	case n < 20:
 		return 24
