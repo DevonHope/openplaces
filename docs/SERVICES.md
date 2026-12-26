@@ -94,5 +94,5 @@ for p in places(**{"in": "Springfield", "category": "parks"}):
 The other endpoints (`/categories`, `/regions`, `/directions`, `/closures`, `/transit…`, `/bike-lanes…`,
 `/meshtastic/nodes`, `/sync`) answer as described in [API.md](API.md), without `/api` in front.
 
-Show the credit from `/stats` where people see the data. The [note on the data](../README.md#a-note-on-the-data) applies to
+Show the credit from `/stats` where people see the data. The [note on the data](../README.md#where-the-places-come-from) applies to
 your services too: don't publish it.
