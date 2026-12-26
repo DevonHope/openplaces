@@ -3,12 +3,18 @@
 package ask
 
 import (
+	"bytes"
+	"cmp"
 	_ "embed"
+	"encoding/gob"
+	"errors"
+	"math/bits"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed concepts.txt
@@ -150,21 +156,38 @@ func Plain(ws []string) string {
 
 // ---------------------------------------------------------------- the words our places use
 
-// Vocabulary knows how often each word occurs in place names and categories.
+// Vocabulary knows how often each word occurs in place names and categories. A country has a
+// million different ones, so they are kept side by side rather than in a map.
 type Vocabulary struct {
-	count    map[string]int
-	sorted   []string
+	counting map[string]int32 // until Done
+	words    []string         // sorted
+	counts   []int32
+	byLength [][]int32 // words used more than once, by their number of letters
+	letters  []uint32  // of each word, see lettersOf
 	initials map[string][]int64
+	common   int
 }
 
 func NewVocabulary() *Vocabulary {
-	return &Vocabulary{count: map[string]int{}, initials: map[string][]int64{}}
+	return &Vocabulary{counting: map[string]int32{}, initials: map[string][]int64{}}
 }
 
-func (v *Vocabulary) Add(text string) {
+// Add notes the words of a text that n places have.
+func (v *Vocabulary) Add(text string, n int) {
 	for _, w := range Words(text) {
-		v.count[w]++
+		if had, ok := v.counting[w]; ok {
+			v.counting[w] = had + int32(n)
+		} else {
+			v.counting[strings.Clone(w)] = int32(n) // w alone would keep all of text in memory
+		}
 	}
+}
+
+func (v *Vocabulary) count(w string) int {
+	if i, ok := slices.BinarySearch(v.words, w); ok {
+		return int(v.counts[i])
+	}
+	return 0
 }
 
 // AddInitials lets a well-known place be found by its initials.
@@ -187,37 +210,104 @@ func (v *Vocabulary) Initials(ws []string) []int64 {
 	return v.initials[ws[0]]
 }
 
-// Done must follow the last Add.
-func (v *Vocabulary) Done() {
-	v.sorted = make([]string, 0, len(v.count))
-	for w := range v.count {
-		v.sorted = append(v.sorted, w)
+// Done must follow the last Add. places is how many there are.
+func (v *Vocabulary) Done(places int) {
+	v.common = commonAmong(places)
+	v.words = make([]string, 0, len(v.counting))
+	for w := range v.counting {
+		v.words = append(v.words, w)
 	}
-	slices.Sort(v.sorted)
+	slices.Sort(v.words)
+	v.counts = make([]int32, len(v.words))
+	for i, w := range v.words {
+		v.counts[i] = v.counting[w]
+	}
+	v.counting = nil
+	v.index()
 }
 
-const common = 20 // a word used this often is not a typing mistake
+func (v *Vocabulary) index() {
+	v.letters = make([]uint32, len(v.words))
+	for i, w := range v.words {
+		v.letters[i] = lettersOf([]rune(w))
+		if v.counts[i] < 2 {
+			continue
+		}
+		n := utf8.RuneCountInString(w)
+		for len(v.byLength) <= n {
+			v.byLength = append(v.byLength, nil)
+		}
+		v.byLength[n] = append(v.byLength[n], int32(i))
+	}
+}
+
+// lettersOf has a bit for each letter that occurs. One slip changes at most two of them, which
+// rules out most words without comparing them letter by letter.
+func lettersOf(w []rune) (m uint32) {
+	for _, r := range w {
+		m |= 1 << (r & 31)
+	}
+	return m
+}
+
+// saved is a vocabulary as it is stored.
+type saved struct {
+	Words    string // one per line
+	Counts   []int32
+	Initials map[string][]int64
+	Common   int
+}
+
+func (v *Vocabulary) GobEncode() ([]byte, error) {
+	var b bytes.Buffer
+	err := gob.NewEncoder(&b).Encode(saved{strings.Join(v.words, "\n"), v.counts, v.initials, v.common})
+	return b.Bytes(), err
+}
+
+func (v *Vocabulary) GobDecode(b []byte) error {
+	var s saved
+	if err := gob.NewDecoder(bytes.NewReader(b)).Decode(&s); err != nil {
+		return err
+	}
+	*v = Vocabulary{counts: s.Counts, initials: s.Initials, common: s.Common}
+	if s.Words != "" {
+		v.words = strings.Split(s.Words, "\n")
+	}
+	if len(v.words) != len(v.counts) {
+		return errors.New("damaged vocabulary")
+	}
+	v.index()
+	return nil
+}
+
+// A word used this often is not a typing mistake. A country has more of the same ones.
+func commonAmong(places int) int { return max(20, places/11_000) }
 
 // completions are the most used words that start with w, if w isn't a common word itself.
 func (v *Vocabulary) completions(w string) []string {
-	if v.count[w] >= common || len(w) < 2 {
+	if len(w) < 2 || v.count(w) >= v.common {
 		return nil
 	}
-	var out []string
-	i, _ := slices.BinarySearch(v.sorted, w)
-	for ; i < len(v.sorted) && strings.HasPrefix(v.sorted[i], w); i++ {
-		if v.sorted[i] != w {
-			out = append(out, v.sorted[i])
+	var hits []int
+	i, _ := slices.BinarySearch(v.words, w)
+	for ; i < len(v.words) && strings.HasPrefix(v.words[i], w); i++ {
+		if v.words[i] != w {
+			hits = append(hits, i)
 		}
 	}
-	sort.SliceStable(out, func(a, b int) bool { return v.count[out[a]] > v.count[out[b]] })
-	return out[:min(len(out), 20)]
+	slices.SortStableFunc(hits, func(a, b int) int { return cmp.Compare(v.counts[b], v.counts[a]) })
+	var out []string
+	for _, i := range hits[:min(len(hits), 20)] {
+		out = append(out, v.words[i])
+	}
+	return out
 }
 
 // corrections are much more common words that differ by a slip or two.
 func (v *Vocabulary) corrections(w string) []string {
 	r := []rune(w)
-	if len(r) < 4 || v.count[w] >= common || strings.ContainsFunc(w, unicode.IsDigit) {
+	used := v.count(w)
+	if len(r) < 4 || used >= v.common || strings.ContainsFunc(w, unicode.IsDigit) {
 		return nil
 	}
 	far := 1
@@ -229,16 +319,21 @@ func (v *Vocabulary) corrections(w string) []string {
 		d, n int
 	}
 	var hits []hit
-	for x, n := range v.count {
-		if n < max(2, 30*v.count[w]) || x == w {
-			continue
-		}
-		y := []rune(x)
-		if len(y) < len(r)-far || len(y) > len(r)+far {
-			continue
-		}
-		if d := distance(r, y, far); d <= far {
-			hits = append(hits, hit{x, d, n})
+	letters := lettersOf(r)
+	var y []rune
+	for _, same := range v.byLength[min(len(r)-far, len(v.byLength)):min(len(r)+far+1, len(v.byLength))] {
+		for _, i := range same {
+			x, n := v.words[i], int(v.counts[i])
+			if n < 30*used || x == w || bits.OnesCount32(letters^v.letters[i]) > 2*far {
+				continue
+			}
+			y = y[:0]
+			for _, c := range x {
+				y = append(y, c)
+			}
+			if d := distance(r, y, far); d <= far {
+				hits = append(hits, hit{x, d, n})
+			}
 		}
 	}
 	sort.Slice(hits, func(i, j int) bool {
@@ -293,6 +388,17 @@ type Term struct {
 	Same int      // how many of Any are the word itself
 }
 
+// spellings are w and what else is the same word, each once: the index takes time for every one.
+func spellings(w string) []string {
+	out := []string{w}
+	for _, x := range variants[w] {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 // Terms prepares ws for the index. The last word may be unfinished.
 func (v *Vocabulary) Terms(ws []string) []Term {
 	var out []Term
@@ -300,7 +406,7 @@ func (v *Vocabulary) Terms(ws []string) []Term {
 		if w == "and" && len(ws) > 1 { // "H and M" is written H&M
 			continue
 		}
-		t := Term{Any: append([]string{w}, variants[w]...)}
+		t := Term{Any: spellings(w)}
 		t.Same = len(t.Any)
 		if i == len(ws)-1 {
 			t.Any = append(t.Any, v.completions(w)...)
@@ -308,8 +414,7 @@ func (v *Vocabulary) Terms(ws []string) []Term {
 		if len(t.Any) == 1 {
 			fixed := v.corrections(w)
 			for _, f := range fixed {
-				t.Any = append(t.Any, f)
-				t.Any = append(t.Any, variants[f]...)
+				t.Any = append(t.Any, spellings(f)...)
 			}
 		}
 		out = append(out, t)
@@ -348,7 +453,7 @@ func (v *Vocabulary) Names(ws, rest []string) (out []Term) {
 		return nil
 	}
 	for _, w := range rest {
-		if len([]rune(w)) >= 4 && v.count[w] < common && !moods[w] {
+		if len([]rune(w)) >= 4 && v.count(w) < v.common && !moods[w] {
 			out = append(out, Term{Any: []string{w}, Same: 1})
 		}
 	}
@@ -363,9 +468,37 @@ func quoted(ws []string) string {
 	return "(" + strings.Join(q, " OR ") + ")"
 }
 
-// All matches places that have every term; Some those with at least one.
-func All(ts []Term) string  { return join(ts, " AND ") }
-func Some(ts []Term) string { return join(ts, " OR ") }
+// All matches places that have every term.
+func All(ts []Term) string { return join(ts, " AND ") }
+
+func (v *Vocabulary) used(t Term) (n int) {
+	for _, w := range t.Any {
+		n += v.count(w)
+	}
+	return n
+}
+
+// Rare tells whether few places can have all of ts in their names and kinds.
+func (v *Vocabulary) Rare(ts []Term) bool {
+	return slices.ContainsFunc(ts, func(t Term) bool { return v.used(t) < 200 })
+}
+
+// Half matches places that can have at least half of ts. Places with only one word of many are
+// left out here already: in a country, millions have a common one.
+func (v *Vocabulary) Half(ts []Term) string {
+	if len(ts) < 3 {
+		return join(ts, " OR ")
+	}
+	ts = slices.Clone(ts)
+	slices.SortStableFunc(ts, func(a, b Term) int { return cmp.Compare(v.used(b), v.used(a)) })
+	// Who has half of all has two of the rarer ones, however few of the most common are left out here.
+	ts = ts[(len(ts)+1)/2-2:]
+	var pairs []string
+	for i := range ts[1:] {
+		pairs = append(pairs, "("+quoted(ts[i].Any)+" AND ("+join(ts[i+1:], " OR ")+"))")
+	}
+	return strings.Join(pairs, " OR ")
+}
 
 func join(ts []Term, op string) string {
 	var q []string

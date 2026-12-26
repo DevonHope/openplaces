@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -92,5 +93,66 @@ func TestAirportsAreReachedAtTheirTerminal(t *testing.T) {
 		if lat, _, err := st.Door(ctx, p); err != nil || lat != want {
 			t.Errorf("%s: %v %v, want %v", name, lat, err, want)
 		}
+	}
+}
+
+func TestSearchReachesAsFarAsItMust(t *testing.T) {
+	st, ctx := empty(t), context.Background()
+	tx, err := st.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, cat string, lat, lon float64, reviews int) {
+		p := listed(name, cat, lat, lon)
+		p.ReviewCount = reviews
+		if _, err := tx.Upsert(fmt.Sprint(name, lat, lon), p, json.RawMessage(`{}`), "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 320 { // more than are ever compared, in a city far away
+		add("Corner Diner", "Diner", 45+float64(i)/10000, 10, 3000)
+		add("Diner on Main Street", "Diner", 45, 10+float64(i)/10000, 3000)
+	}
+	for i := range 5 {
+		add("Corner Diner", "Diner", 51.5+float64(i)/100, -0.12, 1)
+		add("Village Diner", "Diner", 54+float64(i)/100, -2, 1)
+	}
+	add("Springfield Tower", "Tourist attraction", 45, 10, 9000)
+	add("Zebra Yarns", "Yarn store", 45, 10, 1)
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	near := &[2]float64{51.5, -0.12}
+	for q, want := range map[string]string{"corner diner": "51.500", "diner": "51.500", "springfield tower": "45.000", "zebra": "45.000", "zebra yarn shop": "45.000", "tower": "45.000"} {
+		got, err := st.Search(ctx, SearchParams{Text: q, Near: near, Limit: 10})
+		if err != nil || len(got) == 0 || fmt.Sprintf("%.3f", got[0].Lat) != want {
+			t.Errorf("%q: %+v %v", q, got, err)
+		}
+	}
+	// Without a position, and in a box: the best known.
+	for _, box := range []*BBox{nil, {-20, 40, 20, 60}} {
+		if got, err := st.Search(ctx, SearchParams{Text: "diner", BBox: box, Limit: 10}); err != nil || len(got) != 10 || got[0].ReviewCount != 3000 {
+			t.Errorf("%v %v", got, err)
+		}
+	}
+	small := &BBox{-3, 53, -1, 55}
+	if got, err := st.Search(ctx, SearchParams{Text: "diner", BBox: small, Limit: 10}); err != nil || len(got) != 5 || got[0].Name != "Village Diner" {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
+func TestSearchWordsAreKept(t *testing.T) {
+	st := seed(t)
+	first, err := st.words(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.vocab = vocabulary{}
+	if _, err := st.db.Exec(`DELETE FROM place_categories`); err != nil { // so reading them anew would be noticed
+		t.Fatal(err)
+	}
+	again, err := st.words(ctx)
+	if err != nil || len(again.Cats) != 2 || len(again.Wishes) != len(first.Wishes) || !slices.Equal(again.V.Correct([]string{"bookshoop"}), []string{"bookshoop"}) {
+		t.Errorf("%+v %v", again, err)
 	}
 }

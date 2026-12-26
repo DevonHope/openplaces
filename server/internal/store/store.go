@@ -6,18 +6,21 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 
 	"openplaces/internal/osm"
 )
@@ -55,9 +58,10 @@ CREATE TABLE IF NOT EXISTS place_categories (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS place_categories_name ON place_categories(name);
 CREATE VIRTUAL TABLE IF NOT EXISTS places_fts USING fts5(
-	name, categories, address, description,
+	name, categories, address, description, cells,
 	tokenize = 'porter unicode61 remove_diacritics 2'
 );
+CREATE TABLE IF NOT EXISTS search_words (one INTEGER PRIMARY KEY CHECK (one = 1), at INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS imports (
 	path        TEXT PRIMARY KEY,
 	size        INTEGER NOT NULL,
@@ -95,13 +99,64 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("create schema: %w", err)
 	}
 	s := &Store{db: db}
-	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateLists, s.migrateMobility, s.migrateUsage, s.migrateTransit, s.migrateSettings} {
+	for _, migrate := range []func() error{s.migrateCollect, s.migrateOSM, s.migrateContrib, s.migrateLists, s.migrateMobility, s.migrateUsage, s.migrateTransit, s.migrateSettings, s.migrateSize} {
 		if err := migrate(); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("create schema: %w", err)
 		}
 	}
 	return s, nil
+}
+
+// Whole rows of places are large, so each way of looking for them has an index with all it needs:
+// where they are, in strips 0.05 degrees wide; how well known they are; and by id.
+const placeIndexes = `
+DROP INDEX IF EXISTS places_reviews;
+DROP INDEX IF EXISTS places_rank;
+CREATE INDEX places_spot ON places(CAST(lon*20 AS INTEGER), lat, lon, max(review_count, prominence), category, detail_at, id);
+CREATE INDEX places_known ON places(max(review_count, prominence) DESC, id, lat, lon, category, name);
+CREATE INDEX places_narrow ON places(id, lat, lon, max(review_count, prominence));
+`
+
+// migrateSize brings an older database to the indexes that also work for a whole country, and
+// starts the list of changes that /sync sends.
+func (s *Store) migrateSize() error {
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name='place_changes'`).Scan(&n); err != nil || n > 0 {
+		return err // all of it was done, in one transaction
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	start := time.Now()
+	if _, err := tx.Exec(placeIndexes); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT count(*) FROM pragma_table_info('places_fts') WHERE name='cells'`).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := tx.Exec(`CREATE VIRTUAL TABLE places_fts_new USING fts5(name, categories, address, description, cells, tokenize = 'porter unicode61 remove_diacritics 2');
+			INSERT INTO places_fts_new(rowid, name, categories, address, description, cells)
+				SELECT f.rowid, f.name, f.categories, f.address, f.description, place_cells(p.lat, p.lon) FROM places_fts f JOIN places p ON p.id = f.rowid;
+			INSERT INTO places_fts_new(places_fts_new) VALUES ('optimize');
+			DROP TABLE places_fts;
+			ALTER TABLE places_fts_new RENAME TO places_fts`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(syncSchema); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if n == 0 {
+		log.Printf("the database has new indexes, made in %s", time.Since(start).Round(time.Second))
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -144,7 +199,8 @@ func (t *Tx) Upsert(key string, p Place, raw json.RawMessage, source string) (in
 	var id int64
 	var oldDetail string
 	var old Summary
-	same := false // for matching with OSM
+	same := false    // for matching with OSM
+	indexed := false // under the same words
 	err := t.tx.QueryRow(`SELECT id, name, lat, lon, category, address, rating, review_count, price_range, thumbnail, detail
 		FROM places WHERE place_key = ?`, key).
 		Scan(&id, &old.Name, &old.Lat, &old.Lon, &old.Category, &old.Address, &old.Rating, &old.ReviewCount, &old.PriceRange, &old.Thumbnail, &oldDetail)
@@ -157,6 +213,7 @@ func (t *Tx) Upsert(key string, p Place, raw json.RawMessage, source string) (in
 		p.Summary.Merge(old)
 		same = p.Name == old.Name && p.Lat == old.Lat && p.Lon == old.Lon && deref(p.Address) == deref(old.Address) &&
 			deref(p.Phone) == deref(od.Phone) && slices.Equal(p.Categories, od.Categories)
+		indexed = same && deref(p.Category) == deref(old.Category) && deref(p.Description) == deref(od.Description)
 	case errors.Is(err, sql.ErrNoRows):
 		id = 0
 	default:
@@ -186,6 +243,9 @@ func (t *Tx) Upsert(key string, p Place, raw json.RawMessage, source string) (in
 			string(detail), string(raw), source, ts, id); err != nil {
 			return 0, err
 		}
+		if indexed {
+			return id, nil
+		}
 		if _, err := t.tx.Exec(`DELETE FROM place_categories WHERE place_id=?`, id); err != nil {
 			return 0, err
 		}
@@ -210,9 +270,40 @@ func indexPlace(tx *sql.Tx, id int64, name string, cats []string, address, descr
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT INTO places_fts(rowid, name, categories, address, description) VALUES (?,?,?,?,?)`,
-		id, name, strings.Join(cats, " "), address, description)
+	_, err := tx.Exec(`INSERT INTO places_fts(rowid, name, categories, address, description, cells)
+		SELECT id, ?, ?, ?, ?, place_cells(lat, lon) FROM places WHERE id = ?`,
+		name, strings.Join(cats, " "), address, description, id)
 	return err
+}
+
+// cellZooms are the sizes of map tile that places can be searched in: some 14, 220 and 900 km.
+var cellZooms = []int{11, 7, 5}
+
+func tileAt(lat, lon float64, z int) (x, y int) {
+	n := math.Exp2(float64(z))
+	lat = min(max(lat, -85.05), 85.05) * math.Pi / 180
+	in := func(v float64) int { return min(max(int(v*n), 0), int(n)-1) }
+	return in((lon + 180) / 360), in((1 - math.Asinh(math.Tan(lat))/math.Pi) / 2)
+}
+
+// cell is a tile as a word of the index. It starts with a character for private use, which the
+// index takes for a letter, so nobody's search can hit it.
+func cell(z, x, y int) string { return fmt.Sprintf("\ue000%dx%dy%d", z, x, y) }
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("place_cells", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		lat, ok := args[0].(float64)
+		lon, ok2 := args[1].(float64)
+		if !ok || !ok2 {
+			return "", nil
+		}
+		var out []string
+		for _, z := range cellZooms {
+			x, y := tileAt(lat, lon, z)
+			out = append(out, cell(z, x, y))
+		}
+		return strings.Join(out, " "), nil
+	})
 }
 
 func deref(s *string) string {
@@ -262,44 +353,112 @@ func (s *Store) Get(ctx context.Context, id int64) (Place, error) {
 
 type BBox struct{ MinLon, MinLat, MaxLon, MaxLat float64 }
 
+// spots is what to select from for the places in b, with its arguments; more conditions can
+// follow. It reads only an index unless other columns than those of places_spot are wanted.
+func (b BBox) spots() (string, []any) {
+	strip := func(lon float64) int { return int(lon * 20) }
+	in := fmt.Sprintf(`BETWEEN %d AND %d`, strip(b.MinLon), strip(b.MaxLon))
+	if n := strip(b.MaxLon) - strip(b.MinLon); n < 2000 { // each strip on its own, so that lat narrows it down too
+		all := make([]string, 0, n+1)
+		for i := strip(b.MinLon); i <= strip(b.MaxLon); i++ {
+			all = append(all, strconv.Itoa(i))
+		}
+		in = `IN (` + strings.Join(all, ",") + `)`
+	}
+	return `places p INDEXED BY places_spot WHERE CAST(p.lon*20 AS INTEGER) ` + in + ` AND ` + inBox, b.args()
+}
+
+const inBox = `p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`
+
+func (b BBox) args() []any { return []any{b.MinLat, b.MaxLat, b.MinLon, b.MaxLon} }
+
 // InBBox returns places inside b: the best known of every kind, in the order they should win
 // space on the map. With a category, only those, best known first. truncated says more exist.
 func (s *Store) InBBox(ctx context.Context, b BBox, category string, limit int) ([]Summary, bool, error) {
-	q := `SELECT ` + summaryCols + ` FROM places p WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ?`
-	args := []any{b.MinLat, b.MaxLat, b.MinLon, b.MaxLon}
 	pool := 5 * limit // to choose from
+	var names []string
+	ofKind := 0
 	if category != "" {
-		names, err := s.categories(ctx, category)
-		if err != nil {
+		var err error
+		if names, ofKind, err = s.categories(ctx, category); err != nil {
 			return nil, false, err
 		}
-		in, more := inCategories(names)
-		q += ` AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND ` + in + `)`
-		args = append(args, more...)
 		pool = limit + 1
 	}
-	q += ` ORDER BY max(p.review_count, p.prominence) DESC, p.id LIMIT ?`
-	args = append(args, pool)
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	q, args, err := s.bestIn(ctx, b, names, ofKind, pool)
+	if err != nil {
+		return nil, false, err
+	}
+	const known = `max(p.review_count, p.prominence)`
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.category FROM `+q+` ORDER BY `+known+` DESC, p.id LIMIT ?`, append(args, pool)...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	out := []Summary{}
+	var best []Summary
 	for rows.Next() {
-		p, err := scanSummary(rows)
-		if err != nil {
+		var p Summary
+		if err := rows.Scan(&p.ID, &p.Category); err != nil {
 			return nil, false, err
 		}
-		out = append(out, p)
+		best = append(best, p)
 	}
-	truncated := len(out) > limit
-	if category != "" {
-		out = out[:min(len(out), limit)]
-	} else {
-		out = mix(out, limit)
+	if err := rows.Err(); err != nil {
+		return nil, false, err
 	}
-	return out, truncated, rows.Err()
+	rows.Close()
+	truncated := len(best) > limit
+	if category == "" {
+		best = mix(best, limit)
+	}
+	ids := make([]int64, min(len(best), limit))
+	for i := range ids {
+		ids[i] = best[i].ID
+	}
+	out, err := s.Summaries(ctx, ids)
+	return out, truncated, err
+}
+
+// bestIn chooses the cheapest way to the best known places in b, of any of the categories in
+// names if there are some, which ofKind places have: all places in b, those of the kind, or the
+// best known anywhere until there are enough.
+func (s *Store) bestIn(ctx context.Context, b BBox, names []string, ofKind, enough int) (string, []any, error) {
+	const most = 60_000 // counted at most; that takes 20 ms
+	from, args := b.spots()
+	var here int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT 1 FROM `+from+` LIMIT ?)`, append(slices.Clone(args), most)...).Scan(&here); err != nil {
+		return "", nil, err
+	}
+	if here == 0 {
+		return from, args, nil
+	}
+	var all int // about; counting takes too long
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(id), 1) FROM places WHERE id < ?`, osm.FirstID).Scan(&all); err != nil {
+		return "", nil, err
+	}
+	const look = 8 // reading a place's categories takes as long as this many entries of an index
+	share, perPlace := 1.0, 1.0
+	if names != nil {
+		share, perPlace = min(1, float64(max(ofKind, 1))/float64(all)), look
+	}
+	byArea, byRank := perPlace*float64(here), float64(enough)/share*(float64(all)/float64(here)+perPlace)
+	if here == most {
+		byArea = math.Inf(1) // there may be millions
+	}
+	in, more := inCategories(names)
+	if names != nil && look*float64(ofKind) < min(byArea, byRank) {
+		return `(SELECT DISTINCT c.place_id FROM place_categories c WHERE ` + in + `) k CROSS JOIN places p INDEXED BY places_narrow ON p.id = k.place_id WHERE ` + inBox,
+			append(more, b.args()...), nil
+	}
+	if byRank < byArea {
+		from, args = `places p INDEXED BY places_known WHERE `+inBox, b.args()
+	}
+	if names != nil {
+		// The + keeps SQLite from looking up every name for every place.
+		from += ` AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND +` + in + `)`
+		args = append(args, more...)
+	}
+	return from, args, nil
 }
 
 // DistanceKm is the great-circle distance between two points.

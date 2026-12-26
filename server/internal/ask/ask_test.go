@@ -9,17 +9,25 @@ import (
 func vocab() *Vocabulary {
 	v := NewVocabulary()
 	for range 60 {
-		v.Add("Starbucks Coffee shop Restaurant Library Gas station")
+		v.Add("Starbucks Coffee shop Restaurant Library Gas station", 1)
 	}
-	v.Add("Kapital Resturant")
+	v.Add("Kapital Resturant", 1)
 	v.AddInitials("Royal Example Museum", 7)
 	v.AddInitials("Art Gallery of Springfield", 8)
-	v.Done()
+	v.Done(61)
 	return v
 }
 
 func TestTypingMistakes(t *testing.T) {
-	v := vocab()
+	// As it comes back from the database.
+	b, err := vocab().GobEncode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := new(Vocabulary)
+	if err := v.GobDecode(b); err != nil {
+		t.Fatal(err)
+	}
 	for typed, want := range map[string]string{"starbuks": "starbucks", "resturant": "restaurant", "libary": "library", "strabucks": "starbucks", "coffee": "coffee", "gas": "gas", "xyzzyq": "xyzzyq"} {
 		if got := v.Correct([]string{typed}); got[0] != want {
 			t.Errorf("%s: %s, want %s", typed, got[0], want)
@@ -93,5 +101,63 @@ func TestEveryWishMeansSomething(t *testing.T) {
 	}
 	if Wish("Italian restaurant") != nil {
 		t.Error("the word italian got lost")
+	}
+}
+
+func TestHalfLeavesNobodyOut(t *testing.T) {
+	v := NewVocabulary()
+	for i, w := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		v.Add(w, 1000>>i)
+	}
+	v.Done(1000)
+	words := []string{"g", "a", "e", "c", "f", "b", "d"}
+	for n := 1; n <= len(words); n++ {
+		var ts []Term
+		for _, w := range words[:n] {
+			ts = append(ts, Term{Any: []string{w}, Same: 1})
+		}
+		q := v.Half(ts)
+		for has := range 1 << n { // a place with some of the words
+			text := " "
+			for i, w := range words[:n] {
+				if has>>i&1 == 1 {
+					text += w + " "
+				}
+			}
+			if Share(ts, text) >= 0.5 && !eval(new(q), text) {
+				t.Errorf("%s leaves out%s", q, text)
+			}
+		}
+	}
+	if q := v.Half([]Term{{Any: []string{"a"}}, {Any: []string{"g"}}, {Any: []string{"c"}}}); q != `(("a") AND (("c") OR ("g"))) OR (("c") AND (("g")))` {
+		t.Error(q)
+	}
+}
+
+// eval tells whether text fits a query, in which brackets say what belongs together.
+func eval(q *string, text string) bool {
+	one := func() bool {
+		s := *q
+		if s[0] == '(' {
+			*q = s[1:]
+			v := eval(q, text)
+			*q = (*q)[1:]
+			return v
+		}
+		end := strings.IndexByte(s[1:], '"') + 2
+		*q = s[end:]
+		return strings.Contains(text, " "+strings.Trim(s[:end], `"`)+" ")
+	}
+	v := one()
+	for {
+		if rest, ok := strings.CutPrefix(*q, " AND "); ok {
+			*q = rest
+			v = one() && v
+		} else if rest, ok := strings.CutPrefix(*q, " OR "); ok {
+			*q = rest
+			v = one() || v
+		} else {
+			return v
+		}
 	}
 }

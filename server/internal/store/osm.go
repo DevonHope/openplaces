@@ -77,12 +77,7 @@ func (s *Store) migrateOSM() error {
 			return err
 		}
 	}
-	if _, err := s.db.Exec(osmLaneSchema); err != nil {
-		return err
-	}
-	// Best-known first, so a zoomed-out map doesn't sort every place. Replaces places_reviews.
-	_, err := s.db.Exec(`DROP INDEX IF EXISTS places_reviews;
-		CREATE INDEX IF NOT EXISTS places_rank ON places(max(review_count, prominence) DESC, id)`)
+	_, err := s.db.Exec(osmLaneSchema)
 	return err
 }
 
@@ -341,7 +336,7 @@ const itemPlaceCols = `p.id, p.lat, p.lon, p.name, coalesce(p.category,''), coal
 	coalesce((SELECT group_concat(name, '|') FROM place_categories c WHERE c.place_id = p.id), '')`
 
 func (w *osmWorld) readPlaces(query string, args ...any) ([]*osm.Item, error) {
-	rows, err := w.tx.Query(`SELECT `+itemPlaceCols+` FROM places p `+query, args...)
+	rows, err := w.tx.Query(`SELECT `+itemPlaceCols+` FROM `+query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -366,7 +361,8 @@ func (w *osmWorld) readPlaces(query string, args ...any) ([]*osm.Item, error) {
 
 func (w *osmWorld) PlacesNear(f *osm.Item) ([]*osm.Item, error) {
 	b := around(f.Lat, f.Box.MinLon, f.Box.MinLat, f.Box.MaxLon, f.Box.MaxLat)
-	return w.readPlaces(`WHERE p.lat BETWEEN ? AND ? AND p.lon BETWEEN ? AND ? AND p.id < ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon, osm.FirstID)
+	from, args := b.spots()
+	return w.readPlaces(from+` AND p.id < ?`, append(args, osm.FirstID)...)
 }
 
 func (w *osmWorld) readFeatures(query string, args ...any) ([]*osm.Item, error) {
@@ -429,7 +425,7 @@ func (w *osmWorld) place(id int64) (*osm.Item, error) {
 	if it := w.places[id]; it != nil {
 		return it, nil
 	}
-	got, err := w.readPlaces(`WHERE p.id=?`, id)
+	got, err := w.readPlaces(`places p WHERE p.id=?`, id)
 	if err != nil || len(got) == 0 {
 		return nil, err
 	}
