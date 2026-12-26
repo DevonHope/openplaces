@@ -36,8 +36,24 @@ var Queries = strings.Split(strings.TrimSpace(queryList), "\n")
 var scoutList string
 
 // Scouts are broad searches that come first in every tile of a region. In a village they find
-// nearly everything; how much they find says how many of the Queries a tile is worth.
+// about half of everything; how much they find says how closely a tile is worth looking at.
 var Scouts = strings.Split(strings.TrimSpace(scoutList), "\n")
+
+//go:embed towns.txt
+var townList string
+
+// closer are the searches of a region after the Scouts: first those that found most of what was
+// left in three small towns searched in full, then the other Queries. (The Scouts alone found
+// half of everything there, with the next 12 two thirds.)
+var closer = func() []string {
+	out := strings.Split(strings.TrimSpace(townList), "\n")
+	for _, q := range Queries {
+		if !slices.Contains(out, q) && !slices.Contains(Scouts, q) {
+			out = append(out, q)
+		}
+	}
+	return out
+}()
 
 const (
 	fresh          = 30 * 24 * time.Hour // searched areas count as known this long
@@ -218,7 +234,7 @@ func (c *Collector) search(ctx context.Context, tasks []store.Task, hurry bool) 
 	}
 	split := make([]bool, len(tasks))
 	for i, t := range tasks {
-		split[i] = total[i] >= fullAnswer && here[i] >= busyTile && t.Z < maxZoom && !slices.Contains(Scouts, t.Query)
+		split[i] = total[i] >= fullAnswer && here[i] >= busyTile && t.Z < maxZoom && slices.Contains(Queries, t.Query) // not for the broad ones
 		if err := c.st.SetCovered(ctx, t, split[i]); err != nil {
 			return nil, c.failed(err)
 		}
@@ -508,17 +524,17 @@ func queueTiles(ctx context.Context, st *store.Store, r store.Region, tiles []st
 	return st.AddRegion(ctx, r, tasks)
 }
 
-// worth is how many of the Queries a tile with n known places gets.
+// worth is how many of the closer searches a tile with n known places gets.
 func worth(n int) int {
 	switch {
 	case n < 5:
 		return 0
-	case n < 25:
-		return 36
-	case n < 80:
-		return 84
+	case n < 20:
+		return 24
+	case n < 60:
+		return 72
 	}
-	return len(Queries)
+	return len(closer)
 }
 
 // grow adds the searches a tile is worth by what is known of it now. They are added in groups, so that the most
@@ -528,7 +544,7 @@ func (c *Collector) grow(ctx context.Context, r *store.Region, t store.Tile) err
 	if err != nil {
 		return err
 	}
-	return c.st.GrowRegion(ctx, r.ID, t, Queries[:worth(n)], perRun)
+	return c.st.GrowRegion(ctx, r.ID, t, closer[:worth(n)], perRun)
 }
 
 func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {

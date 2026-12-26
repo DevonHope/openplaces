@@ -423,7 +423,7 @@ func TestScoutsDecideHowMuchATileIsWorth(t *testing.T) {
 		}
 		want := len(Scouts) + worth(3)
 		if busy {
-			want = len(Scouts) + len(Queries) // more after every round
+			want = len(Scouts) + len(closer) // more after every round
 		}
 		if r.Status != "done" || r.SearchesDone != want {
 			t.Errorf("busy %v: %s after %d searches, want %d", busy, r.Status, r.SearchesDone, want)

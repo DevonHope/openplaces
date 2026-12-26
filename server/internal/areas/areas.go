@@ -162,7 +162,7 @@ func (s *Service) read(b []byte) ([]Area, error) {
 		return nil, err
 	}
 	out := []Area{}
-	seen := map[string]int{}
+	seen, outlined := map[string]int{}, map[string]bool{}
 	for _, f := range in.Features {
 		p := f.Properties
 		k, ok := kinds[p.Value]
@@ -170,17 +170,19 @@ func (s *Service) read(b []byte) ([]Area, error) {
 		if !ok || p.Name == "" || math.Abs(lat) > 85 || math.Abs(lon) > 180 {
 			continue
 		}
-		a := Area{ID: p.OSMType + strconv.FormatInt(p.OSMID, 10), Name: p.Name, Kind: k.kind, Lat: lat, Lon: lon}
+		name := plain(p.Name)
+		a := Area{ID: p.OSMType + strconv.FormatInt(p.OSMID, 10), Name: name, Kind: k.kind, Lat: lat, Lon: lon}
 		var in []string
 		for _, v := range []string{p.County, p.State, p.Country} {
-			if v != "" && v != p.Name && (len(in) == 0 || in[len(in)-1] != v) {
+			if v != "" && plain(v) != name && (len(in) == 0 || in[len(in)-1] != v) {
 				in = append(in, v)
 			}
 		}
 		a.In = strings.Join(in, ", ")
+		drawn := false // its outline is known
 		switch e := p.Extent; {
 		case len(e) == 4 && e[0] < e[2] && e[3] < e[1]:
-			a.BBox = [4]float64{e[0], e[3], e[2], e[1]}
+			a.BBox, drawn = [4]float64{e[0], e[3], e[2], e[1]}, true
 		case k.km > 0:
 			dLat := k.km / 2 / 111.2
 			dLon := dLat / math.Cos(lat*math.Pi/180)
@@ -188,20 +190,42 @@ func (s *Service) read(b []byte) ([]Area, error) {
 		default:
 			continue // a region is nothing without its outline
 		}
-		w, h := size(a.BBox)
-		a.Km, a.TooLarge = [2]float64{math.Round(w*10) / 10, math.Round(h*10) / 10}, max(w, h) > s.max
-		// A town and the municipality around it often share a name: the town says it.
-		same := strings.ToLower(p.Name) + "|" + p.State + "|" + p.Country
-		if i, ok := seen[same]; ok && store.DistanceKm(out[i].Lat, out[i].Lon, lat, lon) < 60 && (a.Kind == "region") != (out[i].Kind == "region") && !out[i].TooLarge {
-			if out[i].Kind == "region" {
-				out[i] = a
+		// A town and the municipality around it often share a name, and may be there as a point and
+		// as an area: once is enough, with the town's kind and the best outline there is.
+		same := strings.ToLower(name) + "|" + p.State + "|" + p.Country
+		if i, ok := seen[same]; ok && store.DistanceKm(out[i].Lat, out[i].Lon, lat, lon) < 60 {
+			o := &out[i]
+			if w, _ := size(a.BBox); drawn && !outlined[same] && w <= s.max {
+				o.BBox, outlined[same] = a.BBox, true
+			}
+			if o.Kind == "region" && a.Kind != "region" {
+				o.Kind, o.In = a.Kind, a.In
+				if drawn {
+					o.BBox = a.BBox
+				}
 			}
 			continue
 		}
-		seen[same] = len(out)
+		seen[same], outlined[same] = len(out), drawn
 		out = append(out, a)
 	}
+	for i := range out {
+		a := &out[i]
+		w, h := size(a.BBox)
+		a.Km, a.TooLarge = [2]float64{math.Round(w*10) / 10, math.Round(h*10) / 10}, max(w, h) > s.max
+		for k, v := range a.BBox {
+			a.BBox[k] = math.Round(v*1e5) / 1e5
+		}
+	}
 	return out[:min(len(out), most)], nil
+}
+
+// plain is a name without what is only there to tell two areas apart: "Springfield (city)".
+func plain(name string) string {
+	if i := strings.Index(name, " ("); i > 0 && strings.HasSuffix(name, ")") {
+		return name[:i]
+	}
+	return name
 }
 
 func size(b [4]float64) (w, h float64) {

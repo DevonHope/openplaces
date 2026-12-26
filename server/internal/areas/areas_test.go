@@ -8,7 +8,7 @@ import (
 )
 
 const sample = `{"features":[
- {"geometry":{"coordinates":[-0.12,51.5]},"properties":{"osm_type":"R","osm_id":7,"osm_value":"administrative","name":"Springfield","state":"England","country":"United Kingdom","extent":[-0.3,51.6,0.1,51.4]}},
+ {"geometry":{"coordinates":[-0.12,51.5]},"properties":{"osm_type":"R","osm_id":7,"osm_value":"administrative","name":"Springfield (city)","state":"England","country":"United Kingdom","extent":[-0.3,51.6,0.1,51.4]}},
  {"geometry":{"coordinates":[-0.12,51.5]},"properties":{"osm_type":"N","osm_id":8,"osm_value":"town","name":"Springfield","county":"Exampleshire","state":"England","country":"United Kingdom"}},
  {"geometry":{"coordinates":[-2,53]},"properties":{"osm_type":"R","osm_id":9,"osm_value":"county","name":"Exampleshire","state":"England","country":"United Kingdom","extent":[-4,54,-0.5,52]}},
  {"geometry":{"coordinates":[-2,53]},"properties":{"osm_type":"N","osm_id":10,"osm_value":"county","name":"No outline"}},
@@ -26,9 +26,9 @@ func TestFind(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%v %+v", err, got)
 	}
-	// The town, not the municipality of the same name; without an outline it gets a box of its own.
+	// The town and the municipality of the same name are one: a town, with the outline.
 	town := got[0]
-	if town.ID != "N8" || town.Kind != "town" || town.In != "Exampleshire, England, United Kingdom" || town.TooLarge || town.Km[0] != 6 || town.Km[1] != 6 {
+	if town.Kind != "town" || town.In != "Exampleshire, England, United Kingdom" || town.TooLarge || town.BBox != [4]float64{-0.3, 51.4, 0.1, 51.6} || town.Name != "Springfield" {
 		t.Errorf("town: %+v", town)
 	}
 	if got[1].Kind != "region" || !got[1].TooLarge || got[1].BBox != [4]float64{-4, 52, -0.5, 54} {
