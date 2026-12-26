@@ -179,7 +179,7 @@ province or country, which the server's owner had collected (`openplaces add-tow
 ### `GET /api/v1/sync?after=&limit=`
 
 Every place the server knows, for a copy on the phone that is kept up to date. Answers `application/x-ndjson` (ask
-for gzip: about 80 bytes a place). Start without `after`; `limit` is 1-20000 (default 10000) changes.
+for gzip: about 90 bytes a place). Start without `after`; `limit` is 1-20000 (default 10000) changes.
 
 ```json
 {"id": 17, "n": "Cafe Example", "c": "Cafe", "k": ["Coffee shop"], "y": 51.5, "x": -0.12, "a": "1 High St", "r": 4.5, "v": 120, "p": "$$", "w": 120, "o": 1024000000001, "t": "+44 20 7946 0000", "u": "https://cafe.example.org", "h": [[1, "9 a.m.–5 p.m."]]}
