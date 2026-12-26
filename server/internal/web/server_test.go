@@ -467,6 +467,11 @@ func TestServiceAPI(t *testing.T) {
 	if svc.ServeHTTP(w, r); w.Code != 200 || strings.Contains(w.Body.String(), "{{") || !strings.Contains(w.Body.String(), "http://dashboard.example.org:6221/v1/stats") {
 		t.Errorf("guide: %d", w.Code)
 	}
+	for path, params := range queryParams() {
+		if c, b := get("/v1" + path + "?categry=parks"); c != 400 || !strings.Contains(fmt.Sprint(b["error"]), params[0]) {
+			t.Errorf("a misspelled parameter of %s: %d %v", path, c, b)
+		}
+	}
 	if c, _ := do(svc, "GET", "/v1/openapi.json", "X", ""); c != 200 {
 		t.Errorf("the description needs a key: %d", c)
 	}

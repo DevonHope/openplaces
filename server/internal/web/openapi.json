@@ -3,7 +3,7 @@
  "info": {
   "title": "OpenPlaces for other services",
   "version": "1",
-  "description": "Read-only data about places, regions, addresses and transit, for programs on the same machine. See docs/SERVICES.md."
+  "description": "Read-only data about places, regions, addresses and transit, for programs on the same machine. GET /v1/guide explains it. A parameter that is not listed is refused."
  },
  "servers": [
   {
@@ -574,7 +574,7 @@
   },
   "/directions": {
    "post": {
-    "summary": "A route; the body is described in docs/API.md, Directions",
+    "summary": "A route; the body is described in /v1/guide",
     "responses": {
      "200": {
       "description": "OK",
@@ -751,7 +751,7 @@
   },
   "/transit/stop": {
    "get": {
-    "summary": "A stop with its next departures; parameters as in docs/API.md, Public transit",
+    "summary": "A stop with its next departures",
     "responses": {
      "200": {
       "description": "OK",
@@ -775,12 +775,41 @@
      "429": {
       "$ref": "#/components/responses/Error"
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "feed",
+      "in": "query",
+      "required": true,
+      "description": "The feed id, from /transit/search or /transit",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "stop",
+      "in": "query",
+      "required": true,
+      "description": "The stop id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "Departures, 1-100",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ]
    }
   },
   "/transit/route": {
    "get": {
-    "summary": "A line with its course and vehicles; parameters as in docs/API.md, Public transit",
+    "summary": "A line with its course and vehicles",
     "responses": {
      "200": {
       "description": "OK",
@@ -804,12 +833,32 @@
      "429": {
       "$ref": "#/components/responses/Error"
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "feed",
+      "in": "query",
+      "required": true,
+      "description": "The feed id, from /transit/search or /transit",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "route",
+      "in": "query",
+      "required": true,
+      "description": "The line id",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/transit/trip": {
    "get": {
-    "summary": "One trip with its stops; parameters as in docs/API.md, Public transit",
+    "summary": "One trip with its stops",
     "responses": {
      "200": {
       "description": "OK",
@@ -833,7 +882,45 @@
      "429": {
       "$ref": "#/components/responses/Error"
      }
-    }
+    },
+    "parameters": [
+     {
+      "name": "feed",
+      "in": "query",
+      "required": true,
+      "description": "The feed id, from /transit/search or /transit",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "trip",
+      "in": "query",
+      "required": true,
+      "description": "The trip id",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date",
+      "in": "query",
+      "required": false,
+      "description": "YYYYMMDD, as a departure gave it",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "start",
+      "in": "query",
+      "required": false,
+      "description": "H:MM:SS, as a departure gave it",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ]
    }
   },
   "/transit/tiles/{z}/{x}/{y}": {
@@ -1012,6 +1099,15 @@
        "type": "string",
        "example": "-0.13,51.49,-0.10,51.51"
       }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "The most nodes to return",
+      "schema": {
+       "type": "integer"
+      }
      }
     ]
    }
@@ -1057,7 +1153,7 @@
   },
   "/sync": {
    "get": {
-    "summary": "All places as lines of JSON, and later only what changed; see docs/API.md, sync",
+    "summary": "All places as lines of JSON, and later only what changed; described in /v1/guide",
     "responses": {
      "200": {
       "description": "OK",

@@ -2,11 +2,13 @@ package web
 
 import (
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +33,8 @@ var plainHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,100}(:[0-9]{1,5})?$`)
 func (s *Server) ServiceHandler() http.Handler {
 	mux := http.NewServeMux()
 	const v = "/v1"
-	get := func(path string, h handler) { mux.Handle("GET "+v+path, s.serviceAuth(h)) }
+	known := queryParams()
+	get := func(path string, h handler) { mux.Handle("GET "+v+path, s.serviceAuth(only(known[path], h))) }
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok\n")) })
 	mux.HandleFunc("GET "+v+"/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -71,6 +74,47 @@ func (s *Server) ServiceHandler() http.Handler {
 		jsonError(w, http.StatusNotFound, "no such endpoint; read "+v+"/guide")
 	})
 	return securityHeaders(mux)
+}
+
+// queryParams are the query parameters of every path, as openapi.json lists them.
+func queryParams() map[string][]string {
+	var doc struct {
+		Paths map[string]struct {
+			Get struct {
+				Parameters []struct{ Name, In string }
+			}
+		}
+	}
+	if err := json.Unmarshal(openAPI, &doc); err != nil {
+		panic(err) // built in, and read by a test
+	}
+	out := map[string][]string{}
+	for path, p := range doc.Paths {
+		for _, q := range p.Get.Parameters {
+			if q.In == "query" {
+				out[path] = append(out[path], q.Name)
+			}
+		}
+	}
+	return out
+}
+
+// only refuses parameters that h doesn't know: a misspelled filter would otherwise quietly
+// return everything.
+func only(params []string, h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, user string) {
+		for name := range r.URL.Query() {
+			if !slices.Contains(params, name) {
+				text := "this takes no parameters"
+				if len(params) > 0 {
+					text = "unknown parameter; this takes " + strings.Join(params, ", ")
+				}
+				jsonError(w, http.StatusBadRequest, text)
+				return
+			}
+		}
+		h(w, r, user)
+	}
 }
 
 func (s *Server) serviceAuth(h handler) http.Handler {
