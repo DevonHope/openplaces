@@ -161,3 +161,21 @@ func eval(q *string, text string) bool {
 		}
 	}
 }
+
+func TestFalseFriends(t *testing.T) {
+	for _, c := range []struct {
+		wish, category string
+		want           bool
+	}{
+		{"Banks", "Bank", true}, {"Banks", "Food bank", false}, {"Banks", "Food bank Bank", true}, {"Hospitals", "Animal hospital", false}, {"Hospitals", "General hospital", true},
+		{"Bars", "Eyebrow bar", false}, {"Bars", "Sports bar", true}, {"Fast food", "Snack bar", true}, {"Parks", "Garden center", false}, {"Parks", "Technology park", false},
+		{"Parks", "Community garden", true}, {"Parks", "National park", true}, {"Beaches", "Beach clothing store", false}, {"Hotels", "Hotel supply store", false},
+	} {
+		if got := HasKind(Wish(c.wish), c.category); got != c.want {
+			t.Errorf("%s / %s: %v", c.wish, c.category, got)
+		}
+	}
+	if Wish("coffee shops") == nil || Wish("coffee with a view") != nil {
+		t.Error("a wish with a word like shop")
+	}
+}

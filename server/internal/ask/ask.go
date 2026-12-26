@@ -523,10 +523,24 @@ func KindFit(kinds []string, category string) float64 {
 	return 0.8
 }
 
+// falseFriends are categories that contain the name of a kind and are something else.
+var falseFriends = regexp.MustCompile(` (?:(?:food|blood|sperm|eye|seed) bank|(?:eyebrow|snack|salad|juice|poke|oxygen|dart|hookah|espresso|salsa|dance) bar|bar stool supplier|bar restaurant furniture store|` +
+	`animal hospital|hospital (?:department|equipment and supplies)|garden (?:center|centre|furniture shop|building supplier|machinery supplier)|beer garden|` +
+	`(?:technology|business|industrial|office|mobile home|rv|water|amusement|theme|trailer) park|amusement park ride|park (?:& |and )?ride|` +
+	`beach (?:clothing store|cleaning service|volleyball court|volleyball club)|pond (?:contractor|fish supplier|supply store)|` +
+	`swimming pool (?:contractor|repair service|supply store|store)|playground equipment supplier|hotel (?:supply store|management school)|` +
+	`aquarium shop|bakery equipment|hairdresser supply store|coin operated laundry equipment supplier|electric vehicle charging station contractor|` +
+	`university (?:hospital|library)|faculty of pharmacy|veterinary pharmacy|toy library|(?:law book|shop supermarket furniture|hong kong cafe) store) `)
+
 // HasKind says whether categories really name one of kinds, in whole words. The index can't
 // tell "parking" from "park".
 func HasKind(kinds []string, categories string) bool {
-	c := " " + strings.Join(Words(categories), " ") + " "
+	c := falseFriends.ReplaceAllStringFunc(" "+strings.Join(Words(categories), " ")+" ", func(phrase string) string {
+		if slices.ContainsFunc(kinds, func(k string) bool { return strings.Join(Words(k), " ") == strings.TrimSpace(phrase) }) {
+			return phrase // that is just what is wanted
+		}
+		return " / "
+	})
 	return slices.ContainsFunc(kinds, func(k string) bool { return strings.Contains(c, " "+strings.Join(Words(k), " ")+" ") })
 }
 
@@ -539,10 +553,13 @@ var Wishes = []string{"Restaurants", "Coffee", "Groceries", "Hotels", "Shopping 
 
 // Wish resolves a kind of place as in Wishes or typed; nil if text says anything more.
 func Wish(text string) []string {
-	if kinds, rest := Kinds(Words(text)); len(rest) == 0 {
-		return kinds
+	kinds, rest := Kinds(Words(text))
+	for _, w := range singulars(rest) {
+		if w != "shop" && w != "store" && w != "place" {
+			return nil
+		}
 	}
-	return nil
+	return kinds
 }
 
 // OfKind matches places of any of the kinds that also have every term of rest.

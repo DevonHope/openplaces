@@ -216,6 +216,12 @@ func (s *Server) serviceList(w http.ResponseWriter, r *http.Request, _ string) {
 		serverError(w, err)
 		return
 	}
+	if len(found) == 0 && f.Category != "" && f.After == 0 {
+		if n, err := s.st.OfCategory(r.Context(), f.Category); err == nil && n == 0 {
+			jsonError(w, http.StatusNotFound, "no place here is of this kind; /v1/categories lists the common ones")
+			return
+		}
+	}
 	out["places"], out["after"] = found, nil
 	if found == nil {
 		out["places"] = []store.Place{}

@@ -158,6 +158,12 @@ func (s *Store) List(ctx context.Context, f Filter) ([]Place, error) {
 	return found, err
 }
 
+// OfCategory is about how many places are of a kind.
+func (s *Store) OfCategory(ctx context.Context, name string) (int, error) {
+	_, n, err := s.categories(ctx, name)
+	return n, err
+}
+
 // AllRegions are the regions of everybody, without saying whose they are.
 func (s *Store) AllRegions(ctx context.Context) ([]Region, error) {
 	rs, err := s.regions(ctx, `WHERE user<>? ORDER BY id`, backlogUser)
