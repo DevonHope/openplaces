@@ -135,8 +135,8 @@ class SearchMarkersTest {
         // 6 cafés then 2 hotels (best known first): cafés take 0.30 of turns, hotels 0.12.
         val best = (1..6).map { p(it.toLong(), "Cafe") } + listOf(p(7, "Hotel"), p(8, "Hotel"))
         // a hotel's first turn (1/0.12 = 8.3) comes before the 3rd café (3/0.30 = 10)
-        assertEquals(listOf(1L, 2L, 7L, 3L), PlaceMix.mix(best, 4).map { it.id })
-        assertEquals(listOf(1L, 2L, 7L, 3L, 4L, 5L, 8L), PlaceMix.mix(best, 7).map { it.id })
+        assertEquals(listOf(1L, 2L, 7L, 3L), PlaceMix.mix(best, 4) { it.category }.map { it.id })
+        assertEquals(listOf(1L, 2L, 7L, 3L, 4L, 5L, 8L), PlaceMix.mix(best, 7) { it.category }.map { it.id })
         assertEquals(20, PlaceMix.pool(4))
     }
 }

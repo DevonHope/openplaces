@@ -29,6 +29,11 @@ class SettingsStore(context: Context) {
         remove(K_URL); remove(K_TOKEN); remove(K_LOOKS); remove(OLD_STYLE); remove(K_REFUSED_UPDATE)
     }
 
+    /** "Keep all places on this phone (over Wi-Fi)": on unless switched off. */
+    var keepCopy: Boolean
+        get() = prefs.getBoolean(K_KEEP_COPY, true)
+        set(v) = prefs.edit { putBoolean(K_KEEP_COPY, v) }
+
     /** The server's update this phone can't install (another signer): not offered again. */
     var refusedUpdate: Int
         get() = prefs.getInt(K_REFUSED_UPDATE, 0)
@@ -130,6 +135,7 @@ class SettingsStore(context: Context) {
         const val K_SORT = "places_sort"
         const val K_FOUR_PLUS = "four_plus"
         const val K_REFUSED_UPDATE = "refused_update"
+        const val K_KEEP_COPY = "keep_copy"
         /** Before 0.11: the style alone (now part of [K_LOOKS]) and the base map (now [K_LOOK]). */
         const val OLD_STYLE = "style_url"
         const val OLD_BASE_MAP = "base_map"

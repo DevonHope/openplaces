@@ -1,5 +1,10 @@
 package app.openplaces.ui
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.tan
 import android.content.Context
 import app.openplaces.data.Bbox
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +26,7 @@ import kotlin.coroutines.resumeWithException
 
 class MapDownloadException(message: String) : Exception(message)
 
-/** Map tiles for saved regions, kept by MapLibre's OfflineManager. */
+/** Map tiles of regions saved on the phone, kept by MapLibre's OfflineManager. */
 class MapTiles(context: Context) {
     private val app = context.applicationContext
     private val manager: OfflineManager by lazy {
@@ -82,7 +87,7 @@ class MapTiles(context: Context) {
 
             override fun mapboxTileCountLimitExceeded(limit: Long) {
                 result.completeExceptionally(
-                    MapDownloadException("The map for this region needs more than the phone's limit of $limit map tiles. Remove another saved region or pick a smaller one."),
+                    MapDownloadException("The map for this region needs more than the phone's limit of $limit map tiles. Remove another region's map or pick a smaller one."),
                 )
             }
         })
@@ -143,9 +148,19 @@ class MapTiles(context: Context) {
     companion object {
         const val MAX_ZOOM = 14.0
         /**
-         * Across all saved regions. A 50 km × 50 km region needs roughly 600 (near the equator)
-         * to 1,500+ (far north or south) tiles up to zoom 14, so this leaves room for many.
+         * Across all saved regions. A 150 km × 150 km region needs roughly 5,000 (near the equator)
+         * to 14,000 (far north) tiles up to zoom 14, so this leaves room for several.
          */
         const val TILE_LIMIT = 50_000L
+
+        /** Map tiles (zoom 0 to [MAX_ZOOM]) a region's map needs. */
+        fun tilesFor(b: Bbox): Long {
+            fun x(lon: Double, z: Int) = floor((lon + 180) / 360 * (1 shl z)).toLong().coerceIn(0, (1L shl z) - 1)
+            fun y(lat: Double, z: Int): Long {
+                val r = Math.toRadians(lat.coerceIn(-85.0, 85.0))
+                return floor((1 - ln(tan(r) + 1 / cos(r)) / PI) / 2 * (1 shl z)).toLong().coerceIn(0, (1L shl z) - 1)
+            }
+            return (0..MAX_ZOOM.toInt()).sumOf { z -> (x(b.maxLon, z) - x(b.minLon, z) + 1) * (y(b.minLat, z) - y(b.maxLat, z) + 1) }
+        }
     }
 }

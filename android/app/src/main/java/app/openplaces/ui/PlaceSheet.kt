@@ -107,6 +107,9 @@ fun PlaceDetailsSheet(
     DetailSheet(onDismiss = onDismiss) {
         item { Header(sheet.summary, sheet.place) }
         item { Actions(sheet.summary, sheet.place, onDirections, saved, onSave) }
+        if (sheet.fromCopy) item {
+            Notice("From the copy on this phone: reviews, photos and descriptions need a connection.", NoticeKind.WARN)
+        }
         val place = sheet.place
         when {
             place != null -> details(place)

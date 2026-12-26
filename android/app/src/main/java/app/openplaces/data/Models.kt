@@ -45,6 +45,10 @@ data class ServerConfig(
     val trafficColors: TrafficColorsConfig? = null,
     /** Null when the server knows no street addresses: hide everything about them. */
     val addresses: AddressesConfig? = null,
+    /** Regions can be found by name (`/areas`); missing on older servers. */
+    val areas: AreasConfig? = null,
+    /** A copy of all places for the phone (`/sync`); missing on older servers. */
+    val sync: SyncConfig? = null,
 )
 
 @Serializable
@@ -228,6 +232,8 @@ data class Region(
     val placeCount: Int = 0,
     val createdAt: String? = null,
     val finishedAt: String? = null,
+    /** The towns of a whole province or country: no area to save a map of. */
+    val wide: Boolean = false,
 ) {
     val isDone get() = status == "done"
     fun box(): Bbox? = bbox.takeIf { it.size == 4 }?.let { Bbox(it[0], it[1], it[2], it[3]) }
@@ -360,3 +366,30 @@ data class Upload(
 
 @Serializable
 data class ContributionsChanged(val placeId: Long)
+
+@Serializable
+data class AreasConfig(val credit: String? = null)
+
+@Serializable
+data class SyncConfig(val places: Long = 0)
+
+/** A city, town, village or larger region found by name (`/areas`), to add as a region. */
+@Serializable
+data class Area(
+    val id: String,
+    val name: String,
+    /** city, town, village, suburb, region or province */
+    val kind: String = "",
+    @kotlinx.serialization.SerialName("in") val inside: String? = null,
+    val lat: Double,
+    val lon: Double,
+    /** `[minLon, minLat, maxLon, maxLat]` */
+    val bbox: List<Double>,
+    /** Width and height. */
+    val km: List<Double> = emptyList(),
+    /** Over 150 km wide or high: its towns have to be added one by one. */
+    val tooLarge: Boolean = false,
+)
+
+@Serializable
+data class AreasResponse(val areas: List<Area> = emptyList())

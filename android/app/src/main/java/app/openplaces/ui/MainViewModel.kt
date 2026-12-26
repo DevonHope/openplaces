@@ -13,6 +13,7 @@ import app.openplaces.BuildConfig
 import app.openplaces.data.ApiClient
 import app.openplaces.data.ApiException
 import app.openplaces.data.AppRelease
+import app.openplaces.data.Area
 import app.openplaces.data.AppUpdate
 import app.openplaces.data.Bbox
 import app.openplaces.data.CameraSpot
@@ -28,9 +29,7 @@ import app.openplaces.data.ServerChange
 import app.openplaces.data.ServerSettings
 import app.openplaces.data.ServerUrl
 import app.openplaces.data.SettingsStore
-import app.openplaces.data.AndroidSqlDb
-import app.openplaces.data.OfflineDbHelper
-import app.openplaces.data.OfflineStore
+import app.openplaces.data.OfflineDb
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.Hit
 import app.openplaces.data.SearchHits
@@ -82,6 +81,12 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import coil.imageLoader
+import app.openplaces.sync.PlaceSyncWork
+import app.openplaces.data.PlaceSync
+import app.openplaces.data.SyncProgress
+import app.openplaces.data.SyncStatus
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeout
 import java.io.File
 
 /** Used until a server is connected (and when its config names no style). */
@@ -115,6 +120,8 @@ data class PlaceSheet(
     val summary: PlaceSummary,
     val place: Place? = null,
     val error: String? = null,
+    /** From the phone's copy (the server can't be reached): no reviews, photos or description. */
+    val fromCopy: Boolean = false,
 ) {
     val loading get() = place == null && error == null
 }
@@ -153,14 +160,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var api: ApiClient?
         get() = client.value
         set(value) { client.value = value }
-    private val dbHelper = OfflineDbHelper(app)
+    private val offlineDb = OfflineDb.get(app)
     // Opened on first use, which is always off the main thread (opening may migrate it).
-    private val offlineStore = lazy { OfflineStore(AndroidSqlDb(dbHelper.writableDatabase)) }
-    private val offline by offlineStore
+    private val copyRef = lazy { offlineDb.copy }
+    private val offline by copyRef
 
-    /** Saved regions exist on this phone, so the app can work without the server. */
+    /** The copy of places or saved maps exist on this phone, so the app can work without the server. */
     var hasOfflineData by mutableStateOf(false); private set
-    /** The last call fell back to the phone's saved regions because the server was unreachable. */
+    /** The last call fell back to the phone's copy because the server was unreachable. */
     var offlineMode by mutableStateOf(false); private set
 
     /** Who this app is to the server for shared bikes: new for every start (docs/API.md). */
@@ -173,10 +180,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         api = { api },
         hub = events,
-        storeRef = offlineStore,
+        storeRef = copyRef,
         tiles = MapTiles(app),
         styleUrl = { chosenStyleUrl },
-        databaseBytes = { dbHelper.sizeBytes(app) },
+        unmetered = { !PlaceSyncWork.metered(app) },
         onMessage = { messages.trySend(it) },
         onUnauthorized = { connection = Connection.Unauthorized },
         onSavedChanged = { viewModelScope.launch { refreshOfflineFlag() } },
@@ -471,12 +478,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             placesRequest.debounce { it.delayMs }.collectLatest { loadPlaces(it) }
         }
+        // A sync that ended (done or stopped) changes what the phone can answer offline.
+        viewModelScope.launch {
+            var wasRunning = false
+            SyncProgress.status.collect { st ->
+                if (wasRunning && !st.running) { refreshOfflineFlag(); refreshPlacesOnPhone() }
+                wasRunning = st.running
+            }
+        }
         connect(store.server())
         viewModelScope.launch {
             // Signed out (or never connected): nothing saved may stay, even after a sign-out that was cut short.
             if (store.server() == null) {
                 uploads.clear()
                 regions.clearAll()
+                withContext(Dispatchers.IO) { offline.clearCopy() }
             } else {
                 withContext(Dispatchers.IO) { uploads.removeLeftovers() }
                 regions.cleanUpInterrupted()
@@ -486,15 +502,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun refreshOfflineFlag() {
-        hasOfflineData = withContext(Dispatchers.IO) { offline.hasData() }
-        savedStyles = withContext(Dispatchers.IO) { offline.savedRegions().map { it.styleUrl } }
+        val maps = withContext(Dispatchers.IO) { offline.savedRegions() }
+        hasOfflineData = maps.isNotEmpty() || withContext(Dispatchers.IO) { offline.count() } > 0
+        savedStyles = maps.map { it.styleUrl }
         if (!hasOfflineData) offlineMode = false
     }
 
-    /** Runs [remote]; when the server can't be reached (not an HTTP error) and regions are saved, [local] answers instead. */
-    private suspend fun <T> remoteOrSaved(remote: suspend () -> T, local: () -> T): T {
+    /**
+     * Runs [remote]; when the server can't be reached (not an HTTP error), or takes longer than
+     * [patienceMs], and the phone has a copy, [local] answers instead.
+     */
+    private suspend fun <T> remoteOrSaved(remote: suspend () -> T, local: () -> T, patienceMs: Long? = null): T {
         return try {
-            remote().also { offlineMode = false }
+            (if (patienceMs != null && hasOfflineData) withTimeout(patienceMs) { remote() } else remote()).also { offlineMode = false }
+        } catch (e: TimeoutCancellationException) {
+            // Slow, not gone: the copy answers this time, without the offline banner.
+            withContext(Dispatchers.IO) { local() }
         } catch (e: ApiException.Offline) {
             if (!hasOfflineData) throw e
             withContext(Dispatchers.IO) { local() }.also { offlineMode = true }
@@ -539,6 +562,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     cameraChannel.send(CameraCommand.JumpTo(config.defaultCenter.lat, config.defaultCenter.lon, config.defaultZoom ?: 12.0))
                 }
                 offerUpdate(config.app)
+                // Opened and connected: the copy of all places catches up, if the connection allows.
+                if (config.sync != null) PlaceSyncWork.startIfUnmetered(getApplication())
                 lists.load()
                 loadCategories(client)
                 reloadPlaces()
@@ -547,7 +572,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: ApiException) {
                 if (client !== api) return@launch
                 connection = connectionFor(e)
-                // At start this can come before the saved regions were counted: count them now.
+                // At start this can come before the copy was counted: count it now.
                 if (e is ApiException.Offline) refreshOfflineFlag()
                 if (e is ApiException.Offline && hasOfflineData) {
                     offlineMode = true
@@ -649,6 +674,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val result: PlacesResponse = remoteOrSaved(
                 { AreaMerge.merge(boxes.map { client.inBbox(it, req.category) }) },
                 { AreaMerge.merge(boxes.map { offline.inBbox(it, req.category) }) },
+                patienceMs = PLACES_PATIENCE_MS,
             )
             places = PlaceMarkers.dropReplaced(result.places)
             truncated = result.truncated
@@ -1024,7 +1050,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val place = remoteOrSaved({ client.place(summary.id) }, { offline.place(summary.id) })
                 if (sheet?.summary?.id != summary.id) return@launch
                 if (place == null) {
-                    sheet = PlaceSheet(summary, error = "This place is not saved on this phone.")
+                    sheet = PlaceSheet(summary, error = "This place isn't in the copy on this phone yet.")
                 } else if (place.id != summary.id) {
                     // An OpenStreetMap-only place turned out to be a listed one: keep the new id.
                     val renamed = place.summary()
@@ -1032,7 +1058,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sheet = PlaceSheet(renamed, place)
                     loadContributions(renamed.id)
                 } else {
-                    sheet = PlaceSheet(summary, place)
+                    sheet = PlaceSheet(summary, place, fromCopy = offlineMode)
                 }
             } catch (e: ApiException) {
                 if (e is ApiException.Unauthorized) connection = Connection.Unauthorized
@@ -1185,7 +1211,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         clearSearch()
         connect(s)
-        if (change.forgetsRegions) viewModelScope.launch { regions.clearAll() }
+        if (change.forgetsRegions) {
+            viewModelScope.launch { regions.clearAll() }
+            dropCopy()
+        }
     }
 
     /** Settings → Test connection: calls /me with what is in the form, saved or not. */
@@ -1223,10 +1252,89 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         getApplication<Application>().imageLoader.let { it.memoryCache?.clear(); it.diskCache?.clear() }
         viewModelScope.launch { regions.clearAll() }
         store.clearServer()
+        // After the settings: a sync still writing sees it is no longer wanted.
+        dropCopy()
         store.camera = null
         testResult = null
         clearSearch()
         connect(null)
+    }
+
+    // ---- regions by name
+
+    /** The server finds cities, towns and regions by name (`areas` in /config). */
+    val areasOffered: Boolean get() = lastConfig?.areas != null
+    val areasCredit: String? get() = lastConfig?.areas?.credit
+    val connectionOffline: Boolean get() = connection is Connection.Offline
+
+    suspend fun findAreas(q: String, near: LatLon?): List<Area> =
+        (api ?: throw ApiException.Offline(java.io.IOException("no server"))).areas(q, near)
+
+    // ---- the copy of all places
+
+    data class PlacesOnPhone(val count: Long, val bytes: Long, val syncedAt: String?)
+
+    /** For Settings: what the copy holds (null until read). */
+    var placesOnPhone by mutableStateOf<PlacesOnPhone?>(null); private set
+    var keepCopy by mutableStateOf(store.keepCopy); private set
+    val syncStatus = SyncProgress.status
+
+    /** The server offers a copy of its places (`sync` in /config). */
+    val copyOffered: Boolean get() = lastConfig?.sync != null
+    val serverPlaces: Long? get() = lastConfig?.sync?.places
+
+    fun refreshPlacesOnPhone() {
+        viewModelScope.launch {
+            placesOnPhone = withContext(Dispatchers.IO) { PlacesOnPhone(offline.count(), offlineDb.sizeBytes(), offline.syncedAt()) }
+        }
+    }
+
+    fun changeKeepCopy(on: Boolean) {
+        store.keepCopy = on
+        keepCopy = on
+        val app = getApplication<Application>()
+        if (on) PlaceSyncWork.startIfUnmetered(app) else PlaceSyncWork.cancel(app)
+    }
+
+    fun copyOnMeteredConnection(): Boolean = PlaceSyncWork.metered(getApplication())
+
+    /** Roughly what an update brings over the network: what isn't on the phone yet, at least 1 %. */
+    fun copyEstimateBytes(): Long {
+        val all = serverPlaces ?: 0
+        val have = placesOnPhone?.count ?: 0
+        return maxOf(all - have, all / 100) * PlaceSync.BYTES_PER_PLACE
+    }
+
+    fun updateCopyNow() = PlaceSyncWork.startNow(getApplication())
+
+    /** "Delete from this phone": the copy goes, and isn't kept again until the switch is on. */
+    fun deleteCopy() {
+        changeKeepCopy(false)
+        dropCopy()
+    }
+
+    private fun dropCopy() {
+        PlaceSyncWork.cancel(getApplication())
+        SyncProgress.set(SyncStatus())
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { offline.clearCopy() }
+            refreshOfflineFlag()
+            refreshPlacesOnPhone()
+        }
+    }
+
+    /**
+     * While the app is in front: the copy starts when the connection isn't metered, now or when
+     * Wi-Fi arrives (Android announces it; nothing is asked on a timer), and done regions save
+     * their maps.
+     */
+    suspend fun whileInFront() {
+        val app = getApplication<Application>()
+        PlaceSyncWork.unmeteredChanges(app).collect { unmetered ->
+            if (!unmetered) return@collect
+            if (copyOffered) PlaceSyncWork.startIfUnmetered(app)
+            regions.saveDue()
+        }
     }
 
     // ---- app update
@@ -1323,6 +1431,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         const val CAMERA_DEBOUNCE_MS = 400L
         const val EVENT_DEBOUNCE_MS = 300L
         const val UPDATE_CHECK_MS = 15 * 60_000L
+        /** The map waits this long for the server before the phone's copy answers. */
+        const val PLACES_PATIENCE_MS = 4_000L
 
         fun userMessage(e: ApiException): String = when (e) {
             is ApiException.Unauthorized -> "This phone's token was revoked or is not valid."

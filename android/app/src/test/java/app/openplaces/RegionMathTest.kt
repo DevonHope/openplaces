@@ -28,19 +28,6 @@ class RegionMathTest {
         assertEquals(RegionMath.distanceKm(0.0, 10.0, 0.0, 10.2), acrossEquator.widthKm, 1e-9)
     }
 
-    @Test fun fiftyKilometreLimit() {
-        // 0.4° of latitude ≈ 44.5 km; 0.7° of longitude at 51.5° N ≈ 48.4 km
-        assertTrue(RegionMath.size(Bbox(-0.5, 51.3, 0.2, 51.7)).fitsLimit)
-        // 0.5° of latitude ≈ 55.6 km: too tall
-        assertFalse(RegionMath.size(Bbox(-0.2, 51.3, 0.2, 51.8)).fitsLimit)
-        // 0.45° of longitude at the equator ≈ 50.04 km: too wide
-        assertFalse(RegionMath.size(Bbox(10.0, 0.0, 10.45, 0.1)).fitsLimit)
-        // the app keeps a small margin under 50 km
-        assertFalse(RegionMath.SizeKm(49.9, 10.0).fitsLimit)
-        assertTrue(RegionMath.SizeKm(49.7, 49.7).fitsLimit)
-        assertFalse(RegionMath.SizeKm(0.0, 10.0).fitsLimit)
-    }
-
     @Test fun mergeLiveFirstThenStored() {
         fun p(id: Long) = PlaceSummary(id, "P$id", null, 0.0, 0.0)
         val merged = SearchMerge.merge(live = listOf(p(5), p(2), p(5), p(9)), stored = listOf(p(1), p(2), p(3)))

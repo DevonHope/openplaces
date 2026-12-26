@@ -103,28 +103,14 @@ class RegionsApiTest {
     }
 
     @Test fun regionErrors() {
-        server.enqueue(json("""{"error":"a side is over 50 km"}""", 400))
-        assertEquals("a side is over 50 km", expect<ApiException.BadRequest> { api.createRegion("x", Bbox(0.0, 0.0, 1.0, 1.0), false) }.message)
+        server.enqueue(json("""{"error":"a side is over 150 km"}""", 400))
+        assertEquals("a side is over 150 km", expect<ApiException.BadRequest> { api.createRegion("x", Bbox(0.0, 0.0, 1.0, 1.0), false) }.message)
         server.enqueue(json("""{"error":"10 unfinished regions"}""", 409))
         expect<ApiException.Conflict> { api.createRegion("x", Bbox(0.0, 0.0, 0.1, 0.1), false) }
         server.enqueue(json("""{"error":"no collector"}""", 503))
         expect<ApiException.Unavailable> { api.createRegion("x", Bbox(0.0, 0.0, 0.1, 0.1), false) }
     }
 
-    @Test fun regionPlacesStreamLineByLineEvenGzipped() = runBlocking {
-        val lines = (1..2500).joinToString("\n") { i ->
-            ApiJson.encodeToString(Place.serializer(), Place(id = i.toLong(), name = "Place $i", lat = 51.5, lon = -0.12))
-        } + "\n"
-        val gz = Buffer()
-        GzipSink(gz).buffer().use { it.writeUtf8(lines) }
-        server.enqueue(MockResponse().setBody(gz).setHeader("Content-Encoding", "gzip").setHeader("Content-Type", "application/x-ndjson"))
-
-        val count = api.regionPlaces(3) { seq -> seq.count { it.isNotBlank() } }
-        assertEquals(2500, count)
-        val req = server.takeRequest()
-        assertEquals("/api/v1/regions/3/places", req.path)
-        assertEquals("gzip", req.getHeader("Accept-Encoding"))
-    }
 
     // ---- events
 

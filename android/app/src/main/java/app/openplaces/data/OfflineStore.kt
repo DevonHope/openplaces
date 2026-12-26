@@ -1,13 +1,16 @@
 package app.openplaces.data
 
-import kotlinx.serialization.SerializationException
 import java.text.Normalizer
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * The few SQLite operations the offline store needs. On the phone this wraps
- * android.database.sqlite; the unit tests run the same SQL on desktop SQLite through JDBC.
- * Query arguments are bound as text, as Android's rawQuery does.
+ * The few SQLite operations the copy needs. On the phone this wraps android.database.sqlite;
+ * the unit tests run the same SQL on desktop SQLite through JDBC. Query arguments are bound as
+ * text, as Android's rawQuery does, so numbers in queries are written into the SQL instead.
  */
 interface SqlDb {
     fun execute(sql: String, vararg args: Any?)
@@ -21,267 +24,454 @@ interface SqlRow {
     fun double(i: Int): Double?
 }
 
-/** A region saved on the phone. */
+/** A region whose map is saved on the phone (MapLibre's offline tiles). */
 data class SavedRegion(
     val id: Long,
     val name: String,
     val bbox: Bbox,
-    val placeCount: Int,
     val savedAt: String,
-    /** MapLibre's offline region holding the map tiles, if any. */
+    /** MapLibre's offline region holding the map tiles. */
     val mapRegionId: Long?,
     val mapBytes: Long,
-    /** The server's `finishedAt` when this copy was taken (null: saved before it finished). */
+    /** The server's `finishedAt` when the map was saved. */
     val serverFinishedAt: String?,
-    /** The map style the tiles were saved with (null: saved by app 0.2, before this was kept). */
+    /** The map style the tiles were saved with. */
     val styleUrl: String? = null,
 )
 
-object OfflineSchema {
-    const val VERSION = 3
+/**
+ * Where a place sits, as one number: the cell of a grid of 1/64° (about 1.7 km) in Z order,
+ * then 21 bits that tell places of one cell apart. A cell at any coarser level is one
+ * contiguous range of keys, so an area is a few ranges of the table's own key.
+ */
+object Grid {
+    const val PER_DEGREE = 64
+    const val LOW = 21
+    private const val MASK = (1L shl LOW) - 1
 
-    private const val PLACE_COLUMNS = """
-        id INTEGER NOT NULL, name TEXT NOT NULL, category TEXT, lat REAL NOT NULL, lon REAL NOT NULL,
-        address TEXT, rating REAL, review_count INTEGER NOT NULL DEFAULT 0, price_range TEXT,
-        thumbnail TEXT, search_text TEXT NOT NULL, json TEXT NOT NULL,
-        prominence INTEGER NOT NULL DEFAULT 0, osm_place_id INTEGER"""
+    fun xi(lon: Double) = floor((lon + 180) * PER_DEGREE).toInt().coerceIn(0, 360 * PER_DEGREE - 1)
+    fun yi(lat: Double) = floor((lat + 90) * PER_DEGREE).toInt().coerceIn(0, 180 * PER_DEGREE - 1)
+
+    fun morton(x: Int, y: Int): Long {
+        var m = 0L
+        for (b in 0 until 15) {
+            m = m or (((x shr b) and 1).toLong() shl (2 * b)) or (((y shr b) and 1).toLong() shl (2 * b + 1))
+        }
+        return m
+    }
+
+    /** The first key a place at [lat], [lon] with id [id] tries. */
+    fun key(lat: Double, lon: Double, id: Long): Long = (morton(xi(lon), yi(lat)) shl LOW) or (id and MASK)
+
+    /** The next key to try in the same cell when [key] is taken. */
+    fun next(key: Long): Long = (key and MASK.inv()) or ((key + 1) and MASK)
+
+    /** The middle of the cell a key is in: (lat, lon), to 1/128°. */
+    fun middle(key: Long): Pair<Double, Double> {
+        val m = key shr LOW
+        var x = 0; var y = 0
+        for (b in 0 until 15) {
+            x = x or (((m shr (2 * b)) and 1).toInt() shl b)
+            y = y or (((m shr (2 * b + 1)) and 1).toInt() shl b)
+        }
+        return ((y + 0.5) / PER_DEGREE - 90) to ((x + 0.5) / PER_DEGREE - 180)
+    }
+
+    /** Places are counted by cells of 1/4°: row × 1440 + column. */
+    const val COUNT_COLUMNS = 1440
+
+    /** The 1/4° cell a key is in. */
+    fun countCell(key: Long): Long {
+        val m = key shr LOW
+        var x = 0; var y = 0
+        for (b in 0 until 15) {
+            x = x or (((m shr (2 * b)) and 1).toInt() shl b)
+            y = y or (((m shr (2 * b + 1)) and 1).toInt() shl b)
+        }
+        return (y / 16).toLong() * COUNT_COLUMNS + x / 16
+    }
+
+    /** The key ranges of the cells (as coarse as needed to stay within [maxCells]) that cover [b]. */
+    fun ranges(b: Bbox, maxCells: Int): List<LongRange> {
+        val x0 = xi(b.minLon); val x1 = xi(b.maxLon); val y0 = yi(b.minLat); val y1 = yi(b.maxLat)
+        var s = 0
+        while (s < 15 && ((x1 shr s) - (x0 shr s) + 1).toLong() * ((y1 shr s) - (y0 shr s) + 1) > maxCells) s++
+        val cells = ArrayList<Long>()
+        for (cx in (x0 shr s)..(x1 shr s)) for (cy in (y0 shr s)..(y1 shr s)) cells += morton(cx, cy)
+        cells.sort()
+        val out = ArrayList<LongRange>()
+        var lo = -1L; var hi = -1L
+        for (c in cells) {
+            if (lo >= 0 && c == hi + 1) { hi = c; continue }
+            if (lo >= 0) out += span(lo, hi, s)
+            lo = c; hi = c
+        }
+        if (lo >= 0) out += span(lo, hi, s)
+        return out
+    }
+
+    private fun span(lo: Long, hi: Long, s: Int) = (lo shl (2 * s) shl LOW)..(((hi + 1) shl (2 * s) shl LOW) - 1)
+}
+
+/** One line of `/sync` (docs/API.md): a place, `gone`, or the last line with `after`. */
+@kotlinx.serialization.Serializable
+data class SyncLine(
+    val id: Long? = null,
+    val n: String? = null,
+    val c: String? = null,
+    val k: List<String> = emptyList(),
+    val y: Double? = null,
+    val x: Double? = null,
+    val a: String? = null,
+    val r: Double? = null,
+    val v: Int = 0,
+    val p: String? = null,
+    val w: Long = 0,
+    val o: Long? = null,
+    val t: String? = null,
+    val u: String? = null,
+    val h: List<kotlinx.serialization.json.JsonArray> = emptyList(),
+    val gone: Boolean = false,
+    val after: String? = null,
+    val more: Boolean = false,
+)
+
+object CopySchema {
+    const val VERSION = 4
 
     val statements = listOf(
-        "CREATE TABLE IF NOT EXISTS places($PLACE_COLUMNS, PRIMARY KEY(id))",
-        "CREATE INDEX IF NOT EXISTS places_lat_lon ON places(lat, lon)",
-        "CREATE INDEX IF NOT EXISTS places_prominence ON places(prominence)",
-        "CREATE INDEX IF NOT EXISTS places_osm_place_id ON places(osm_place_id)",
-        "CREATE TABLE IF NOT EXISTS place_categories(place_id INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(place_id, name))",
-        "CREATE INDEX IF NOT EXISTS place_categories_name ON place_categories(name)",
-        "CREATE TABLE IF NOT EXISTS region_places(region_id INTEGER NOT NULL, place_id INTEGER NOT NULL, PRIMARY KEY(region_id, place_id))",
-        "CREATE INDEX IF NOT EXISTS region_places_place ON region_places(place_id)",
+        // k: Grid key. y, x: microdegrees. w: prominence. ki: main kind. c: all kinds, the main one
+        // first, separated by "|". r: rating × 10. h: opening hours as the server's JSON.
+        """CREATE TABLE IF NOT EXISTS places(k INTEGER PRIMARY KEY, id INTEGER NOT NULL UNIQUE,
+            y INTEGER NOT NULL, x INTEGER NOT NULL, w INTEGER NOT NULL, ki INTEGER,
+            n TEXT NOT NULL, c TEXT, a TEXT, r INTEGER, v INTEGER, p TEXT, o INTEGER, t TEXT, u TEXT, h TEXT)""",
+        // Best known first in any area, without reading the table (both cover what they filter on).
+        "CREATE INDEX IF NOT EXISTS places_w ON places(w, y, x, ki)",
+        "CREATE INDEX IF NOT EXISTS places_kw ON places(ki, w, y, x)",
+        // Names, kinds and addresses; read from places (external content), so stored once.
+        "CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts4(content=\"places\", n, c, a, tokenize=unicode61)",
+        // Merges its pieces a little on every write, so it stays quick without a long optimize.
+        "INSERT INTO words(words) VALUES ('automerge=8')",
+        "CREATE TABLE IF NOT EXISTS kinds(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, n INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE IF NOT EXISTS cells(cell INTEGER PRIMARY KEY, n INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS sync(one INTEGER PRIMARY KEY CHECK (one = 1), server TEXT, after TEXT, synced_at TEXT)",
         """CREATE TABLE IF NOT EXISTS regions(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
             min_lon REAL NOT NULL, min_lat REAL NOT NULL, max_lon REAL NOT NULL, max_lat REAL NOT NULL,
-            place_count INTEGER NOT NULL, saved_at TEXT NOT NULL, map_region_id INTEGER, map_bytes INTEGER NOT NULL DEFAULT 0,
+            saved_at TEXT NOT NULL, map_region_id INTEGER, map_bytes INTEGER NOT NULL DEFAULT 0,
             server_finished_at TEXT, style_url TEXT)""",
-        // A save is written here first, then swapped in by one transaction (commit), so an
-        // interrupted save never leaves a half-replaced copy.
-        "CREATE TABLE IF NOT EXISTS staging_places(region_id INTEGER NOT NULL, $PLACE_COLUMNS, PRIMARY KEY(region_id, id))",
-        "CREATE TABLE IF NOT EXISTS staging_categories(region_id INTEGER NOT NULL, place_id INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY(region_id, place_id, name))",
     )
 
-    /** Brings a database made by an older app version up to [VERSION]. */
+    /**
+     * From an older app: the places saved by region go (the copy brings them back); the saved
+     * maps stay.
+     */
     fun upgrade(from: Int): List<String> = buildList {
         if (from < 2) add("ALTER TABLE regions ADD COLUMN style_url TEXT")
-        if (from < 3) {
-            for (t in listOf("places", "staging_places")) {
-                add("ALTER TABLE $t ADD COLUMN prominence INTEGER NOT NULL DEFAULT 0")
-                add("ALTER TABLE $t ADD COLUMN osm_place_id INTEGER")
-            }
-            // Until the region is updated, rank as before.
-            add("UPDATE places SET prominence = review_count")
+        if (from < 4) {
+            for (t in listOf("places", "place_categories", "region_places", "staging_places", "staging_categories")) add("DROP TABLE IF EXISTS $t")
+            add("ALTER TABLE regions RENAME TO old_regions")
+            addAll(statements)
+            add(
+                """INSERT INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, saved_at, map_region_id, map_bytes, server_finished_at, style_url)
+                   SELECT id, name, min_lon, min_lat, max_lon, max_lat, saved_at, map_region_id, map_bytes, server_finished_at, style_url FROM old_regions""",
+            )
+            add("DROP TABLE old_regions")
         }
     }
 }
 
 /**
- * Places of saved regions, for when the server can't be reached. A place belongs to every
- * saved region that covers it and is deleted only when none does.
+ * The phone's copy of every place the server knows (`/sync`), and the regions whose maps are
+ * saved. Answers the map, search, details and kinds when the server can't be reached. Built
+ * for millions of places: an area is read through the Grid key or the prominence index,
+ * whichever reads less; words go through full-text search.
  */
-class OfflineStore(private val db: SqlDb) {
-    private val cols = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail, search_text, json, prominence, osm_place_id"
+class PlaceCopy(private val db: SqlDb) {
+    /** Places per 1/4° cell, for choosing how to read an area. Replaced whole after each change. */
+    @Volatile private var counts: Map<Long, Int>? = null
+    @Volatile private var kindIds: Map<String, Long>? = null
 
-    /** Drops what an interrupted save left behind. Call at start-up. */
-    fun discardUnfinishedSaves() = db.transaction {
-        db.execute("DELETE FROM staging_places")
-        db.execute("DELETE FROM staging_categories")
-    }
+    // ---- the copy
 
-    fun discardStaging(regionId: Long) = db.transaction {
-        db.execute("DELETE FROM staging_places WHERE region_id = ?", regionId)
-        db.execute("DELETE FROM staging_categories WHERE region_id = ?", regionId)
+    fun syncState(): Pair<String?, String?> =
+        db.query("SELECT server, after FROM sync WHERE one = 1") { it.string(0) to it.string(1) }.firstOrNull() ?: (null to null)
+
+    fun syncedAt(): String? = db.query("SELECT synced_at FROM sync WHERE one = 1") { it.string(0) }.firstOrNull()
+
+    /** How many places the copy holds. */
+    fun count(): Long = cellCounts().values.sumOf { it.toLong() }
+
+    /**
+     * One answer of `/sync`, in one transaction with where to go on, so a copy cut short anywhere
+     * goes on from the last answer it kept. Later lines win.
+     */
+    fun apply(server: String, lines: List<SyncLine>, after: String, now: String, wanted: () -> Boolean = { true }) {
+        db.transaction {
+            // Checked inside the write: a sign-out or another server first changes the settings,
+            // then clears the copy in its own write, so nothing of the old server comes after it.
+            if (!wanted()) throw PlaceSync.NotWanted()
+            val cellDelta = HashMap<Long, Int>()
+            val kindDelta = HashMap<Long, Int>()
+            fun drop(id: Long) {
+                val old = db.query("SELECT k, ki FROM places WHERE id = $id") { it.long(0)!! to it.long(1) }.firstOrNull() ?: return
+                db.execute("DELETE FROM words WHERE docid = ${old.first}")
+                db.execute("DELETE FROM places WHERE k = ${old.first}")
+                cellDelta.merge(Grid.countCell(old.first), -1, Int::plus)
+                old.second?.let { kindDelta.merge(it, -1, Int::plus) }
+            }
+            for (l in lines) {
+                val id = l.id ?: continue
+                drop(id)
+                if (l.gone) continue
+                // A listed place replaces the OpenStreetMap-only one it came from.
+                l.o?.let { drop(it) }
+                val lat = l.y ?: continue
+                val lon = l.x ?: continue
+                var key = Grid.key(lat, lon, id)
+                while (db.query("SELECT 1 FROM places WHERE k = $key") { 1 }.isNotEmpty()) key = Grid.next(key)
+                val kinds = (listOfNotNull(l.c) + l.k).filter { it.isNotBlank() }.distinct()
+                val ki = kinds.firstOrNull()?.let { kindId(it) }
+                db.execute(
+                    "INSERT INTO places(k, id, y, x, w, ki, n, c, a, r, v, p, o, t, u, h) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    key, id, micro(lat), micro(lon), l.w, ki, l.n.orEmpty(), kinds.joinToString("|").ifEmpty { null }, l.a,
+                    l.r?.let { Math.round(it * 10) }, l.v.takeIf { it > 0 }, l.p, l.o, l.t, l.u,
+                    l.h.takeIf { it.isNotEmpty() }?.let { ApiJson.encodeToString(HOURS, it) },
+                )
+                db.execute("INSERT INTO words(docid, n, c, a) VALUES (?,?,?,?)", key, l.n.orEmpty(), kinds.joinToString("|").ifEmpty { null }, l.a)
+                cellDelta.merge(Grid.countCell(key), 1, Int::plus)
+                ki?.let { kindDelta.merge(it, 1, Int::plus) }
+            }
+            for ((cell, d) in cellDelta) if (d != 0) {
+                db.execute("INSERT OR IGNORE INTO cells(cell, n) VALUES ($cell, 0)")
+                db.execute("UPDATE cells SET n = n + ($d) WHERE cell = $cell")
+            }
+            for ((kind, d) in kindDelta) if (d != 0) db.execute("UPDATE kinds SET n = n + ($d) WHERE id = $kind")
+            db.execute("DELETE FROM cells WHERE n <= 0")
+            db.execute("INSERT OR REPLACE INTO sync(one, server, after, synced_at) VALUES (1, ?, ?, ?)", server, after, now)
+            counts = null
+        }
     }
 
     /**
-     * Reads NDJSON (one full Place per line) into the staging area for [regionId], in
-     * transactions of [batchSize]. A repeated id keeps its last line. A line that isn't a
-     * Place means a broken download: it throws, and the caller discards the staging area.
-     * Returns the number of distinct places staged.
+     * The places go, and where to go on (the next sync starts from the beginning); the space is
+     * given back to the phone. Saved maps stay.
      */
-    fun stage(regionId: Long, lines: Sequence<String>, batchSize: Int = 500, onProgress: (Int) -> Unit = {}): Int {
-        discardStaging(regionId)
-        val batch = ArrayList<Place>(batchSize)
-        var read = 0
-        fun flush() {
-            if (batch.isEmpty()) return
-            db.transaction {
-                for (p in batch) {
-                    db.execute(
-                        "INSERT OR REPLACE INTO staging_places(region_id, $cols) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        regionId, p.id, p.name, p.category, p.lat, p.lon, p.address, p.rating, p.reviewCount.toLong(),
-                        p.priceRange, p.thumbnail, searchText(p), ApiJson.encodeToString(Place.serializer(), p),
-                        p.rank, p.osmPlaceId,
-                    )
-                    db.execute("DELETE FROM staging_categories WHERE region_id = ? AND place_id = ?", regionId, p.id)
-                    for (c in (listOfNotNull(p.category) + p.categories).filter { it.isNotBlank() }.distinctBy { it.lowercase(Locale.ROOT) }) {
-                        db.execute("INSERT OR IGNORE INTO staging_categories(region_id, place_id, name) VALUES (?,?,?)", regionId, p.id, c)
-                    }
-                }
-            }
-            read += batch.size
-            batch.clear()
-            onProgress(read)
+    fun clearCopy() {
+        db.transaction {
+            for (t in listOf("words", "places", "kinds", "cells")) db.execute("DROP TABLE IF EXISTS $t")
+            db.execute("DELETE FROM sync")
+            CopySchema.statements.forEach { db.execute(it) }
         }
-        for (line in lines) {
-            if (line.isBlank()) continue
-            val place = try {
-                ApiJson.decodeFromString(Place.serializer(), line)
-            } catch (e: SerializationException) {
-                throw ApiException.BadResponse(e)
-            } catch (e: IllegalArgumentException) {
-                throw ApiException.BadResponse(e)
-            }
-            batch += place
-            if (batch.size >= batchSize) flush()
-        }
-        flush()
-        return db.query("SELECT COUNT(*) FROM staging_places WHERE region_id = ?", regionId) { it.long(0) ?: 0 }.first().toInt()
+        counts = null
+        kindIds = null
+        // Gives the space back; if another reader holds the database right now, the next clear does.
+        runCatching { db.execute("VACUUM") }
     }
 
-    /**
-     * Swaps the staged copy of [region] in, in one transaction. Returns the MapLibre region id
-     * of the copy it replaced (for the caller to delete), or null.
-     */
-    fun commit(region: SavedRegion): Long? = db.transaction {
-        val previous = mapRegionOf(region.id)
-        val id = region.id
-        db.execute("DELETE FROM region_places WHERE region_id = ?", id)
-        db.execute("INSERT OR REPLACE INTO places($cols) SELECT $cols FROM staging_places WHERE region_id = ?", id)
-        db.execute("DELETE FROM place_categories WHERE place_id IN (SELECT id FROM staging_places WHERE region_id = ?)", id)
-        db.execute("INSERT OR IGNORE INTO place_categories(place_id, name) SELECT place_id, name FROM staging_categories WHERE region_id = ?", id)
-        // A place known under its OpenStreetMap-only id is replaced by the listed one.
-        dropReplaced()
-        db.execute(
-            "INSERT INTO region_places(region_id, place_id) SELECT region_id, id FROM staging_places WHERE region_id = ? AND id IN (SELECT id FROM places)",
-            id,
-        )
-        val count = db.query("SELECT COUNT(*) FROM region_places WHERE region_id = ?", id) { it.long(0) ?: 0 }.first()
-        db.execute(
-            """INSERT OR REPLACE INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at, style_url)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            id, region.name, region.bbox.minLon, region.bbox.minLat, region.bbox.maxLon, region.bbox.maxLat,
-            count, region.savedAt, region.mapRegionId, region.mapBytes, region.serverFinishedAt, region.styleUrl,
-        )
-        deleteOrphans()
-        db.execute("DELETE FROM staging_places WHERE region_id = ?", id)
-        db.execute("DELETE FROM staging_categories WHERE region_id = ?", id)
-        previous?.takeIf { it != region.mapRegionId }
-    }
+    // ---- saved maps
 
-    /** Forgets a saved region; places another saved region covers stay. Returns its MapLibre region id. */
-    fun remove(regionId: Long): Long? = db.transaction {
-        val map = mapRegionOf(regionId)
-        db.execute("DELETE FROM region_places WHERE region_id = ?", regionId)
-        db.execute("DELETE FROM regions WHERE id = ?", regionId)
-        deleteOrphans()
+    fun saveRegion(r: SavedRegion) = db.execute(
+        """INSERT OR REPLACE INTO regions(id, name, min_lon, min_lat, max_lon, max_lat, saved_at, map_region_id, map_bytes, server_finished_at, style_url)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        r.id, r.name, r.bbox.minLon, r.bbox.minLat, r.bbox.maxLon, r.bbox.maxLat, r.savedAt, r.mapRegionId, r.mapBytes, r.serverFinishedAt, r.styleUrl,
+    )
+
+    /** Forgets a saved map. Returns its MapLibre region id, for the caller to delete. */
+    fun removeRegion(regionId: Long): Long? = db.transaction {
+        val map = db.query("SELECT map_region_id FROM regions WHERE id = $regionId") { it.long(0) }.firstOrNull()
+        db.execute("DELETE FROM regions WHERE id = $regionId")
         map
     }
 
-    /** Sign-out: everything goes. Returns the MapLibre region ids to delete. */
-    fun clear(): List<Long> = db.transaction {
+    /** Sign-out: every saved map is forgotten. Returns the MapLibre region ids to delete. */
+    fun clearRegions(): List<Long> = db.transaction {
         val maps = mapRegionIds().toList()
-        for (t in listOf("places", "place_categories", "region_places", "regions", "staging_places", "staging_categories")) {
-            db.execute("DELETE FROM $t")
-        }
+        db.execute("DELETE FROM regions")
         maps
     }
 
-    fun mapRegionIds(): Set<Long> =
-        db.query("SELECT map_region_id FROM regions WHERE map_region_id IS NOT NULL") { it.long(0)!! }.toSet()
+    fun mapRegionIds(): Set<Long> = db.query("SELECT map_region_id FROM regions WHERE map_region_id IS NOT NULL") { it.long(0)!! }.toSet()
 
     fun savedRegions(): List<SavedRegion> = db.query(
-        "SELECT id, name, min_lon, min_lat, max_lon, max_lat, place_count, saved_at, map_region_id, map_bytes, server_finished_at, style_url FROM regions ORDER BY saved_at DESC",
+        "SELECT id, name, min_lon, min_lat, max_lon, max_lat, saved_at, map_region_id, map_bytes, server_finished_at, style_url FROM regions ORDER BY saved_at DESC",
     ) { r ->
         SavedRegion(
             r.long(0)!!, r.string(1)!!, Bbox(r.double(2)!!, r.double(3)!!, r.double(4)!!, r.double(5)!!),
-            (r.long(6) ?: 0).toInt(), r.string(7)!!, r.long(8), r.long(9) ?: 0, r.string(10), r.string(11),
+            r.string(6)!!, r.long(7), r.long(8) ?: 0, r.string(9), r.string(10),
         )
     }
-
-    fun hasData(): Boolean = db.query("SELECT 1 FROM regions LIMIT 1") { 1 }.isNotEmpty()
 
     // ---- the API's read endpoints, answered from the phone
 
     /**
-     * As the server: with a category simply by prominence; without one, the best known of every
-     * kind take turns (PlaceMix), chosen from the best-known 5 × limit.
+     * As the server: with a kind simply by prominence; without one, the best known of every
+     * kind take turns (PlaceMix), chosen from the best-known 5 × limit. An area is read either
+     * cell by cell (all its places) or down the prominence index (until enough are in it),
+     * whichever reads fewer rows by the counts.
      */
     fun inBbox(bbox: Bbox, category: String?, limit: Int = 1000): PlacesResponse {
         val n = limit.coerceIn(1, 1000)
-        val catFilter = if (category != null) " AND EXISTS (SELECT 1 FROM place_categories c WHERE c.place_id = p.id AND c.name = ?)" else ""
-        val args = listOfNotNull<Any>(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, category)
         val pool = if (category != null) n + 1 else PlaceMix.pool(n)
-        val rows = db.query(
-            "SELECT $SUMMARY FROM places p WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?$catFilter ORDER BY prominence DESC, id LIMIT $pool",
-            *args.toTypedArray(), row = ::summary,
-        )
-        val places = if (category != null) rows.take(n) else PlaceMix.mix(rows, n)
-        return PlacesResponse(places, truncated = rows.size > n)
-    }
-
-    /** Every word must appear (accents and case ignored); nearest first when [near] is given. */
-    fun search(query: String, near: LatLon?, limit: Int = 20): List<PlaceSummary> {
-        val words = normalize(query).split(Regex("\\s+")).filter { it.isNotEmpty() }.take(8)
-        if (words.isEmpty()) return emptyList()
-        val where = words.joinToString(" AND ") { "search_text LIKE ? ESCAPE '\\'" }
-        val args = ArrayList<Any>(words.map { "%" + escapeLike(it) + "%" })
-        val order = if (near != null) {
-            args.addAll(listOf(near.lat, near.lat, near.lon, near.lon))
-            "(lat - ?) * (lat - ?) + (lon - ?) * (lon - ?), prominence DESC"
+        val ki = if (category != null) kindIds()[category] ?: return PlacesResponse(emptyList()) else null
+        val box = "y BETWEEN ${micro(bbox.minLat)} AND ${micro(bbox.maxLat)} AND x BETWEEN ${micro(bbox.minLon)} AND ${micro(bbox.maxLon)}"
+        val kind = if (ki != null) " AND ki = $ki" else ""
+        val all = count().coerceAtLeast(1)
+        val inView = estimate(bbox).coerceAtLeast(1.0)
+        val byCells = inView <= pool.toDouble() * all / inView
+        // Candidates as (key, kind) only: the rows are read for the chosen few.
+        val candidates = if (byCells) {
+            // "+ki": the kind must not tempt SQLite away from the key ranges.
+            val parts = Grid.ranges(bbox, MAX_CELLS).joinToString(" UNION ALL ") {
+                "SELECT k, w, ki FROM places WHERE k BETWEEN ${it.first} AND ${it.last} AND $box${if (ki != null) " AND +ki = $ki" else ""}"
+            }
+            db.query("SELECT k, ki FROM ($parts) ORDER BY w DESC, k LIMIT $pool") { it.long(0)!! to it.long(1) }
         } else {
-            "prominence DESC"
+            val index = if (ki != null) "places_kw" else "places_w"
+            db.query("SELECT k, ki FROM places INDEXED BY $index WHERE $box$kind ORDER BY w DESC, k LIMIT $pool") { it.long(0)!! to it.long(1) }
         }
-        return db.query(
-            "SELECT $SUMMARY FROM places p WHERE $where ORDER BY $order LIMIT ${limit.coerceIn(1, 100)}",
-            *args.toTypedArray(), row = ::summary,
+        val names = kindIds().entries.associate { (name, id) -> id to name }
+        val chosen = if (category != null) candidates.take(n) else PlaceMix.mix(candidates, n) { c -> c.second?.let { names[it] } }
+        val byKey = rows(chosen.map { it.first }).associateBy { it.first }
+        return PlacesResponse(chosen.mapNotNull { byKey[it.first]?.second }, truncated = candidates.size > n)
+    }
+
+    /**
+     * Every word must be in the name, kinds or address (accents and case ignored), the last one
+     * as a beginning. Nearest first: the search looks in ever larger areas around [near] until
+     * it has a pool of [POOL], then sorts those by distance.
+     */
+    fun search(query: String, near: LatLon?, limit: Int = 20): List<PlaceSummary> {
+        val match = matchQuery(query) ?: return emptyList()
+        val n = limit.coerceIn(1, 100)
+        if (near == null) {
+            val keys = db.query("SELECT docid FROM words WHERE words MATCH ? LIMIT ${maxOf(3 * n, POOL)}", match) { it.long(0)!! }
+            return summaries(keys).sortedByDescending { it.prominence ?: 0 }.take(n)
+        }
+        val found = LinkedHashSet<Long>()
+        for (r in RADII) {
+            val box = Bbox(near.lon - r / cosLat(near.lat), near.lat - r, near.lon + r / cosLat(near.lat), near.lat + r)
+            // One key range a round: every full-text query reads the words' whole lists, so few rounds.
+            val ranges = if (r >= 90.0) listOf(Long.MIN_VALUE..Long.MAX_VALUE) else Grid.ranges(box, 1)
+            for (range in ranges) {
+                found += db.query("SELECT docid FROM words WHERE words MATCH ? AND docid BETWEEN ${range.first} AND ${range.last} LIMIT $SCAN", match) { it.long(0)!! }
+            }
+            if (found.size >= POOL) break
+        }
+        fun d2(lat: Double, lon: Double): Double {
+            val dx = (lon - near.lon) * cosLat(near.lat); val dy = lat - near.lat
+            return dx * dx + dy * dy
+        }
+        fun d2(p: PlaceSummary) = d2(p.lat, p.lon)
+        // The key says the cell: the nearest cells' places are read, then sorted exactly.
+        val nearest = found.sortedBy { k -> Grid.middle(k).let { (lat, lon) -> d2(lat, lon) } }.take(maxOf(3 * n, POOL))
+        return summaries(nearest).sortedWith(compareBy<PlaceSummary> { d2(it) }.thenByDescending { it.prominence ?: 0 }).take(n)
+    }
+
+    /** What the copy knows of a place (no reviews, photos or description: those need the server). */
+    fun place(id: Long): Place? = db.query("SELECT $COLS, t, u, h FROM places WHERE id = $id") { r ->
+        val kinds = r.string(2)?.split('|').orEmpty()
+        Place(
+            id = r.long(0)!!, name = r.string(1)!!, category = kinds.firstOrNull(), categories = kinds.drop(1),
+            lat = r.long(3)!! / 1e6, lon = r.long(4)!! / 1e6, address = r.string(5), rating = r.long(6)?.let { it / 10.0 },
+            reviewCount = (r.long(7) ?: 0).toInt(), priceRange = r.string(8), prominence = r.long(9), osmPlaceId = r.long(10),
+            phone = r.string(11), website = r.string(12), hours = r.string(13)?.let { hours(it) }.orEmpty(),
         )
+    }.firstOrNull()
+
+    fun categories(limit: Int = 30): List<Category> =
+        db.query("SELECT name, n FROM kinds WHERE n > 0 ORDER BY n DESC, name LIMIT ${limit.coerceIn(1, 100)}") {
+            Category(it.string(0)!!, (it.long(1) ?: 0).toInt())
+        }
+
+    // ---- inside
+
+    private fun summaries(keys: List<Long>): List<PlaceSummary> = rows(keys).map { it.second }
+
+    /** The places of [keys], with their keys. */
+    private fun rows(keys: List<Long>): List<Pair<Long, PlaceSummary>> {
+        if (keys.isEmpty()) return emptyList()
+        return keys.chunked(2000).flatMap { part ->
+            db.query("SELECT $COLS, k FROM places WHERE k IN (${part.joinToString(",")})") { r ->
+                r.long(11)!! to PlaceSummary(
+                    id = r.long(0)!!, name = r.string(1)!!, category = r.string(2)?.substringBefore('|'),
+                    lat = r.long(3)!! / 1e6, lon = r.long(4)!! / 1e6, address = r.string(5), rating = r.long(6)?.let { it / 10.0 },
+                    reviewCount = (r.long(7) ?: 0).toInt(), priceRange = r.string(8), prominence = r.long(9), osmPlaceId = r.long(10),
+                )
+            }
+        }
     }
 
-    /** The place, also when asked by the OpenStreetMap-only id a listed place replaced. */
-    fun place(id: Long): Place? =
-        db.query("SELECT json FROM places WHERE id = ? OR osm_place_id = ? ORDER BY id = ? DESC LIMIT 1", id, id, id) { it.string(0) }.firstOrNull()
-            ?.let { runCatching { ApiJson.decodeFromString(Place.serializer(), it) }.getOrNull() }
-
-    fun categories(limit: Int = 30): List<Category> = db.query(
-        "SELECT MIN(name), COUNT(*) AS n FROM place_categories GROUP BY name ORDER BY n DESC, MIN(name) LIMIT ${limit.coerceIn(1, 100)}",
-    ) { Category(it.string(0)!!, (it.long(1) ?: 0).toInt()) }
-
-    private fun mapRegionOf(regionId: Long): Long? =
-        db.query("SELECT map_region_id FROM regions WHERE id = ?", regionId) { it.long(0) }.firstOrNull()
-
-    private fun dropReplaced() {
-        val replaced = "SELECT osm_place_id FROM places WHERE osm_place_id IS NOT NULL"
-        db.execute("DELETE FROM region_places WHERE place_id IN ($replaced)")
-        db.execute("DELETE FROM place_categories WHERE place_id IN ($replaced)")
-        db.execute("DELETE FROM places WHERE id IN ($replaced)")
+    /** Places in [b] by the counts, each 1/4° cell counted by how much of it [b] covers. */
+    private fun estimate(b: Bbox): Double {
+        val c = cellCounts()
+        if (c.isEmpty()) return 0.0
+        val cx0 = Grid.xi(b.minLon) / 16; val cx1 = Grid.xi(b.maxLon) / 16
+        val cy0 = Grid.yi(b.minLat) / 16; val cy1 = Grid.yi(b.maxLat) / 16
+        fun share(cx: Int, cy: Int): Double {
+            val lon = cx * 0.25 - 180; val lat = cy * 0.25 - 90
+            val fx = (min(lon + 0.25, b.maxLon) - max(lon, b.minLon)) / 0.25
+            val fy = (min(lat + 0.25, b.maxLat) - max(lat, b.minLat)) / 0.25
+            return fx.coerceIn(0.0, 1.0) * fy.coerceIn(0.0, 1.0)
+        }
+        var sum = 0.0
+        if ((cx1 - cx0 + 1).toLong() * (cy1 - cy0 + 1) <= c.size) {
+            for (cy in cy0..cy1) for (cx in cx0..cx1) c[cy.toLong() * Grid.COUNT_COLUMNS + cx]?.let { sum += it * share(cx, cy) }
+        } else {
+            for ((cell, n) in c) {
+                val cx = (cell % Grid.COUNT_COLUMNS).toInt(); val cy = (cell / Grid.COUNT_COLUMNS).toInt()
+                if (cx in cx0..cx1 && cy in cy0..cy1) sum += n * share(cx, cy)
+            }
+        }
+        return sum
     }
 
-    private fun deleteOrphans() {
-        db.execute("DELETE FROM places WHERE id NOT IN (SELECT place_id FROM region_places)")
-        db.execute("DELETE FROM place_categories WHERE place_id NOT IN (SELECT id FROM places)")
-    }
+    private fun cellCounts(): Map<Long, Int> = counts
+        ?: db.query("SELECT cell, n FROM cells") { it.long(0)!! to (it.long(1) ?: 0).toInt() }.toMap().also { counts = it }
 
-    private fun summary(r: SqlRow) = PlaceSummary(
-        id = r.long(0)!!, name = r.string(1)!!, category = r.string(2), lat = r.double(3)!!, lon = r.double(4)!!,
-        address = r.string(5), rating = r.double(6), reviewCount = (r.long(7) ?: 0).toInt(),
-        priceRange = r.string(8), thumbnail = r.string(9), prominence = r.long(10), osmPlaceId = r.long(11),
-    )
+    private fun kindIds(): Map<String, Long> = kindIds
+        ?: db.query("SELECT name, id FROM kinds") { it.string(0)!! to it.long(1)!! }.toMap().also { kindIds = it }
+
+    private fun kindId(name: String): Long {
+        kindIds()[name]?.let { return it }
+        db.execute("INSERT OR IGNORE INTO kinds(name, n) VALUES (?, 0)", name)
+        val id = db.query("SELECT id FROM kinds WHERE name = ?", name) { it.long(0)!! }.first()
+        kindIds = kindIds().plus(name to id)
+        return id
+    }
 
     companion object {
-        private const val SUMMARY = "id, name, category, lat, lon, address, rating, review_count, price_range, thumbnail, prominence, osm_place_id"
+        private const val COLS = "id, n, c, y, x, a, r, v, p, w, o"
+        private const val MAX_CELLS = 48
+        /** How many places a search sorts by distance; enough that the nearest are among them. */
+        const val POOL = 200
+        private const val SCAN = 20000
+        /** Half sides of the areas a search looks in, in degrees of latitude. */
+        private val RADII = listOf(0.2, 3.0, 90.0)
+        private val HOURS = kotlinx.serialization.builtins.ListSerializer(kotlinx.serialization.json.JsonArray.serializer())
+        private val DAYS = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+        fun micro(deg: Double): Long = Math.round(deg * 1e6)
+
+        private fun cosLat(lat: Double) = cos(Math.toRadians(lat)).coerceAtLeast(0.05)
 
         /** Lower case without accents, so "cafe" finds "Café". */
         fun normalize(s: String): String =
             Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase(Locale.ROOT)
 
-        fun searchText(p: Place): String =
-            normalize(listOfNotNull(p.name, p.category, p.address, p.description).plus(p.categories).joinToString(" "))
+        /** The full-text query for what was typed: every word, the last as a beginning. Null if nothing to look for. */
+        fun matchQuery(typed: String): String? {
+            val words = normalize(typed).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.take(8)
+            if (words.isEmpty()) return null
+            return words.mapIndexed { i, w -> if (i == words.lastIndex && w.length >= 2) "$w*" else w }.joinToString(" ")
+        }
 
-        private fun escapeLike(s: String) = s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        /** `[[1, "9 a.m.–5 p.m."], …]` as the app's opening hours, Monday first. */
+        fun hours(json: String): List<DayHours> = runCatching {
+            ApiJson.decodeFromString(HOURS, json).mapNotNull { a ->
+                val day = a.getOrNull(0)?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() } ?: return@mapNotNull null
+                val text = (a.getOrNull(1) as? kotlinx.serialization.json.JsonPrimitive)?.content ?: return@mapNotNull null
+                DAYS.getOrNull(day - 1)?.let { day to DayHours(it, listOf(text)) }
+            }.groupBy({ it.first }, { it.second }).toSortedMap().map { (_, v) -> DayHours(v.first().day, v.flatMap { it.hours }) }
+        }.getOrDefault(emptyList())
     }
 }

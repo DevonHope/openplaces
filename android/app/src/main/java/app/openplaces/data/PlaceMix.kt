@@ -3,7 +3,7 @@ package app.openplaces.data
 /**
  * Who wins space on a crowded map, as the server's in-bbox orders it (store/kinds.go): the best
  * known of every kind take turns, each kind with its share, so restaurants don't push out parks,
- * malls, hotels and offices. Used for the saved regions offline.
+ * malls, hotels and offices. Used for the phone's copy offline.
  */
 object PlaceMix {
     private fun re(s: String) = Regex(s, RegexOption.IGNORE_CASE)
@@ -29,15 +29,15 @@ object PlaceMix {
         return KINDS.first { it.third.containsMatchIn(c) }.first
     }
 
-    /** The best [limit] of [best] (best known first), each kind taking its share of turns. */
-    fun mix(best: List<PlaceSummary>, limit: Int): List<PlaceSummary> {
+    /** The best [limit] of [best] (best known first), each kind (of [category]) taking its share of turns. */
+    fun <T> mix(best: List<T>, limit: Int, category: (T) -> String?): List<T> {
         val seen = HashMap<String, Int>()
         val share = KINDS.associate { it.first to it.second }
         return best.mapIndexed { i, p ->
-            val k = kindOf(p.category)
+            val k = kindOf(category(p))
             val n = (seen[k] ?: 0) + 1
             seen[k] = n
             Triple(p, n / share.getValue(k), i)
-        }.sortedWith(compareBy<Triple<PlaceSummary, Double, Int>> { it.second }.thenBy { it.third }).take(limit).map { it.first }
+        }.sortedWith(compareBy<Triple<T, Double, Int>> { it.second }.thenBy { it.third }).take(limit).map { it.first }
     }
 }

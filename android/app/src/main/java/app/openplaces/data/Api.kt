@@ -122,26 +122,55 @@ class ApiClient(
 
     suspend fun deleteRegion(id: Long) = noContent(url("regions", id.toString()), "DELETE")
 
+    /** Cities, towns and regions by name, near [near] first (`/areas`). */
+    suspend fun areas(query: String, near: LatLon?): List<Area> {
+        val u = url("areas").newBuilder().addQueryParameter("q", query.trim().take(200))
+        if (near != null) {
+            u.addQueryParameter("lat", coord(near.lat))
+            u.addQueryParameter("lon", coord(near.lon))
+        }
+        return get<AreasResponse>(u.build()).areas
+    }
+
     /**
-     * Streams `/regions/{id}/places` (NDJSON, one full Place per line, possibly tens of
-     * thousands) to [consume] line by line on an IO thread. OkHttp unzips gzip transparently.
+     * One answer of `/sync` (NDJSON; OkHttp asks for gzip and unpacks it), read whole before
+     * anything is kept. Throws [SyncBrokenOff] when the last line (with `after`) is missing.
      * Cancelling the coroutine aborts the download.
      */
-    suspend fun <T> regionPlaces(id: Long, consume: (Sequence<String>) -> T): T = coroutineScope {
+    suspend fun syncPage(after: String?, limit: Int): SyncPage = coroutineScope {
+        val u = url("sync").newBuilder().apply {
+            if (after != null) addQueryParameter("after", after)
+            addQueryParameter("limit", limit.toString())
+        }.build()
         var running: Call? = null
-        val response = call(url("regions", id.toString(), "places"), client = streamClient, started = { running = it })
+        val response = call(u, client = streamClient, started = { running = it })
         // Cancelling the call breaks the read on the IO thread; it never blocks the caller's thread.
         val closer = launch { try { awaitCancellation() } finally { running?.cancel() } }
         try {
             response.readOffMain { r ->
-                val source = r.body?.source() ?: throw ApiException.BadResponse(IOException("empty body"))
-                val lines = generateSequence { source.readUtf8Line() }.map { ensureActive(); it }
+                val source = r.body?.source() ?: throw SyncBrokenOff()
+                val lines = ArrayList<SyncLine>()
+                var end: SyncLine? = null
                 try {
-                    consume(lines)
+                    while (end == null) {
+                        val text = source.readUtf8Line() ?: break
+                        if (text.isBlank()) continue
+                        ensureActive()
+                        val l = try {
+                            ApiJson.decodeFromString(SyncLine.serializer(), text)
+                        } catch (e: SerializationException) {
+                            throw SyncBrokenOff()
+                        } catch (e: IllegalArgumentException) {
+                            throw SyncBrokenOff()
+                        }
+                        if (l.after != null) end = l else lines += l
+                    }
                 } catch (e: IOException) {
                     ensureActive()
-                    throw ApiException.Offline(e)
+                    throw SyncBrokenOff()
                 }
+                val last = end ?: throw SyncBrokenOff()
+                SyncPage(lines, last.after!!, last.more)
             }
         } finally {
             closer.cancel()
@@ -563,3 +592,9 @@ internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont
         }
     })
 }
+
+/** One answer of `/sync`: the changes, where to go on, and whether there is more. */
+class SyncPage(val lines: List<SyncLine>, val after: String, val more: Boolean)
+
+/** An answer of `/sync` without its last line: drop it and ask again. */
+class SyncBrokenOff : Exception("The answer broke off.")
