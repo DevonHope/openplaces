@@ -276,7 +276,7 @@ func TestLiveSearchAndRegions(t *testing.T) {
 	if a, b := call(other, "GET", path+"/places", "").Code, call(other, "DELETE", path, "").Code; a != 404 || b != 404 {
 		t.Fatalf("another user reached the region: %d %d", a, b)
 	}
-	if w := call(tok, "POST", "/api/v1/regions", `{"name":"Huge","bbox":[-1,51,1,52]}`); w.Code != 400 {
+	if w := call(tok, "POST", "/api/v1/regions", `{"name":"Huge","bbox":[-2,51,2,52]}`); w.Code != 400 {
 		t.Fatalf("huge region: %d", w.Code)
 	}
 	if w := call(tok, "DELETE", path, ""); w.Code != 204 {

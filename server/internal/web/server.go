@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"openplaces/internal/address"
+	"openplaces/internal/areas"
 	"openplaces/internal/closures"
 	"openplaces/internal/collect"
 	"openplaces/internal/jobs"
@@ -50,6 +51,7 @@ type Config struct {
 	DefaultCenter *[2]float64
 	DefaultZoom   float64
 	SourceURL     string
+	PlaceSearch   string // a Photon server that knows cities and regions by name; empty: off
 	// Notes, photos and videos.
 	AdminGroups                               []string
 	MediaFileMax, MediaUserMax, MediaTotalMax int64
@@ -68,6 +70,7 @@ func ConfigFromEnv() (Config, error) {
 		MapStyleURL:  env("MAP_STYLE_URL", defaultStyle),
 		Attribution:  env("MAP_ATTRIBUTION", "© OpenStreetMap contributors"),
 		SourceURL:    os.Getenv("SOURCE_URL"),
+		PlaceSearch:  env("PLACE_SEARCH_URL", areas.DefaultURL),
 	}
 	for _, p := range strings.Split(env("AUTH_PROXY", "openplaces-auth"), ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -77,6 +80,9 @@ func ConfigFromEnv() (Config, error) {
 	u, err := url.Parse(c.PublicURL)
 	if c.PublicURL == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return c, errors.New("PUBLIC_URL must be the site's base URL, e.g. https://maps.example.org")
+	}
+	if c.PlaceSearch == "off" {
+		c.PlaceSearch = ""
 	}
 	if v := os.Getenv("DEFAULT_CENTER"); v != "" {
 		lat, lon, ok := parsePair(v)
@@ -135,6 +141,7 @@ type Server struct {
 	colours *trafficColours
 	jobs    *jobs.Keeper
 	addrs   *address.Service
+	areas   *areas.Service // nil when switched off
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -152,6 +159,11 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 		return nil, err
 	}
 	out.colours.use(key)
+	if cfg.PlaceSearch != "" {
+		if out.areas, err = areas.New(cfg.PlaceSearch, collect.MaxSideKm); err != nil {
+			return nil, fmt.Errorf("PLACE_SEARCH_URL: %w", err)
+		}
+	}
 	out.jobs, err = jobs.New(st, cfg.DataDir, func() { col.Publish(collect.Event{Name: "jobs", Data: struct{}{}}, "") })
 	return out, err
 }
@@ -180,6 +192,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/categories", mount.wrap(s.apiCategories))
 		mux.Handle("POST "+mount.prefix+"/places/search/live", mount.wrap(mount.post(s.apiLiveSearch)))
 		mux.Handle("GET "+mount.prefix+"/events", mount.wrap(s.events(mount.web)))
+		mux.Handle("GET "+mount.prefix+"/areas", mount.wrap(s.apiAreas))
 		mux.Handle("GET "+mount.prefix+"/regions", mount.wrap(s.apiRegions))
 		mux.Handle("POST "+mount.prefix+"/regions", mount.wrap(mount.post(s.apiAddRegion)))
 		mux.Handle("GET "+mount.prefix+"/regions/{id}", mount.wrap(s.apiRegion))
@@ -497,6 +510,9 @@ func (s *Server) apiConfig(prefix string) handler {
 		}
 		s.directionConfig(r.Context(), prefix, out)
 		s.addressConfig(r.Context(), out)
+		if s.areas != nil {
+			out["areas"] = map[string]string{"credit": areas.Credit}
+		}
 		if i := s.readAPKInfo(); i != nil {
 			out["app"] = app{*i, "/api/v1/app/apk"}
 		}

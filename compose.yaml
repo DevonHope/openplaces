@@ -32,6 +32,7 @@ services:
       - AUTH_GROUPS_HEADER=${AUTH_GROUPS_HEADER:-}
       - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
       - MAP_ATTRIBUTION=${MAP_ATTRIBUTION:-}
+      - PLACE_SEARCH_URL=${PLACE_SEARCH_URL:-}
       - TERRAIN_TILES=${TERRAIN_TILES:-}
       - SATELLITE_TILES=${SATELLITE_TILES:-}
       - DEFAULT_CENTER=${DEFAULT_CENTER:-}

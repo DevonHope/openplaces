@@ -5,6 +5,8 @@
 //	openplaces collector             run the scrape worker (in the collector container)
 //	openplaces add-region -user U -name N -area FILE.geojson [-details] [-background]
 //	                                 queue a whole outline; restart the server afterwards
+//	openplaces add-towns -user U -country CC [-only PROVINCE,...] [-dry-run]
+//	                                 queue every city, town and village of a country, province by province
 //	openplaces osm-import -name N -extract URL|FILE [-bbox W,S,E,N | -area FILE.geojson]
 //	                                 add places from an OpenStreetMap extract
 //	openplaces osm-refresh           bring those areas up to date
@@ -53,6 +55,8 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		err = scrape.Serve(ctx, socketPath(), "google-maps-scraper")
+	case "add-towns":
+		err = addTowns(os.Args[2:])
 	case "add-region":
 		err = addRegion(os.Args[2:])
 	case "osm-import":
@@ -66,7 +70,7 @@ func main() {
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, collector, add-region, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, collector, add-region, add-towns, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)
