@@ -281,9 +281,10 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 	}
 	justKind := kinds != nil && len(rest) == 0 // "park": any park, rather than what is called Park
 	fits := 0.8                                // the share of the words that a good hit has
-	take := func(match string, terms []ask.Term, words int, rare bool, weight float64, byKind bool) error {
+	take := func(q question, terms []ask.Term, weight float64) error {
+		byKind := q.byKind
 		good := 0
-		hits, err := s.matches(ctx, match, near, box, words, rare, byKind, func(h hit) bool {
+		hits, err := s.matches(ctx, q, near, box, func(h hit) bool {
 			if (!byKind || ask.HasKind(kinds, h.cats)) && (len(terms) == 0 || ask.Share(terms, h.Name+" "+h.cats) >= fits) {
 				good++
 			}
@@ -340,7 +341,7 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 	if justKind {
 		named = 0.6
 	}
-	if err := take(ask.All(terms), terms, len(terms), v.Rare(terms), named, false); err != nil {
+	if err := take(question{match: ask.All(terms), words: len(terms), rare: v.Rare(terms)}, terms, named); err != nil {
 		return nil, err
 	}
 	if kinds == nil {
@@ -350,17 +351,17 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 	}
 	if kinds != nil {
 		more := v.Terms(rest)
-		if err := take(ask.OfKind(kinds, more), more, len(more)+1, v.Rare(more), 1.2, true); err != nil {
+		if err := take(question{match: ask.OfKind(kinds, more), words: len(more) + 1, rare: v.Rare(more), byKind: true}, more, 1.2); err != nil {
 			return nil, err
 		}
 		if names := v.Names(ws, rest); len(names) > 0 && len(best) < 5 {
 			// "Sunnyside restaurant" may be filed as an event venue. A name beats any other restaurant.
-			if err := take(ask.All(names), names, len(names), true, 20, false); err != nil {
+			if err := take(question{match: ask.All(names), words: len(names), rare: true}, names, 20); err != nil {
 				return nil, err
 			}
 		}
 		if len(more) > 0 && len(best) < 5 { // the kind matters more than the other words
-			if err := take(ask.OfKind(kinds, nil), nil, 1, false, 0.5, true); err != nil {
+			if err := take(question{match: ask.OfKind(kinds, nil), words: 1, byKind: true}, nil, 0.5); err != nil {
 				return nil, err
 			}
 		}
@@ -372,7 +373,7 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 			few[id] = true
 		}
 		fits = 0.5
-		if err := take(v.Half(terms), terms, 1, false, 0.3, false); err != nil {
+		if err := take(question{match: `{name categories} : (` + v.Half(terms) + `)`, words: 1, partly: true}, terms, 0.3); err != nil {
 			return nil, err
 		}
 		for id, h := range best {
@@ -389,13 +390,22 @@ func (s *Store) find(ctx context.Context, v *ask.Vocabulary, text string, near *
 	return out, nil
 }
 
+// question is one for the index.
+type question struct {
+	match  string
+	words  int  // that a place must have
+	rare   bool // few places can fit
+	byKind bool // the best known of a kind, rather than the best fit
+	partly bool // the places have only some of what was typed
+}
+
 // matches asks the index, with scores from 0 to 1. Around near it looks nearby first, so that
 // common words don't fill the list with places far away, and goes further until enough, which
 // gets every hit, is content. Well-known places within 100 km are always looked at. A rare match
 // is looked for everywhere.
 //
 // Every question takes the time to count its words in all places, so there should be few.
-func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box *BBox, words int, rare, byKind bool, enough func(hit) bool) ([]hit, error) {
+func (s *Store) matches(ctx context.Context, what question, near *[2]float64, box *BBox, enough func(hit) bool) ([]hit, error) {
 	const most = 300
 	var out []hit
 	seen := map[int64]bool{}
@@ -403,13 +413,13 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 	// look takes the best in b, and of those nearby as many again. n is how many there were, up to limit.
 	look := func(b *BBox, onlyKnown bool, limit int) (n int, err error) {
 		order := `bm25(places_fts, 10.0, 4.0, 2.0, 1.0, 0.0)`
-		if byKind {
+		if what.byKind {
 			order = `-max(n.review_count, n.prominence)`
 		}
 		q := `SELECT places_fts.rowid, ` + order + `, n.lat, n.lon FROM places_fts CROSS JOIN places n INDEXED BY places_narrow ON n.id = places_fts.rowid WHERE places_fts MATCH ?`
-		args := []any{match}
+		args := []any{what.match}
 		if b != nil {
-			args[0], _ = b.cells(match)
+			args[0], _ = b.cells(what.match)
 			q += ` AND n.lat BETWEEN ? AND ? AND n.lon BETWEEN ? AND ?`
 			args = append(args, b.args()...)
 		}
@@ -455,8 +465,8 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 		return n, err
 	}
 	everywhere := func(b *BBox) error {
-		if !rare { // common words are in too many places of a country to compare them all
-			if n, err := look(b, true, most); err != nil || n == most {
+		if !what.rare { // common words are in too many places of a country to compare them all
+			if n, err := look(b, true, most); err != nil || n == most || what.partly && len(out) > 0 {
 				return err
 			}
 		}
@@ -465,7 +475,7 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 	}
 	search := func() error {
 		if box != nil {
-			if _, few := box.cells(match); !few {
+			if _, few := box.cells(what.match); !few {
 				return everywhere(box)
 			}
 			_, err := look(box, false, most)
@@ -474,7 +484,7 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 		if near == nil {
 			return everywhere(nil)
 		}
-		if rare {
+		if what.rare {
 			if n, err := look(nil, false, most); err != nil || n < most {
 				return err
 			}
@@ -486,19 +496,19 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 		}
 		const all = 10 * most
 		together := 0
-		if words > 1 { // few places have them all
+		if what.words > 1 { // few places have them all
 			n, err := look(around(100), false, all)
 			if err != nil {
 				return err
 			}
 			together = n
 		}
-		if words < 2 || together == all {
+		if what.words < 2 || together == all {
 			n, err := look(around(2), false, most)
 			if err == nil && (n < most || !content) {
 				_, err = look(around(12), false, most)
 			}
-			if err != nil || byKind && len(out) >= most {
+			if err != nil || what.byKind && len(out) >= most {
 				return err
 			}
 			if _, err := look(around(100), content, 2*most); err != nil {
@@ -521,7 +531,7 @@ func (s *Store) matches(ctx context.Context, match string, near *[2]float64, box
 		top = math.Max(top, h.score)
 	}
 	for i := range out {
-		if byKind {
+		if what.byKind {
 			out[i].score = 1
 		} else if top > 0 {
 			out[i].score = math.Pow(out[i].score/top, 0.35)
