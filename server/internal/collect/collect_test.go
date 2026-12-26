@@ -22,6 +22,7 @@ type fake struct {
 	jobs  []scrape.Job
 	count func(j scrape.Job, input string) int
 	err   error
+	away  bool // answers with places a degree north
 }
 
 func (f *fake) Available(context.Context) bool { return true }
@@ -33,6 +34,9 @@ func (f *fake) Run(_ context.Context, j scrape.Job) ([]byte, error) {
 		return nil, f.err
 	}
 	var rows []map[string]any
+	if f.away {
+		j.Lat++
+	}
 	if j.Detailed {
 		j.Lat, j.Lon = 10, 10 // answers with places nobody asked for
 	}
@@ -197,7 +201,7 @@ func TestRegionRunsToTheEndWithDetails(t *testing.T) {
 	ctx := context.Background()
 	c, f, st := setup(t, few)
 	r, err := c.AddRegion(ctx, "alice", "Old Town", small, true)
-	if err != nil || r.Status != "queued" || r.SearchesTotal != len(Queries) {
+	if err != nil || r.Status != "queued" || r.SearchesTotal != len(Scouts) {
 		t.Fatalf("added %+v %v", r, err)
 	}
 	for i := 0; ; i++ {
@@ -229,8 +233,8 @@ func TestRegionRunsToTheEndWithDetails(t *testing.T) {
 	if f.n() != n {
 		t.Fatalf("%d repeated searches", f.n()-n)
 	}
-	if _, err := c.AddRegion(ctx, "bob", "Huge", store.BBox{MinLon: 0, MinLat: 51, MaxLon: 1, MaxLat: 51.1}, false); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("70 km region: %v", err)
+	if _, err := c.AddRegion(ctx, "bob", "Huge", store.BBox{MinLon: 0, MinLat: 51, MaxLon: 3, MaxLat: 51.1}, false); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("210 km region: %v", err)
 	}
 }
 
@@ -351,26 +355,68 @@ func TestNameOfASinglePlaceIsFoundInABrowser(t *testing.T) {
 	}
 }
 
-func TestNewQueriesReachRunningRegions(t *testing.T) {
+func TestTownsOfAProvince(t *testing.T) {
+	c, f, st := setup(t, few)
 	ctx := context.Background()
-	_, _, st := setup(t, few)
-	all := Queries
-	Queries = all[:5]
-	defer func() { Queries = all }()
-	r := store.Region{User: "alice", Name: "City", BBox: [4]float64{small.MinLon, small.MinLat, small.MaxLon, small.MaxLat}, Background: true}
-	id, err := QueueRegion(ctx, st, r)
-	if err != nil {
+	towns, err := ReadTowns(strings.NewReader(
+		"1\tSmallville\tSmallville\t\t51.0\t-1.0\tP\tPPL\tEX\t\t08\t\t\t\t0\t\t\t\t\n" +
+			"2\tSpringfield\tSpringfield\t\t51.5\t-0.12\tP\tPPLA\tEX\t\t08\t\t\t\t50000\t\t\t\t\n" +
+			"3\tGhost Town\tGhost Town\t\t52.0\t-0.12\tP\tPPLQ\tEX\t\t08\t\t\t\t0\t\t\t\t\n" +
+			"4\tBig Lake\tBig Lake\t\t52.0\t-0.12\tH\tLK\tEX\t\t08\t\t\t\t0\t\t\t\t\n"))
+	if err != nil || len(towns) != 2 {
+		t.Fatalf("%v %+v", err, towns)
+	}
+	tiles := townTiles(towns)
+	home, small := tileAt(51.5, -0.12, minZoom), tileAt(51.0, -1.0, minZoom)
+	if !overlaps(tileBBox(tiles[0]), store.BBox{MinLon: -0.3, MinLat: 51.4, MaxLon: 0.1, MaxLat: 51.6}) {
+		t.Error("the largest town doesn't come first")
+	}
+	count := map[store.Tile]int{}
+	for _, x := range tiles {
+		count[x]++
+	}
+	if count[home] != 1 || count[small] != 1 || len(tiles) < 15 || len(tiles) > 60 {
+		t.Errorf("%d tiles, home %d, small %d", len(tiles), count[home], count[small])
+	}
+	n, err := QueueTowns(ctx, st, "alice", "Exampleshire", towns)
+	if err != nil || n != len(tiles) {
+		t.Fatal(n, err)
+	}
+	if open, _ := st.UnfinishedRegions(ctx, "alice"); open != 0 {
+		t.Error("a background region counts towards the ten of a user")
+	}
+	if _, err := c.regionStep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	Queries = all[:8]
-	for range 2 { // the second time there is nothing to add
-		if err := addNewQueries(ctx, st); err != nil {
-			t.Fatal(err)
-		}
+	if j := f.jobs[0]; len(j.Inputs) != len(Scouts) || j.Zoom != minZoom+1 {
+		t.Errorf("first job %+v", j)
 	}
-	got, err := st.Region(ctx, "alice", id)
-	if err != nil || got.SearchesTotal != 8*len(tilesIn(small, minZoom)) {
-		t.Fatalf("%+v %v", got, err)
+}
+
+func TestScoutsDecideHowMuchATileIsWorth(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		c, f, st := setup(t, func(scrape.Job, string) int { return 9 })
+		f.away = !busy // the source always answers, if need be with places from elsewhere
+		ctx := context.Background()
+		r, err := c.AddRegion(ctx, "alice", "Village", small, false)
+		if err != nil || r.SearchesTotal != len(Scouts) {
+			t.Fatal(err, r.SearchesTotal)
+		}
+		for range 100 {
+			if r, _ = st.Region(ctx, "alice", r.ID); r.Status == "done" {
+				break
+			}
+			if _, err := c.regionStep(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := len(Scouts)
+		if busy {
+			want += len(closer) // more after every round
+		}
+		if r.Status != "done" || r.SearchesDone != want {
+			t.Errorf("busy %v: %s after %d searches, want %d", busy, r.Status, r.SearchesDone, want)
+		}
 	}
 }
 

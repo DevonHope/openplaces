@@ -12,13 +12,18 @@ import java.sql.Types
  * The offline store's SqlDb on desktop SQLite (sqlite-jdbc), in memory. Like Android's
  * rawQuery, query arguments are bound as text; execute arguments keep their types.
  */
-class JdbcSqlDb : SqlDb, AutoCloseable {
-    private val conn: Connection = DriverManager.getConnection("jdbc:sqlite::memory:")
+class JdbcSqlDb(path: String = ":memory:") : SqlDb, AutoCloseable {
+    private val conn: Connection = DriverManager.getConnection("jdbc:sqlite:$path")
 
     /** Prepared statements are reused, as Android's SQLiteConnection does. */
     private val cache = HashMap<String, PreparedStatement>()
 
     override fun execute(sql: String, vararg args: Any?) {
+        // VACUUM needs no other statement open (Android finalizes its statements; JDBC keeps them).
+        if (sql.startsWith("VACUUM")) {
+            cache.values.forEach { it.close() }
+            cache.clear()
+        }
         val st = cache.getOrPut(sql) { conn.prepareStatement(sql) }
         st.clearParameters()
         args.forEachIndexed { i, a -> bindTyped(st, i + 1, a) }

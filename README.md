@@ -95,7 +95,18 @@ docker compose up -d --build
    ```bash
    docker compose exec openplaces openplaces addresses add -osm https://download.geofabrik.de/europe/luxembourg-latest.osm.pbf osm
    ```
-9. **The app.** Build and publish the APK to your portal with
+9. **A whole country** (optional). Regions are added by name, on the web under *Settings → Regions* or in the
+   app. This queues every city, town and village of a country, one province or state after the other; for a
+   large country it works for months, a little at a time, and leaves the way free for what people look at:
+
+   ```bash
+   docker compose exec openplaces openplaces add-towns -user <your sign-in name> -country LU -dry-run
+   docker compose exec openplaces openplaces add-towns -user <your sign-in name> -country LU
+   docker compose restart openplaces
+   ```
+10. **Other programs on this machine** (optional) can read the places, regions, addresses and transit data here,
+    with keys of their own. See [docs/SERVICES.md](docs/SERVICES.md).
+11. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 
@@ -147,4 +158,5 @@ Map data and places from OpenStreetMap © [OpenStreetMap contributors](https://w
 available under the Open Database License; default tiles by [OpenFreeMap](https://openfreemap.org).
 Mesh node data from [MeshMap.net](https://meshmap.net/), via [Meshtastic](https://meshtastic.org/)'s public MQTT server.
 Shared bike systems come from [MobilityData's catalogue](https://github.com/MobilityData/gbfs) and the
-operators' own feeds, located with [GeoNames](https://www.geonames.org) (CC BY 4.0).
+operators' own feeds, located with [GeoNames](https://www.geonames.org) (CC BY 4.0), which also lists the towns
+of a country. Regions are found by name with [Photon](https://photon.komoot.io), on OpenStreetMap data.

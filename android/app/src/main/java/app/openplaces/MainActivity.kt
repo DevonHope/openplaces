@@ -4,6 +4,10 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -89,6 +93,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleLink(intent)
+        // While the app is in front: the copy of all places and region maps follow Wi-Fi.
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { vm.whileInFront() } }
         setContent {
             val systemDark = isSystemInDarkTheme()
             SideEffect { vm.systemDark = systemDark }

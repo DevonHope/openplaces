@@ -59,6 +59,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import android.text.format.Formatter
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import app.openplaces.BuildConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -161,17 +165,22 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Appearance(vm)
 
+            if (vm.server != null && vm.copyOffered) {
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                PlacesOnPhone(vm)
+            }
+
             if (vm.server != null || vm.hasOfflineData) {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Heading("Download regions")
+                Heading("Regions")
                 Text(
-                    "Have your server collect everything in an area you pick, then save it on this phone to use without a connection.",
+                    "Have your server collect everything in a city, town or region; its map is then saved on this phone.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedButton(onClick = {
                     vm.clearTestResult()
                     onOpenRegions()
-                }) { Text("Download regions") }
+                }) { Text("Regions") }
             }
 
             if (vm.server != null) {
@@ -204,7 +213,7 @@ fun SettingsScreen(vm: MainViewModel, onBack: () -> Unit, onOpenRegions: () -> U
         AlertDialog(
             onDismissRequest = { confirmSignOut = false },
             title = { Text("Sign out?") },
-            text = { Text("This phone forgets the server address and token, and deletes all saved regions and any photos and videos still waiting to be sent.") },
+            text = { Text("This phone forgets the server address and token, and deletes the copy of places, all saved maps and any photos and videos still waiting to be sent.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmSignOut = false
@@ -262,5 +271,74 @@ private fun Appearance(vm: MainViewModel) {
             )
         }
         Switch(checked = high, onCheckedChange = null)
+    }
+}
+
+/**
+ * "Places on this phone": the copy of all places the server knows, kept up to date over Wi-Fi
+ * when the app is opened, so the map, search and details work without a connection.
+ */
+@Composable
+private fun PlacesOnPhone(vm: MainViewModel) {
+    val context = LocalContext.current
+    val status by vm.syncStatus.collectAsState()
+    var askMetered by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(status.running, status.count) { if (!status.running) vm.refreshPlacesOnPhone() }
+    val nf = java.text.NumberFormat.getIntegerInstance()
+    val info = vm.placesOnPhone
+    Heading("Places on this phone")
+    val have = status.count ?: info?.count ?: 0
+    val all = vm.serverPlaces
+    Text(
+        if (all != null && all > 0) "${nf.format(have)} of ${nf.format(all)} places" else "${nf.format(have)} places",
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    if (status.running) {
+        if (all != null && all > 0) LinearProgressIndicator(progress = { (have.toFloat() / all).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+        else LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text("Updating\u2026", style = MaterialTheme.typography.bodyMedium)
+    }
+    info?.let { i ->
+        val last = i.syncedAt?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.let {
+            android.text.format.DateUtils.getRelativeTimeSpanString(it.toEpochMilli()).toString()
+        }
+        Text(
+            listOfNotNull(Formatter.formatShortFileSize(context, i.bytes), last?.let { "updated $it" }).joinToString(" \u00b7 "),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    status.problem?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = vm.keepCopy, role = Role.Switch) { vm.changeKeepCopy(it) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Keep all places on this phone (over Wi-Fi)", style = MaterialTheme.typography.bodyLarge)
+            Text("Updated when you open the app. Map, search and details then work without a connection.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = vm.keepCopy, onCheckedChange = null)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { if (vm.copyOnMeteredConnection()) askMetered = true else vm.updateCopyNow() }, enabled = !status.running) { Text("Update now") }
+        TextButton(onClick = { askDelete = true }, enabled = have > 0) { Text("Delete from this phone") }
+    }
+    if (askMetered) {
+        AlertDialog(
+            onDismissRequest = { askMetered = false },
+            title = { Text("Update over mobile data?") },
+            text = { Text("This connection may cost money. The update brings about ${Formatter.formatShortFileSize(context, vm.copyEstimateBytes())}.") },
+            confirmButton = { TextButton(onClick = { askMetered = false; vm.updateCopyNow() }) { Text("Update") } },
+            dismissButton = { TextButton(onClick = { askMetered = false }) { Text("Cancel") } },
+        )
+    }
+    if (askDelete) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text("Delete the places from this phone?") },
+            text = { Text("The map, search and details then need a connection. Saved maps stay. Switch \u201cKeep all places\u201d on to bring them back.") },
+            confirmButton = { TextButton(onClick = { askDelete = false; vm.deleteCopy() }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text("Cancel") } },
+        )
     }
 }

@@ -9,6 +9,7 @@ import { createDirections } from "/static/directions.js";
 import { lists } from "/static/lists.js";
 import { createLooks } from "/static/looks.js";
 import { osmSection } from "/static/osm.js";
+import { createRegions } from "/static/regions.js";
 import { drawSettings } from "/static/settings.js";
 import { createShell } from "/static/shell.js";
 import { createStream } from "/static/stream.js";
@@ -21,7 +22,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   // Names this page to the server, which sends news about its view to it alone.
   const client = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   const news = createStream(API + "/events?client=" + client);
-  let map, cfg, looks, layers = [], directions = null, addresses = null, category = "", lastResults = [], moveTimer = 0, inflight = null, me = null;
+  let map, cfg, looks, layers = [], directions = null, addresses = null, regions = null, category = "", lastResults = [], moveTimer = 0, inflight = null, me = null;
 
   const send = async (method, path, body, signal) => {
     const r = await fetch(API + path, { method, body: body && JSON.stringify(body), headers: body && { "Content-Type": "application/json" }, signal, credentials: "same-origin" });
@@ -64,7 +65,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
 
   function settings() {
     leavePanel(); leaveDirections();
-    drawSettings($("settings"), { ...$("shell").dataset, layers: () => showLayers(true) });
+    drawSettings($("settings"), { ...$("shell").dataset, layers: () => showLayers(true), regions: regions && (() => regions.open({ text: "Settings", go: settings, at: "settings" })) });
     shell.back = explore;
     shell.show("settings", "settings", "full");
   }
@@ -103,6 +104,11 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       search: async (q, signal) => { const c = map.getCenter().wrap(); return (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${c.lat.toFixed(4)}&lon=${c.lng.toFixed(4)}&limit=5`, signal)).places; } });
     news.on("lists", lists.load); news.on("open", lists.load);
     if (cfg.addresses) addresses = createAddresses({ el, link, get, openPlace, directions: () => directions, saver: lists.saver, panel, begin: shell.begin }, cfg.addresses);
+    if (cfg.areas) {
+      regions = createRegions({ get, post, send, panel, credit: cfg.areas.credit, map: () => map, middle: () => map.getCenter().wrap(),
+        fit: ([w, s, e, n]) => map.fitBounds([[w, s], [e, n]], { padding: 40, maxZoom: 14 }) });
+      news.on("region", regions.changed);
+    }
     if (cfg.directions) startDirections();
     map = new maplibregl.Map({
       container: "map", style: looks.now.styleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat], zoom: cfg.defaultZoom, ...spotOf(location.hash),
@@ -196,6 +202,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       placesAt: (pt) => (directions?.picking() ? [0] : placesAt(pt, 4)), // that click is not for the layers
       legend: $("legend-" + l.id), client, on: news.on }); l.show(map, isOn(l)); }
     directions?.add(map, names);
+    regions?.add(map);
     draw();
   }
 

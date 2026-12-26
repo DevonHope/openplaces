@@ -1,0 +1,12 @@
+services
+stores
+restaurants
+organizations
+health
+construction companies
+hair salons
+car repair
+hotels
+farms
+community
+government

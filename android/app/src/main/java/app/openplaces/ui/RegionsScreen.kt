@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -84,7 +85,7 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Download regions") },
+                title = { Text("Regions") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
             )
         },
@@ -103,8 +104,8 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
             if (rows.isEmpty() && !model.loading) {
                 item {
                     Text(
-                        "No regions yet. Tap \u201cAdd region\u201d and frame an area up to 50 km across: your server collects " +
-                            "every place in it, and you can then save it on this phone.",
+                        "No regions yet. Tap \u201cAdd region\u201d and choose a city, town or region: your server collects " +
+                            "every place in it, they come to this phone with the copy of all places, and its map is saved here.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -113,9 +114,7 @@ fun RegionsScreen(vm: MainViewModel, onBack: () -> Unit, onAdd: () -> Unit) {
                 RegionCard(
                     row = row,
                     progress = model.saving[row.id],
-                    error = model.saveErrors[row.id],
-                    canSave = vm.server != null && row.server != null,
-                    onSave = { row.server?.let(model::save) },
+                    note = model.notes[row.id],
                     baseMapLabel = { url -> app.openplaces.data.Looks.nameOf(vm.looks, url) },
                     onRemove = { removing = row.id },
                 )
@@ -142,7 +141,8 @@ private fun Header(vm: MainViewModel) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            "Your server collects everything in a region; save it here to search and browse it without a connection.",
+            "Your server collects everything in a region. Its places come to this phone with the copy of all places; " +
+                "once it is done, its map is saved here over Wi-Fi.",
             style = MaterialTheme.typography.bodyMedium,
         )
         val status by vm.events.status.collectAsState()
@@ -155,10 +155,8 @@ private fun Header(vm: MainViewModel) {
         live?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
         model.listError?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error) }
         if (model.saved.isNotEmpty()) {
-            val places = model.saved.values.sumOf { it.placeCount }
             Text(
-                "On this phone: ${model.saved.size} region(s), ${NumberFormat.getIntegerInstance().format(places)} places, " +
-                    Formatter.formatShortFileSize(context, model.bytesUsed),
+                "Maps on this phone: ${model.saved.size}, ${Formatter.formatShortFileSize(context, model.mapBytes)}",
                 style = MaterialTheme.typography.labelLarge,
             )
         }
@@ -169,10 +167,8 @@ private fun Header(vm: MainViewModel) {
 @Composable
 private fun RegionCard(
     row: RegionRow,
-    progress: SaveProgress?,
-    error: String?,
-    canSave: Boolean,
-    onSave: () -> Unit,
+    progress: Float?,
+    note: String?,
     onRemove: () -> Unit,
     baseMapLabel: (String?) -> String?,
 ) {
@@ -205,33 +201,19 @@ private fun RegionCard(
             }
             val saved = row.saved
             when {
-                progress is SaveProgress.Places -> SavingLine("Saving places: ${nf.format(progress.count)}", null)
-                progress is SaveProgress.Map -> SavingLine("Saving the map: ${(progress.fraction * 100).toInt()}%", progress.fraction)
-                saved != null -> {
-                    val newer = row.server?.let { it.isDone && (it.finishedAt != saved.serverFinishedAt || it.placeCount != saved.placeCount) } == true
-                    Text(
-                        "On this phone: ${nf.format(saved.placeCount)} places, " +
-                            (baseMapLabel(saved.styleUrl)?.let { "$it map" } ?: "map") +
-                            " ${Formatter.formatShortFileSize(context, saved.mapBytes)}" +
-                            if (newer) " · newer data on the server" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                row.server?.isDone == true -> Text("Ready to save", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                progress != null -> SavingLine("Saving the map: ${(progress * 100).toInt()}%", progress)
+                saved != null -> Text(
+                    (baseMapLabel(saved.styleUrl)?.let { "$it map" } ?: "Map") + " saved on this phone, ${Formatter.formatShortFileSize(context, saved.mapBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                row.server?.wide == true -> Text("The towns of a whole province or country: no map is saved for it.", style = MaterialTheme.typography.bodySmall)
+                row.server?.isDone == true && note == null -> Text("Its map is saved over Wi-Fi.", style = MaterialTheme.typography.bodySmall)
+                row.server != null && note == null -> Text("Its map is saved once it is done.", style = MaterialTheme.typography.bodySmall)
             }
-            error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onRemove) { Text("Remove") }
-                if (canSave && progress == null) {
-                    Spacer(Modifier.width(8.dp))
-                    val label = when {
-                        saved != null -> "Update"
-                        row.server?.isDone == true -> "Save to phone"
-                        else -> "Save what's known"
-                    }
-                    FilledTonalButton(onClick = onSave) { Text(label) }
-                }
+                TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove") }
             }
         }
     }
@@ -258,7 +240,7 @@ private fun RemoveDialog(row: RegionRow, onDismiss: () -> Unit, onConfirm: (also
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (row.saved != null) {
-                    Text("Deletes this region's places and map from the phone. Places another saved region covers stay.")
+                    Text("Deletes this region's map from the phone. Its places stay in the copy of all places.")
                 }
                 if (row.server != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

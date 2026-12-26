@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"openplaces/internal/osm"
 )
 
 // Tables behind collecting: what has been searched where, and the regions users asked for.
@@ -139,6 +142,7 @@ type Region struct {
 	Name          string     `json:"name"`
 	BBox          [4]float64 `json:"bbox"`
 	Details       bool       `json:"details"`
+	Wide          bool       `json:"wide"` // the towns of a province or country, rather than an area
 	Status        string     `json:"status"`
 	SearchesDone  int        `json:"searchesDone"`
 	SearchesTotal int        `json:"searchesTotal"`
@@ -173,6 +177,7 @@ func (s *Store) regions(ctx context.Context, where string, args ...any) ([]Regio
 		if err := json.Unmarshal([]byte(outline), &r.Outline); err != nil {
 			return nil, err
 		}
+		r.Wide = r.Background && (r.BBox[3]-r.BBox[1] > 1.5 || r.BBox[2]-r.BBox[0] > 3)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -187,8 +192,8 @@ func (s *Store) withProgress(ctx context.Context, r *Region) error {
 	}
 	var looked int
 	var listed int // OSM's own places have no listing to open
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE source<>'osm'), count(detail_at) FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
-		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon).Scan(&r.PlaceCount, &listed, &looked); err != nil {
+	from, args := b.spots()
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*), count(*) FILTER (WHERE p.id < %d), count(p.detail_at) FROM `, osm.FirstID)+from, args...).Scan(&r.PlaceCount, &listed, &looked); err != nil {
 		return err
 	}
 	if r.Details {
@@ -266,7 +271,7 @@ func (s *Store) NextRegion(ctx context.Context, backlog bool) (*Region, error) {
 }
 
 func (s *Store) UnfinishedRegions(ctx context.Context, user string) (n int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM regions WHERE user=? AND status<>'done'`, user).Scan(&n)
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM regions WHERE user=? AND status<>'done' AND NOT background`, user).Scan(&n)
 	return n, err
 }
 
@@ -303,50 +308,35 @@ func (s *Store) AddRegion(ctx context.Context, r Region, tasks []Task) (int64, e
 	return id, tx.Commit()
 }
 
-// ExtendRegions adds tasks to every region that is still being collected; the backlog isn't
-// one of them. more gets the searches a region has already.
-func (s *Store) ExtendRegions(ctx context.Context, more func(r Region, has map[string]bool) []Task) error {
-	rs, err := s.regions(ctx, `WHERE status IN ('queued','collecting') AND user<>?`, backlogUser)
+// CountIn is the number of known places in b.
+func (s *Store) CountIn(ctx context.Context, b BBox) (n int, err error) {
+	from, args := b.spots()
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM `+from, args...).Scan(&n)
+	return n, err
+}
+
+// GrowRegion adds more searches in a tile of a region, unless they are there. A group of them
+// waits for the group before it in all other tiles.
+func (s *Store) GrowRegion(ctx context.Context, region int64, t Tile, queries []string, group int) error {
+	if len(queries) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	for _, r := range rs {
-		has := map[string]bool{}
-		rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT query FROM region_tasks WHERE region_id=?`, r.ID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var q string
-			if err := rows.Scan(&q); err != nil {
-				rows.Close()
-				return err
-			}
-			has[q] = true
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
-		}
-		tasks := more(r, has)
-		if len(tasks) == 0 {
-			continue
-		}
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		for i, t := range tasks {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO region_tasks(region_id,z,x,y,query,seq)
-				VALUES (?,?,?,?,?,?)`, r.ID, t.Z, t.X, t.Y, t.Query, 1_000_000+i); err != nil { // after the first ones
-				tx.Rollback()
-				return err
-			}
-		}
-		if err := tx.Commit(); err != nil {
+	defer tx.Rollback()
+	var first int // the tile's place in the region's order
+	if err := tx.QueryRow(`SELECT coalesce(min(seq),0) FROM region_tasks WHERE region_id=? AND z=? AND x=? AND y=?`, region, t.Z, t.X, t.Y).Scan(&first); err != nil {
+		return err
+	}
+	for i, q := range queries {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO region_tasks(region_id,z,x,y,query,seq) SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM regions WHERE id=?1)`,
+			region, t.Z, t.X, t.Y, q, (i/group+1)*10_000_000+first); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 func (s *Store) DeleteRegion(ctx context.Context, user string, id int64) error {
@@ -418,9 +408,10 @@ type Listing struct {
 
 // NeedDetails lists places in b that were not opened in detail since the given time.
 func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit int) ([]Listing, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places
-		WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND coalesce(detail_at,0) < ? AND source<>'osm' ORDER BY review_count DESC LIMIT ?`,
-		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon, since.Unix(), limit)
+	from, args := b.spots()
+	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places WHERE id IN (
+		SELECT p.id FROM `+from+` AND coalesce(p.detail_at,0) < ? AND p.id < ? ORDER BY max(p.review_count, p.prominence) DESC LIMIT ?) ORDER BY review_count DESC`,
+		append(args, since.Unix(), osm.FirstID, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -471,7 +462,8 @@ func (s *Store) EachInBBox(ctx context.Context, b BBox, f func(Place) error) err
 }
 
 func (s *Store) idsInBBox(ctx context.Context, b BBox) (out []any, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
+	from, args := b.spots()
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM `+from, args...)
 	if err != nil {
 		return nil, err
 	}

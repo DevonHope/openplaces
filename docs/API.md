@@ -76,7 +76,9 @@ What a client needs. Read it at launch, and again when the app returns to the fr
   "trafficColors": {"tiles": "/api/v1/traffic-colors/{z}/{x}/{y}", "tileSize": 512, "minZoom": 8, "maxZoom": 17,
                     "attribution": "Traffic © 2026 HERE", "terms": "https://legal.here.com/…"},
   "addresses": {"count": 4900000, "credits": [{"name": "City of Springfield", "credit": "© City of Springfield, open licence",
-                "url": "https://data.example.org/licence", "houses": 520000}]}
+                "url": "https://data.example.org/licence", "houses": 520000}]},
+  "areas": {"credit": "© OpenStreetMap contributors"},
+  "sync": {"places": 214000}
 }
 ```
 
@@ -85,6 +87,8 @@ What a client needs. Read it at launch, and again when the app returns to the fr
 `imagery` are pictures from above: lay them, later ones on top, below the first layer with names. An entry with
 `bounds` (west, south, east, north) exists only there. With `dark`, names of our own need light text. Show each
 `credit`. `mapStyleUrl` is the standard look for clients that don't know `looks`.
+
+`areas` (regions can be found by name) and `sync` (a copy of all places for the phone) are missing on older servers.
 
 `directions`, `closures` and `trafficColors` are `null` when this server doesn't have them (or can't
 reach its router right now): hide what belongs to them. See [Directions](#directions).
@@ -128,31 +132,72 @@ Body: `{"q": "ramen", "lat": 51.5, "lon": -0.12}` (`lat`/`lon`: the map centre, 
 Answer: `{"places": [PlaceSummary, …]}`. 503 when the server has no collector or the
 source can't be reached: keep the stored results.
 
+### `GET /api/v1/areas?q=`
+
+Cities, towns, villages and larger regions by name, to add one as a region. For type-ahead: ask after a pause of
+300 ms in the typing, from 2 characters, and drop answers to older text. The server asks a place-name service
+([Photon](https://photon.komoot.io), OpenStreetMap data) and keeps the answers for a day; it sends the typed text
+and nothing about the user. Optional `lat` and `lon` (the map's middle) prefer what is near. Only offered when
+`/config` has `areas`; its `credit` belongs below the results.
+
+```json
+{"areas": [
+  {"id": "R51800", "name": "Springfield", "kind": "town", "in": "Exampleshire, England, United Kingdom",
+   "lat": 51.5, "lon": -0.12, "bbox": [-0.20, 51.45, -0.05, 51.55], "km": [10.4, 11.1], "tooLarge": false}
+]}
+```
+
+`kind`: `city`, `town`, `village`, `suburb`, `region` (counties, districts and the like) or `province`. `km`: width and
+height. `tooLarge`: more than 150 km wide or high; show it, but say that its towns have to be added one by one.
+At most 8, best first. 503 when the service can't be reached.
+
 ### Regions
 
-A region is a rectangle a user picked to be collected in full. The server works through
-it in the background, sharing what is already known, and phones can then save it for
-offline use.
+A region is an area a user picked, by name, to be collected in full. The server works through it in the background,
+sharing what is already known.
 
 | Request | Answer |
 |---|---|
 | `GET /api/v1/regions` | `{"regions": [Region, …]}`: the user's own, newest first |
-| `POST /api/v1/regions` with `{"name": "Old Town", "bbox": [minLon,minLat,maxLon,maxLat], "details": true}` | 201 and the `Region`. 400 if a side is over 50 km or the name is not 1-60 characters; 409 with 10 unfinished regions; 503 without a collector |
+| `POST /api/v1/regions` with `{"name": "Springfield", "bbox": [minLon,minLat,maxLon,maxLat], "details": true}` | `name` and `bbox` as `/areas` gave them. 201 and the `Region`. 400 if a side is over 150 km or the name is not 1-60 characters; 409 with 10 unfinished regions; 503 without a collector |
 | `GET /api/v1/regions/{id}` | `Region` |
 | `DELETE /api/v1/regions/{id}` | 204. Stops collecting; places stay on the server |
-| `GET /api/v1/regions/{id}/places` | every place in the rectangle as `application/x-ndjson`, one full `Place` per line (gzip if accepted). Works at any time, also before the region is done |
+| `GET /api/v1/regions/{id}/places` | for apps before 0.13, which save places by region: every place in the rectangle as `application/x-ndjson`, one full `Place` per line (gzip if accepted) |
 
 ```json
-{"id": 3, "name": "Old Town", "bbox": [-0.14, 51.49, -0.10, 51.52], "details": true,
+{"id": 3, "name": "Springfield", "bbox": [-0.20, 51.45, -0.05, 51.55], "details": true, "wide": false,
  "status": "collecting", "searchesDone": 40, "searchesTotal": 230,
  "detailsDone": 0, "detailsTotal": 0, "placeCount": 812,
  "createdAt": "2026-12-21T17:30:00Z", "finishedAt": null}
 ```
 
-A side is measured through the middle of the rectangle, as great-circle distance.
 `details: true` also opens every place for its reviews, which is much slower. `status` is
-`queued`, `collecting`, `details` or `done`. Totals can grow while collecting, because busy
-areas are searched more closely.
+`queued`, `collecting`, `details` or `done`. Totals grow while collecting: a dozen broad searches in every square
+come first, and squares with more in them are then searched more closely. `wide: true` marks the towns of a whole
+province or country, which the server's owner had collected (`openplaces add-towns`): its box is no area to save a map of.
+
+### `GET /api/v1/sync?after=&limit=`
+
+Every place the server knows, for a copy on the phone that is kept up to date. Answers `application/x-ndjson` (ask
+for gzip: about 90 bytes a place). Start without `after`; `limit` is 1-20000 (default 10000) changes.
+
+```json
+{"id": 17, "n": "Cafe Example", "c": "Cafe", "k": ["Coffee shop"], "y": 51.5, "x": -0.12, "a": "1 High St", "r": 4.5, "v": 120, "p": "$$", "w": 120, "o": 1024000000001, "t": "+44 20 7946 0000", "u": "https://cafe.example.org", "h": [[1, "9 a.m.–5 p.m."]]}
+{"id": 18, "gone": true}
+{"after": "4211", "more": true}
+```
+
+- A place: `n` name, `c` its kind, `k` further kinds, `y` lat, `x` lon, `a` address, `r` rating, `v` number of reviews,
+  `p` price, `w` how well known (`prominence`), `o` the id of the OpenStreetMap-only place it replaces (`osmPlaceId`),
+  `t` phone, `u` website, `h` opening hours as `[weekday (1 = Monday), text]`. What is unknown is left out.
+- `gone`: delete it.
+- The last line says where to go on. Store it **together with** the places of the same answer, then ask again with
+  `after` while `more` is true. An answer without a last line broke off: drop it and ask for it again.
+- A place comes again whenever it changed, so later lines win. 410 when `after` is from another database: delete the
+  copy and start again.
+- `/config` has `sync` with the number of `places`, for a size estimate before the first time.
+
+Reviews, photos and descriptions are not in it: `/places/{id}` has them. Fetch on a connection that isn't metered.
 
 ### `GET /api/v1/events`
 

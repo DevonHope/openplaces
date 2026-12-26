@@ -53,7 +53,7 @@ they or a friend run.
   don't show twice; labels use a font the style already serves, upright preferred. The open
   place is highlighted. A tap counts places within a finger's width (24 dp); if several sit
   on the same spot (a mall, a market hall) a list lets you pick. Same look and behaviour
-  from saved regions offline, and the same as the web map.
+  from the phone's copy offline, and the same as the web map.
 - **OpenStreetMap data.** Places carry `prominence` (how well known; a big park ranks with
   busy cafés), and markers keep the server's order. The details say "Confirmed by
   OpenStreetMap" or "From OpenStreetMap", what was filled in from there, what OpenStreetMap
@@ -199,33 +199,46 @@ they or a friend run.
   navigation app you use (built-in routing is planned for later). **Share** sends the name,
   address and a `geo:` link. **View source listing** opens the original listing.
 - My-location button. Location permission is asked only when you tap it.
-- Settings: server address and device token, *Test connection*, Appearance, *Download
-  regions*, *Sign out*.
-- **Download regions.** *Add region* shows a map under a fixed frame: pan and zoom to frame
-  an area (the frame shows its size in km and turns red past 50 km a side), name it, choose
-  *Include reviews (slower)* (on by default) and confirm. The server then collects every
-  place in it. While the regions screen is open (and the app is in front) it keeps one
-  `/events` stream open for live progress (the same connection the map uses), reconnecting
-  with a backoff (1 s doubling to 60 s) and closing a few seconds after you leave the map and
-  regions screens or the app goes to the background.
-- **Saving a region on the phone.** *Save to phone* (later *Update*) streams
-  `/regions/{id}/places` line by line into an on-device SQLite database and saves the map
-  for that rectangle with MapLibre's offline manager (current style, zoom 0-14, at most
-  50,000 tiles across all saved regions; the app says so if a region would exceed it). A
-  region you added is saved automatically when it reaches `done` while the screen is open;
-  otherwise it shows *Ready to save*. A save is staged first and swapped in by one
-  transaction once places and map are both in, so a failed or interrupted save never leaves
-  a half-replaced copy (leftovers are cleaned up at the next start). *Remove* deletes the
-  phone's copy (places another saved region covers stay) and, if you tick the box, the
-  region on the server. The screen shows the space used.
-- **Saved regions and looks.** A region's map is saved with the look chosen at the time,
-  and the list says which one. Offline, if the chosen look isn't one a region was saved
-  with, the map switches to the saved one (the Layers sheet says so) and switches back once
-  the server is reachable. *Update* re-saves a region with the current look.
+- Settings: server address and device token, *Test connection*, Appearance, *Places on this
+  phone*, *Regions*, *Sign out*.
+- **Regions.** *Add region* is a search field that finds only cities, towns and regions
+  (`/areas`: after a 300 ms pause, from 2 letters, the map's middle first; answers to older
+  text are dropped). Rows show the name, kind, what it is in and its size; one too large
+  (over 150 km) is shown but can't be added, and says to add its towns one by one. Choosing
+  one shows its box on a small map, *Include reviews (slower)* and *Add region*; its name
+  and box go to the server as they came. Nothing found, offline, a 503 and a server without
+  `areas` each say so in words; the place-name credit is below the results. The *Regions*
+  list shows each region's progress live (one `/events` stream while the screen is open,
+  shared with the map) and whether its map is saved. A region's map is saved by itself once
+  the region is done, over a connection that isn't metered (MapLibre's offline manager,
+  zoom 0-14, at most 50,000 tiles across all maps; a map that would pass that, or a `wide`
+  region, isn't saved and the list says why). *Remove* deletes the map and, if ticked, the
+  region on the server. A map keeps the look it was saved with; offline the map switches to
+  a saved look (the Layers sheet says so).
+- **Places on this phone.** The app keeps a copy of every place the server knows (`/sync`),
+  so the map, search, kinds and details work without a connection, also outside regions.
+  It catches up when the app is opened and the connection isn't metered, and when Wi-Fi
+  arrives while the app is open (Android's network callback; no timers). It asks for
+  answers of 2,000 changes, each kept in one transaction with its `after`, so it goes on
+  where it stopped; an answer without its last line is asked for again, a 410 starts again
+  from nothing, a place that replaces an OpenStreetMap-only one drops it. It runs in a
+  WorkManager job (one at a time, off the main thread; it may go on in the background over
+  Wi-Fi) and stops to keep 500 MB free on the phone. Settings shows how many of how many,
+  the size, the last update and the progress, the switch *Keep all places on this phone
+  (over Wi-Fi)* (on by default), *Update now* (asks first on a metered connection, with an
+  estimate) and *Delete from this phone*. Signing out or another server deletes the copy.
 - **Offline.** When the server can't be reached (no connection, not an HTTP error), the
-  map, search, category chips and place details answer from the saved regions, with a small
-  "Offline: saved regions only" banner. Signing out, or connecting a different server,
-  deletes all saved regions.
+  map, search, category chips and place details answer from the copy, with a small
+  "Offline: places from this phone" banner; details then say that reviews, photos and
+  descriptions need a connection. The map also uses the copy when the server takes longer
+  than 4 s.
+- **The copy's database** (`offline.db`): places keyed by a grid cell in Z order, so an area
+  is a few key ranges; covering indexes on prominence (all, and by kind) for wide views; the
+  app reads whichever touches fewer rows by a count per 1/4° cell. Names, kinds and addresses
+  are in an FTS4 table (unicode61: accents and case ignored) that reads them from the places
+  table, so text is stored once; the last word matches as a beginning; nearest first within
+  a pool of 200 found in growing areas around the map's middle. Opening hours stay as the
+  server's JSON; ratings are kept × 10 as integers.
 - **My lists.** Everybody keeps lists of places for themselves (Homes, Work places, Want to
   go, Been there, and their own). *Save* on a place, or on an address or dropped pin (with an
   optional name such as "Mum's"), opens all lists as toggles, an edit for the note, date and
@@ -264,8 +277,8 @@ they or a friend run.
 - Links from place data are opened only if they are `http(s)` web links.
 - Lists are private: their content is never logged, and the copy for offline use lives in the
   app's no-backup folder (`lists.json`), tied to the server it came from.
-- Saved regions live in the app's private database (`offline.db`) and MapLibre's offline
-  store, both excluded from backups like everything else.
+- The copy of places and the saved maps live in the app's private database (`offline.db`)
+  and MapLibre's offline store, both excluded from backups like everything else.
 - Permissions: `INTERNET`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`,
   `REQUEST_INSTALL_PACKAGES` and `ACCESS_NETWORK_STATE`, nothing else; the build fails if the
   APK asks for anything more. `ACCESS_NETWORK_STATE` is for WorkManager: uploads wait for a
@@ -356,7 +369,7 @@ app/src/main/java/app/openplaces/
   data/Geo.kt             bbox maths, region size in km, search merging, GeoJSON, geo: links
   data/Sse.kt             Server-Sent Events parser and /events event types
   data/EventHub.kt        the one shared /events connection and its status
-  data/OfflineStore.kt    saved regions: NDJSON import, atomic swap, offline queries (SQL
+  data/OfflineStore.kt    the copy of all places (Grid keys, full-text search) and saved maps (SQL
                           behind a small SqlDb interface)
   data/AndroidSql.kt      SqlDb on android.database.sqlite (offline.db)
   data/SettingsStore.kt   app-private SharedPreferences
@@ -369,9 +382,12 @@ app/src/main/java/app/openplaces/
   ui/PlacesList.kt        the list of places in view, its sort and filter chips, view switch
   ui/Theme.kt             themes, colours, high contrast; ui/Palettes.kt is generated
   ui/SettingsScreen.kt    server, token, test connection, appearance, sign out
-  ui/RegionsModel.kt      regions list, live progress over /events, save / update / remove
-  ui/RegionsScreen.kt     "Download regions" list
-  ui/AddRegionScreen.kt   frame an area on a map and ask the server to collect it
+  ui/RegionsModel.kt      regions list, live progress over /events, maps saved over Wi-Fi, remove
+  ui/RegionsScreen.kt     "Regions" list
+  ui/AddRegionScreen.kt   find a city, town or region by name and ask the server to collect it
+  ui/AreaSearch.kt        the area search while typing (pause, older answers dropped)
+  data/PlaceSync.kt       the /sync protocol: answers kept with their `after`, 410, broken-off answers
+  sync/PlaceSyncWork.kt   starting the copy (opened, Wi-Fi arrived), the WorkManager job
   ui/MapTiles.kt          MapLibre offline map downloads
   ui/MapOverlays.kt       the interface optional overlay layers implement (docs/LAYERS.md)
   data/PlaceMarkers.kt    marker kinds and colours, ranking, tap selection

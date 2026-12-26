@@ -6,30 +6,43 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
 
-/** The offline database file, `offline.db` in the app's private data. */
-class OfflineDbHelper(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, null, OfflineSchema.VERSION) {
-    init {
-        // Reads (the map, search) keep working while a region is being imported.
-        setWriteAheadLoggingEnabled(true)
+/**
+ * `offline.db` in the app's private data: the copy of all places and the saved maps. One for
+ * the process, shared by the screens and the sync job. Open it off the main thread (opening
+ * may migrate it).
+ */
+class OfflineDb private constructor(context: Context) {
+    private val app = context.applicationContext
+    private val helper = object : SQLiteOpenHelper(app, NAME, null, CopySchema.VERSION) {
+        override fun onConfigure(db: SQLiteDatabase) {
+            // The map and search keep reading while the sync writes.
+            db.enableWriteAheadLogging()
+        }
+
+        override fun onCreate(db: SQLiteDatabase) = CopySchema.statements.forEach(db::execSQL)
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            CopySchema.upgrade(oldVersion).forEach(db::execSQL)
+            CopySchema.statements.forEach(db::execSQL)
+        }
     }
 
-    override fun onCreate(db: SQLiteDatabase) {
-        OfflineSchema.statements.forEach(db::execSQL)
-    }
-
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        OfflineSchema.upgrade(oldVersion).forEach(db::execSQL)
-        OfflineSchema.statements.forEach(db::execSQL)
-    }
+    val copy: PlaceCopy by lazy { PlaceCopy(AndroidSqlDb(helper.writableDatabase)) }
 
     /** Bytes on disk, including the write-ahead log. */
-    fun sizeBytes(context: Context): Long {
-        val f = context.getDatabasePath(NAME)
+    fun sizeBytes(): Long {
+        val f = app.getDatabasePath(NAME)
         return listOf(f, File(f.path + "-wal"), File(f.path + "-shm")).sumOf { if (it.exists()) it.length() else 0L }
     }
 
     companion object {
         const val NAME = "offline.db"
+
+        @android.annotation.SuppressLint("StaticFieldLeak") // the application context only
+        @Volatile private var instance: OfflineDb? = null
+
+        fun get(context: Context): OfflineDb =
+            instance ?: synchronized(this) { instance ?: OfflineDb(context).also { instance = it } }
     }
 }
 

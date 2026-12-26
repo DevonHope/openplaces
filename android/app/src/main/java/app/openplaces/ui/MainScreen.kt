@@ -492,7 +492,7 @@ private fun LayersSheet(vm: MainViewModel, onDismiss: () -> Unit) {
             Text(
                 when {
                     vm.showingSavedStyle -> "Offline: showing the map your regions were saved with. Your choice comes back once the server is reachable."
-                    vm.hasOfflineData -> "Saved regions keep the look they were saved with; tap Update on a region to save it with this one."
+                    vm.hasOfflineData -> "Saved maps keep the look they were saved with; remove a region's map and it is saved again with this one over Wi-Fi."
                     else -> "Automatic is ${vm.looks.firstOrNull { it.id == Looks.STANDARD }?.name ?: "Standard"} by day" +
                         (if (vm.looks.any { it.id == Looks.DARK }) " and Dark in the dark theme." else ".")
                 },
@@ -582,7 +582,7 @@ private fun SearchField(
 private fun OfflineBanner(onRetry: () -> Unit) {
     Surface(shape = RoundedCornerShape(20.dp), shadowElevation = 2.dp, color = MaterialTheme.colorScheme.tertiaryContainer) {
         Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Offline: saved regions only", style = MaterialTheme.typography.labelLarge)
+            Text("Offline: places from this phone", style = MaterialTheme.typography.labelLarge)
             TextButton(onClick = onRetry) { Text("Retry") }
         }
     }

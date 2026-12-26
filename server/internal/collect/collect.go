@@ -32,6 +32,29 @@ var queryList string
 // Queries are the searches that make up "everything here", most wanted first.
 var Queries = strings.Split(strings.TrimSpace(queryList), "\n")
 
+//go:embed scouts.txt
+var scoutList string
+
+// Scouts are broad searches that come first in every tile of a region. In a village they find
+// about half of everything; how much they find says how closely a tile is worth looking at.
+var Scouts = strings.Split(strings.TrimSpace(scoutList), "\n")
+
+//go:embed towns.txt
+var townList string
+
+// closer are the searches of a region after the Scouts: first those that found most of what was
+// left in three small towns searched in full, then the other Queries. (The Scouts alone found
+// half of everything there, with the next 12 two thirds.)
+var closer = func() []string {
+	out := strings.Split(strings.TrimSpace(townList), "\n")
+	for _, q := range Queries {
+		if !slices.Contains(out, q) && !slices.Contains(Scouts, q) {
+			out = append(out, q)
+		}
+	}
+	return out
+}()
+
 const (
 	fresh          = 30 * 24 * time.Hour // searched areas count as known this long
 	freshDetail    = 90 * 24 * time.Hour
@@ -41,13 +64,14 @@ const (
 	fullAnswer     = 45   // from this many results on, a search may have been cut off
 	busyTile       = 15   // ... if at least this many of them lie in the tile itself
 	viewTiles      = 6    // tiles that make up a view, if small enough ones exist
-	maxRegionTiles = 1000 // of zoom minZoom; tiles get small near the poles
+	maxRegionTiles = 4000 // of zoom minZoom; tiles get small near the poles
 	maxViewTile    = 12   // a view with more of the largest tiles is too large to collect
-	MaxSideKm      = 50
+	MaxSideKm      = 150
+	perRun         = 12 // searches in one run of the scraper
 )
 
 var (
-	ErrTooLarge = errors.New("a region may be at most 50 km wide and high")
+	ErrTooLarge = fmt.Errorf("a region may be at most %d km wide and high", MaxSideKm)
 	ErrTooMany  = errors.New("wait for one of your 10 unfinished regions first")
 )
 
@@ -111,7 +135,7 @@ func New(st *store.Store, run Runner) *Collector {
 		pause: func(background bool) time.Duration {
 			avg := 8.0
 			if background {
-				avg = 60
+				avg = 15
 			}
 			return time.Duration((0.5 + rand.Float64()) * avg * float64(time.Second))
 		},
@@ -127,9 +151,6 @@ func wake(c chan struct{}) {
 
 // Start works through views and regions until ctx ends.
 func (c *Collector) Start(ctx context.Context) {
-	if err := addNewQueries(ctx, c.st); err != nil {
-		log.Printf("collect: %v", err)
-	}
 	go c.loop(ctx, c.wakeV, c.viewStep)
 	go c.loop(ctx, c.wakeR, c.regionStep)
 }
@@ -213,7 +234,7 @@ func (c *Collector) search(ctx context.Context, tasks []store.Task, hurry bool) 
 	}
 	split := make([]bool, len(tasks))
 	for i, t := range tasks {
-		split[i] = total[i] >= fullAnswer && here[i] >= busyTile && t.Z < maxZoom
+		split[i] = total[i] >= fullAnswer && here[i] >= busyTile && t.Z < maxZoom && slices.Contains(Queries, t.Query) // not for the broad ones
 		if err := c.st.SetCovered(ctx, t, split[i]); err != nil {
 			return nil, c.failed(err)
 		}
@@ -482,7 +503,7 @@ func (c *Collector) AddRegion(ctx context.Context, user, name string, b store.BB
 	return c.st.Region(ctx, user, id)
 }
 
-// QueueRegion stores r with one search per tile and query.
+// QueueRegion stores r with the first searches for its tiles; regionStep adds the rest.
 func QueueRegion(ctx context.Context, st *store.Store, r store.Region) (int64, error) {
 	var tiles []store.Tile
 	for _, t := range tilesIn(r.Box(), minZoom) {
@@ -490,36 +511,40 @@ func QueueRegion(ctx context.Context, st *store.Store, r store.Region) (int64, e
 			tiles = append(tiles, t)
 		}
 	}
-	// The most wanted searches come first everywhere, so the whole region fills in early.
+	return queueTiles(ctx, st, r, tiles)
+}
+
+func queueTiles(ctx context.Context, st *store.Store, r store.Region, tiles []store.Tile) (int64, error) {
 	var tasks []store.Task
-	const group = 12
-	for i := 0; i < len(Queries); i += group {
-		for _, t := range tiles {
-			for _, q := range Queries[i:min(i+group, len(Queries))] {
-				tasks = append(tasks, store.Task{Tile: t, Query: q})
-			}
+	for _, t := range tiles {
+		for _, q := range Scouts {
+			tasks = append(tasks, store.Task{Tile: t, Query: q})
 		}
 	}
 	return st.AddRegion(ctx, r, tasks)
 }
 
-// addNewQueries gives regions still being collected the searches that joined Queries since
-// they were made.
-func addNewQueries(ctx context.Context, st *store.Store) error {
-	return st.ExtendRegions(ctx, func(r store.Region, has map[string]bool) []store.Task {
-		var tasks []store.Task
-		for _, q := range Queries {
-			if has[q] {
-				continue
-			}
-			for _, t := range tilesIn(r.Box(), minZoom) {
-				if touches(tileBBox(t), r.Box(), r.Outline) {
-					tasks = append(tasks, store.Task{Tile: t, Query: q})
-				}
-			}
-		}
-		return tasks
-	})
+// worth is how many of the closer searches a tile with n known places gets.
+func worth(n int) int {
+	switch {
+	case n == 0:
+		return 0
+	case n < 20:
+		return 24
+	case n < 60:
+		return 72
+	}
+	return len(closer)
+}
+
+// grow adds the searches a tile is worth by what is known of it now. They are added in groups, so that the most
+// wanted ones come first in the whole region.
+func (c *Collector) grow(ctx context.Context, r *store.Region, t store.Tile) error {
+	n, err := c.st.CountIn(ctx, tileBBox(t))
+	if err != nil {
+		return err
+	}
+	return c.st.GrowRegion(ctx, r.ID, t, closer[:worth(n)], perRun)
 }
 
 func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {
@@ -534,7 +559,7 @@ func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {
 	if err != nil || r == nil {
 		return -1, err
 	}
-	batch, err := c.st.PendingTasks(ctx, r.ID, 12)
+	batch, err := c.st.PendingTasks(ctx, r.ID, perRun)
 	if err != nil {
 		return 0, err
 	}
@@ -558,28 +583,40 @@ func (c *Collector) regionStep(ctx context.Context) (time.Duration, error) {
 		}
 		return c.st.FinishTask(ctx, r.ID, t, more)
 	}
-	for _, t := range batch {
+	split := make([]bool, len(batch))
+	var at []int // of the open ones in batch
+	for i, t := range batch {
 		cov, err := c.st.Covered(ctx, t, minZoom, time.Now().Add(-fresh))
 		if err != nil {
 			return 0, err
 		}
-		if !cov.Known {
-			open = append(open, t)
-		} else if err := finish(t, cov.Split); err != nil {
+		if split[i] = cov.Split; !cov.Known {
+			open, at = append(open, t), append(at, i)
+		}
+	}
+	if len(open) > 0 {
+		full, err := c.search(ctx, open, false)
+		if err != nil {
+			return 0, err
+		}
+		for i, f := range full {
+			split[at[i]] = f
+		}
+	}
+	// After every round, as each may show that the tile is worth more. Before the searches are
+	// ticked off, so that a stop in between only repeats this.
+	if batch[0].Z == minZoom && r.User != "" { // the backlog knows what it wants
+		if err := c.grow(ctx, r, batch[0].Tile); err != nil {
+			return 0, err
+		}
+	}
+	for i, t := range batch {
+		if err := finish(t, split[i]); err != nil {
 			return 0, err
 		}
 	}
 	if len(open) == 0 {
 		return 0, nil
-	}
-	split, err := c.search(ctx, open, false)
-	if err != nil {
-		return 0, err
-	}
-	for i, t := range open {
-		if err := finish(t, split[i]); err != nil {
-			return 0, err
-		}
 	}
 	c.regionChanged(ctx, r)
 	return c.pause(r.Background), nil

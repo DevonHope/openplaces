@@ -3,7 +3,7 @@ import { arrows, button, el, icon, row, segments } from "/static/ui.js";
 
 const COLOURS = { teal: "Teal", blue: "Blue", violet: "Violet", sunset: "Sunset", graphite: "Graphite" };
 
-export function drawSettings(root, { user, admin, layers }) {
+export function drawSettings(root, { user, admin, layers, regions }) {
   const now = globalThis.appearance.get();
   const colours = el("div", { class: "colours", role: "radiogroup", "aria-label": "Colour" });
   const mark = (c) => { for (const b of colours.children) { const on = b.dataset.colour === c; b.setAttribute("aria-checked", String(on)); b.tabIndex = on ? 0 : -1; } };
@@ -27,6 +27,7 @@ export function drawSettings(root, { user, admin, layers }) {
     el("section", {}, el("label", { class: "switchrow" }, el("span", {}, el("span", { class: "name", text: "High contrast" }), el("span", { class: "sub", text: "Stronger text and edges" })), high)),
     el("section", {}, el("h3", { text: "Map" }), button("Looks and layers", "tonal", "layers", layers)),
     el("section", {}, el("h3", { text: "More" }), el("ul", { class: "rows" },
+      regions ? row("map", "Regions", ["Have a city, a town or a region collected"], regions) : "",
       row("mobile_2", "Android app and phones", ["Download the app, connect or remove a phone"], go("/")),
       admin ? row("admin_panel_settings", "Admin", ["Keys and refreshing data"], go("/admin")) : "")),
     el("p", { class: "sub", text: `Signed in as ${user}. These settings are kept in this browser.` }));

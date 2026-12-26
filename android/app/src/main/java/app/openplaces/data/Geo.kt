@@ -87,16 +87,11 @@ object PlaceLinksText {
     }
 }
 
-/** Sizes of a region frame, and the server's 50 km limit. */
+/** Sizes of a region, in km. */
 object RegionMath {
     const val EARTH_RADIUS_KM = 6371.0088
-    const val MAX_SIDE_KM = 50.0
-    /** The app stops a little short of the limit so rounding on the server never refuses a frame. */
-    const val SAFE_SIDE_KM = 49.75
 
-    data class SizeKm(val widthKm: Double, val heightKm: Double) {
-        val fitsLimit get() = widthKm > 0 && heightKm > 0 && widthKm <= SAFE_SIDE_KM && heightKm <= SAFE_SIDE_KM
-    }
+    data class SizeKm(val widthKm: Double, val heightKm: Double)
 
     /** Great-circle distance between two points, in km. */
     fun distanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
