@@ -5,6 +5,7 @@
 compose.override.yaml
 docker-compose.override.yml
 LOCAL.md
+/API-FOR-AGENTS.md
 .private-patterns
 /data/
 *.jsonl

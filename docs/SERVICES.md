@@ -58,6 +58,9 @@ curl -H "$KEY" "$API/geocode?q=88+harbour+st"                                   
 curl -H "$KEY" "$API/reverse?lat=51.5&lon=-0.12"                                   # and back
 ```
 
+**For AI agents and in a hurry:** `curl http://127.0.0.1:6221/v1/guide` prints a complete guide, with the right address
+in every example ([its source](../server/internal/web/agents.md)). It needs no key.
+
 `/v1/openapi.json` describes all of it for code generators and API clients; it needs no key.
 
 ## Lists that are complete

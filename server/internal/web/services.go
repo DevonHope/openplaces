@@ -3,8 +3,10 @@ package web
 import (
 	_ "embed"
 	"errors"
+	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +23,11 @@ import (
 //go:embed openapi.json
 var openAPI []byte
 
+//go:embed agents.md
+var agentGuide string
+
+var plainHost = regexp.MustCompile(`^[A-Za-z0-9.-]{1,100}(:[0-9]{1,5})?$`)
+
 func (s *Server) ServiceHandler() http.Handler {
 	mux := http.NewServeMux()
 	const v = "/v1"
@@ -29,6 +36,14 @@ func (s *Server) ServiceHandler() http.Handler {
 	mux.HandleFunc("GET "+v+"/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(openAPI)
+	})
+	mux.HandleFunc("GET "+v+"/guide", func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if !plainHost.MatchString(host) {
+			host = "127.0.0.1:6221"
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		io.WriteString(w, strings.ReplaceAll(agentGuide, "{{BASE}}", "http://"+host+v))
 	})
 	get("/stats", s.serviceStats)
 	get("/places", s.serviceList)
@@ -53,7 +68,7 @@ func (s *Server) ServiceHandler() http.Handler {
 	get("/sync", s.apiSync)
 	mux.Handle("POST "+v+"/directions", s.serviceAuth(s.apiDirections)) // asks a question, changes nothing
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		jsonError(w, http.StatusNotFound, "no such endpoint; see "+v+"/openapi.json")
+		jsonError(w, http.StatusNotFound, "no such endpoint; read "+v+"/guide")
 	})
 	return securityHeaders(mux)
 }
@@ -66,7 +81,7 @@ func (s *Server) serviceAuth(h handler) http.Handler {
 		}
 		k, err := s.st.CheckServiceKey(r.Context(), strings.TrimSpace(plain))
 		if errors.Is(err, store.ErrNotFound) {
-			jsonError(w, http.StatusUnauthorized, "send a service key as Authorization: Bearer or X-Api-Key; an admin makes them on the Admin page")
+			jsonError(w, http.StatusUnauthorized, "send a service key as Authorization: Bearer or X-Api-Key; an admin makes them on the Admin page; see /v1/guide")
 			return
 		}
 		if err != nil {

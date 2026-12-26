@@ -462,6 +462,11 @@ func TestServiceAPI(t *testing.T) {
 	if c, _ := do(svc, "GET", "/v1/stats", "X", ""); c != 401 {
 		t.Errorf("no key: %d", c)
 	}
+	r := httptest.NewRequest("GET", "http://dashboard.example.org:6221/v1/guide", nil)
+	w := httptest.NewRecorder()
+	if svc.ServeHTTP(w, r); w.Code != 200 || strings.Contains(w.Body.String(), "{{") || !strings.Contains(w.Body.String(), "http://dashboard.example.org:6221/v1/stats") {
+		t.Errorf("guide: %d", w.Code)
+	}
 	if c, _ := do(svc, "GET", "/v1/openapi.json", "X", ""); c != 200 {
 		t.Errorf("the description needs a key: %d", c)
 	}
