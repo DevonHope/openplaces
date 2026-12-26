@@ -3,6 +3,8 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -386,4 +388,148 @@ func TestProxyAddressesAreLookedUpAgain(t *testing.T) {
 	if p.allowed("192.0.2.2:1") {
 		t.Error("an old address is trusted for ever")
 	}
+}
+
+func TestSync(t *testing.T) {
+	s, h := setup(t)
+	tok := newToken(t, s, "alice")
+	call := func(query string) (int, []string) {
+		r := httptest.NewRequest("GET", "/api/v1/sync"+query, nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	}
+	type end struct {
+		After string
+		More  *bool
+	}
+	seen, after := 0, ""
+	for range 100 {
+		code, lines := call("?limit=1&after=" + url.QueryEscape(after))
+		var e end
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &e); code != 200 || err != nil || e.After == "" || e.More == nil {
+			t.Fatalf("%d %v %q", code, err, lines)
+		}
+		seen, after = seen+len(lines)-1, e.After
+		if !*e.More {
+			break
+		}
+	}
+	st, _ := s.st.Stats(context.Background())
+	if seen != st.Places || seen == 0 {
+		t.Errorf("got %d of %d places", seen, st.Places)
+	}
+	if code, lines := call("?after=" + url.QueryEscape(after)); code != 200 || len(lines) != 1 {
+		t.Errorf("nothing changed, but: %d %q", code, lines)
+	}
+	if code, _ := call("?after=somewhere-else"); code != 410 {
+		t.Errorf("another database: %d", code)
+	}
+	if code, _ := call("?limit=0"); code != 400 {
+		t.Errorf("limit 0: %d", code)
+	}
+}
+
+func TestServiceAPI(t *testing.T) {
+	s, h := setup(t)
+	svc := s.ServiceHandler()
+	key, err := s.st.CreateServiceKey(context.Background(), "dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.st.CreateServiceKey(context.Background(), "dashboard"); !errors.Is(err, store.ErrNameTaken) {
+		t.Errorf("same name twice: %v", err)
+	}
+	do := func(h http.Handler, method, path, header, value string) (int, map[string]any) {
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set(header, value)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var out map[string]any
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+	get := func(path string) (int, map[string]any) { return do(svc, "GET", path, "X-Api-Key", key) }
+
+	// Its keys open nothing else, and nobody else's open it.
+	if c, _ := do(h, "GET", "/api/v1/places/search?q=x", "Authorization", "Bearer "+key); c != 401 {
+		t.Errorf("a service key in the app's API: %d", c)
+	}
+	if c, _ := do(svc, "GET", "/v1/stats", "Authorization", "Bearer "+newToken(t, s, "alice")); c != 401 {
+		t.Errorf("a phone's token in the service API: %d", c)
+	}
+	if c, _ := do(svc, "GET", "/v1/stats", "X", ""); c != 401 {
+		t.Errorf("no key: %d", c)
+	}
+	if c, _ := do(svc, "GET", "/v1/openapi.json", "X", ""); c != 200 {
+		t.Errorf("the description needs a key: %d", c)
+	}
+	for _, path := range []string{"/v1/lists", "/v1/places/1/contributions", "/v1/me", "/api/v1/config", "/admin"} {
+		if c, _ := get(path); c != 404 {
+			t.Errorf("%s: %d", path, c)
+		}
+	}
+	if c, _ := do(svc, "DELETE", "/v1/regions/1", "X-Api-Key", key); c != 404 {
+		t.Errorf("delete: %d", c)
+	}
+
+	// Complete, page by page.
+	st, _ := s.st.Stats(context.Background())
+	seen, after := map[float64]bool{}, "0"
+	for range 100 {
+		c, page := get("/v1/places?limit=2&after=" + after)
+		if c != 200 {
+			t.Fatal(c, page)
+		}
+		for _, p := range page["places"].([]any) {
+			seen[p.(map[string]any)["id"].(float64)] = true
+		}
+		if page["after"] == nil {
+			break
+		}
+		after = strconv.Itoa(int(page["after"].(float64)))
+	}
+	if len(seen) != st.Places || st.Places == 0 {
+		t.Errorf("%d of %d places", len(seen), st.Places)
+	}
+	// The nearest first.
+	one := getOne(t, s)
+	c, page := get(fmt.Sprintf("/v1/places?near=%f,%f&radius_km=50", one.Lat, one.Lon))
+	list, _ := page["places"].([]any)
+	if c != 200 || len(list) == 0 || list[0].(map[string]any)["distanceKm"].(float64) > 0.01 {
+		t.Fatalf("near: %d %v", c, page)
+	}
+	for i := 1; i < len(list); i++ {
+		if list[i].(map[string]any)["distanceKm"].(float64)+0.05 < list[i-1].(map[string]any)["distanceKm"].(float64) {
+			t.Error("not by distance")
+		}
+	}
+	for _, q := range []string{"near=1,2&bbox=1,2,3,4", "near=x", "near=1,2&radius_km=51", "limit=0", "min_rating=9", "since=yesterday", "after=-1", "bbox=1"} {
+		if c, _ := get("/v1/places?" + q); c != 400 {
+			t.Errorf("%s: %d", q, c)
+		}
+	}
+	// What the description lists is there.
+	var doc struct{ Paths map[string]map[string]any }
+	if err := json.Unmarshal(openAPI, &doc); err != nil || len(doc.Paths) < 15 {
+		t.Fatal(err, len(doc.Paths))
+	}
+	for path, methods := range doc.Paths {
+		for m := range methods {
+			c, out := do(svc, strings.ToUpper(m), "/v1"+strings.NewReplacer("{id}", "1", "{z}", "12", "{x}", "1", "{y}", "1").Replace(path), "X-Api-Key", key)
+			if msg, _ := out["error"].(string); c == 401 || strings.HasPrefix(msg, "no such endpoint") {
+				t.Errorf("%s %s: %d %s", m, path, c, msg)
+			}
+		}
+	}
+}
+
+func getOne(t *testing.T, s *Server) store.Place {
+	t.Helper()
+	ps, err := s.st.List(context.Background(), store.Filter{Limit: 1})
+	if err != nil || len(ps) != 1 {
+		t.Fatal(err, len(ps))
+	}
+	return ps[0]
 }

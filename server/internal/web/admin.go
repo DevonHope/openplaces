@@ -1,13 +1,17 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"openplaces/internal/jobs"
+	"openplaces/internal/store"
 	"openplaces/internal/transit"
 )
 
@@ -30,6 +34,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/jobs/{name}", admin(s.sameOrigin(s.askJob)))
 	mux.Handle("POST /admin/keys/here", admin(s.sameOrigin(s.setHereKey)))
 	mux.Handle("POST /admin/keys/transit/{name}", admin(s.sameOrigin(s.setTransitKey)))
+	mux.Handle("POST /admin/services", admin(s.sameOrigin(s.addServiceKey)))
+	mux.Handle("POST /admin/services/{id}/remove", admin(s.sameOrigin(s.removeServiceKey)))
 }
 
 // answers are the fixed sentences the admin page may show; a link can only pick one of them.
@@ -80,11 +86,48 @@ func (s *Server) showAdmin(w http.ResponseWriter, r *http.Request, user, done, p
 		serverError(w, err)
 		return
 	}
+	services, err := s.st.ServiceKeys(r.Context())
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	newKey, _ := r.Context().Value(newServiceKey{}).(string)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	s.render(w, "admin", map[string]any{"User": user, "Admin": true, "Jobs": list, "Done": done, "Problem": problem,
+	s.render(w, "admin", map[string]any{"Services": services, "NewKey": newKey, "ServicesOn": s.cfg.ServicesOn, "User": user, "Admin": true, "Jobs": list, "Done": done, "Problem": problem,
 		"LiveKeys": live, "HereHint": hint, "HereUsed": used, "HereMonthly": s.colours.monthly})
+}
+
+type newServiceKey struct{} // in a request's context: the key just made, to show it once
+
+// addServiceKey makes a key for another program on this machine (docs/SERVICES.md).
+func (s *Server) addServiceKey(w http.ResponseWriter, r *http.Request, user string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	name := strings.Join(strings.Fields(r.PostFormValue("name")), " ")
+	if name == "" || utf8.RuneCountInString(name) > 60 {
+		s.showAdmin(w, r, user, "", "Not made: give the service a name of up to 60 characters.", http.StatusUnprocessableEntity)
+		return
+	}
+	key, err := s.st.CreateServiceKey(r.Context(), name)
+	if errors.Is(err, store.ErrNameTaken) {
+		s.showAdmin(w, r, user, "", "Not made: there is a service with this name already.", http.StatusConflict)
+		return
+	}
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	s.showAdmin(w, r.WithContext(context.WithValue(r.Context(), newServiceKey{}, key)), user, "", "", http.StatusOK)
+}
+
+func (s *Server) removeServiceKey(w http.ResponseWriter, r *http.Request, _ string) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err := s.st.DeleteServiceKey(r.Context(), id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		serverError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/admin?done=key-removed", http.StatusSeeOther)
 }
 
 func (s *Server) askJob(w http.ResponseWriter, r *http.Request, _ string) {

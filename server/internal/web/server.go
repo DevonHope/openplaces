@@ -51,6 +51,7 @@ type Config struct {
 	DefaultCenter *[2]float64
 	DefaultZoom   float64
 	SourceURL     string
+	ServicesOn    bool   // the port for other programs is open
 	PlaceSearch   string // a Photon server that knows cities and regions by name; empty: off
 	// Notes, photos and videos.
 	AdminGroups                               []string
@@ -71,6 +72,7 @@ func ConfigFromEnv() (Config, error) {
 		Attribution:  env("MAP_ATTRIBUTION", "© OpenStreetMap contributors"),
 		SourceURL:    os.Getenv("SOURCE_URL"),
 		PlaceSearch:  env("PLACE_SEARCH_URL", areas.DefaultURL),
+		ServicesOn:   os.Getenv("SERVICE_LISTEN") != "",
 	}
 	for _, p := range strings.Split(env("AUTH_PROXY", "openplaces-auth"), ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -123,25 +125,26 @@ func parsePair(s string) (float64, float64, bool) {
 type handler = func(http.ResponseWriter, *http.Request, string)
 
 type Server struct {
-	cfg     Config
-	st      *store.Store
-	col     *collect.Collector
-	mesh    *meshtastic.Source
-	mob     *mobility.Service
-	transit *transit.Service
-	proxies *proxyAllowList
-	limiter *limiter
-	streams streams
-	pages   *pages
-	contrib *contrib
-	router  *routing.Router
-	planner *trips.Planner
-	closed  *closures.Service
-	trips   *limiter // directions, per user
-	colours *trafficColours
-	jobs    *jobs.Keeper
-	addrs   *address.Service
-	areas   *areas.Service // nil when switched off
+	cfg      Config
+	st       *store.Store
+	col      *collect.Collector
+	mesh     *meshtastic.Source
+	mob      *mobility.Service
+	transit  *transit.Service
+	proxies  *proxyAllowList
+	limiter  *limiter
+	services *limiter // for other programs, per key
+	streams  streams
+	pages    *pages
+	contrib  *contrib
+	router   *routing.Router
+	planner  *trips.Planner
+	closed   *closures.Service
+	trips    *limiter // directions, per user
+	colours  *trafficColours
+	jobs     *jobs.Keeper
+	addrs    *address.Service
+	areas    *areas.Service // nil when switched off
 }
 
 func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
@@ -153,7 +156,7 @@ func New(cfg Config, st *store.Store, col *collect.Collector) (*Server, error) {
 	timetables := transit.New(st, filepath.Join(cfg.DataDir, "transit"))
 	planner := trips.New(filepath.Join(cfg.DataDir, "trips"), plannerHost, timetables)
 	out := &Server{router: router, planner: planner, closed: closures.New(router, cfg.ClosureFeeds), trips: newLimiter(1, 30), colours: newTrafficColours(cfg),
-		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, addrs: address.New(filepath.Join(cfg.DataDir, "addresses")), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), pages: pg, contrib: newContrib(cfg)}
+		cfg: cfg, st: st, col: col, mesh: meshtastic.New(meshtastic.SourceURL), mob: mobility.New(st), transit: timetables, addrs: address.New(filepath.Join(cfg.DataDir, "addresses")), proxies: newProxyAllowList(cfg.AuthProxies), limiter: newLimiter(10, 60), services: newLimiter(50, 200), pages: pg, contrib: newContrib(cfg)}
 	key, err := st.Setting(context.Background(), hereSetting)
 	if err != nil {
 		return nil, err
@@ -192,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle("GET "+mount.prefix+"/categories", mount.wrap(s.apiCategories))
 		mux.Handle("POST "+mount.prefix+"/places/search/live", mount.wrap(mount.post(s.apiLiveSearch)))
 		mux.Handle("GET "+mount.prefix+"/events", mount.wrap(s.events(mount.web)))
+		mux.Handle("GET "+mount.prefix+"/sync", mount.wrap(s.apiSync))
 		mux.Handle("GET "+mount.prefix+"/areas", mount.wrap(s.apiAreas))
 		mux.Handle("GET "+mount.prefix+"/regions", mount.wrap(s.apiRegions))
 		mux.Handle("POST "+mount.prefix+"/regions", mount.wrap(mount.post(s.apiAddRegion)))
@@ -510,6 +514,7 @@ func (s *Server) apiConfig(prefix string) handler {
 		}
 		s.directionConfig(r.Context(), prefix, out)
 		s.addressConfig(r.Context(), out)
+		out["sync"] = map[string]int{"places": st.Places}
 		if s.areas != nil {
 			out["areas"] = map[string]string{"credit": areas.Credit}
 		}

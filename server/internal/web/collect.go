@@ -176,6 +176,17 @@ func longResponse(w http.ResponseWriter, limit time.Duration) *http.ResponseCont
 	return rc
 }
 
+// zipped is where to write a long answer: compressed if the client can read that. done ends it.
+func zipped(w http.ResponseWriter, r *http.Request) (out io.Writer, done func()) {
+	w.Header().Set("Vary", "Accept-Encoding")
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		return w, func() {}
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	z := gzip.NewWriter(w)
+	return z, func() { z.Close() }
+}
+
 func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user string) {
 	reg, ok := s.region(w, r, user)
 	if !ok {
@@ -184,14 +195,8 @@ func (s *Server) apiRegionPlaces(w http.ResponseWriter, r *http.Request, user st
 	longResponse(w, time.Hour)
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Vary", "Accept-Encoding")
-	var out io.Writer = w
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-		w.Header().Set("Content-Encoding", "gzip")
-		gz := gzip.NewWriter(w)
-		defer gz.Close()
-		out = gz
-	}
+	out, done := zipped(w, r)
+	defer done()
 	enc := json.NewEncoder(out)
 	if err := s.st.EachInBBox(r.Context(), reg.Box(), func(p store.Place) error { return enc.Encode(p) }); err != nil {
 		log.Printf("region places: %v", err)

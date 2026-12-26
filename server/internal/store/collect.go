@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"openplaces/internal/osm"
 )
 
 // Tables behind collecting: what has been searched where, and the regions users asked for.
@@ -189,8 +192,8 @@ func (s *Store) withProgress(ctx context.Context, r *Region) error {
 	}
 	var looked int
 	var listed int // OSM's own places have no listing to open
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*), count(*) FILTER (WHERE source<>'osm'), count(detail_at) FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
-		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon).Scan(&r.PlaceCount, &listed, &looked); err != nil {
+	from, args := b.spots()
+	if err := s.db.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*), count(*) FILTER (WHERE p.id < %d), count(p.detail_at) FROM `, osm.FirstID)+from, args...).Scan(&r.PlaceCount, &listed, &looked); err != nil {
 		return err
 	}
 	if r.Details {
@@ -307,7 +310,8 @@ func (s *Store) AddRegion(ctx context.Context, r Region, tasks []Task) (int64, e
 
 // CountIn is the number of known places in b.
 func (s *Store) CountIn(ctx context.Context, b BBox) (n int, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon).Scan(&n)
+	from, args := b.spots()
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM `+from, args...).Scan(&n)
 	return n, err
 }
 
@@ -404,9 +408,10 @@ type Listing struct {
 
 // NeedDetails lists places in b that were not opened in detail since the given time.
 func (s *Store) NeedDetails(ctx context.Context, b BBox, since time.Time, limit int) ([]Listing, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places
-		WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND coalesce(detail_at,0) < ? AND source<>'osm' ORDER BY review_count DESC LIMIT ?`,
-		b.MinLat, b.MaxLat, b.MinLon, b.MaxLon, since.Unix(), limit)
+	from, args := b.spots()
+	rows, err := s.db.QueryContext(ctx, `SELECT id, lat, lon, name, coalesce(json_extract(raw,'$.data_id'),'') FROM places WHERE id IN (
+		SELECT p.id FROM `+from+` AND coalesce(p.detail_at,0) < ? AND p.id < ? ORDER BY max(p.review_count, p.prominence) DESC LIMIT ?) ORDER BY review_count DESC`,
+		append(args, since.Unix(), osm.FirstID, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +462,8 @@ func (s *Store) EachInBBox(ctx context.Context, b BBox, f func(Place) error) err
 }
 
 func (s *Store) idsInBBox(ctx context.Context, b BBox) (out []any, err error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM places WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`, b.MinLat, b.MaxLat, b.MinLon, b.MaxLon)
+	from, args := b.spots()
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id FROM `+from, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -104,7 +104,9 @@ docker compose up -d --build
    docker compose exec openplaces openplaces add-towns -user <your sign-in name> -country LU
    docker compose restart openplaces
    ```
-10. **The app.** Build and publish the APK to your portal with
+10. **Other programs on this machine** (optional) can read the places, regions, addresses and transit data here,
+    with keys of their own. See [docs/SERVICES.md](docs/SERVICES.md).
+11. **The app.** Build and publish the APK to your portal with
    `android/build.sh --publish ./data/downloads` (Docker only; see [android/README.md](android/README.md)).
    Then open the portal on your phone, install the app and tap **Connect your phone**.
 

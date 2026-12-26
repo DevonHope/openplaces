@@ -33,6 +33,7 @@ services:
       - MAP_STYLE_URL=${MAP_STYLE_URL:-https://tiles.openfreemap.org/styles/liberty}
       - MAP_ATTRIBUTION=${MAP_ATTRIBUTION:-}
       - PLACE_SEARCH_URL=${PLACE_SEARCH_URL:-}
+      - SERVICE_LISTEN=:8082
       - TERRAIN_TILES=${TERRAIN_TILES:-}
       - SATELLITE_TILES=${SATELLITE_TILES:-}
       - DEFAULT_CENTER=${DEFAULT_CENTER:-}
@@ -45,6 +46,9 @@ services:
       - ROAD_CLOSURE_FEEDS=${ROAD_CLOSURE_FEEDS:-}
       - HERE_TILES_PER_MONTH=${HERE_TILES_PER_MONTH:-29000}
       - TRIPS_EXTRACT=${TRIPS_EXTRACT:-${ROUTING_EXTRACTS:-}}
+    ports:
+      # Read-only data for other programs, with keys (docs/SERVICES.md). Keep it on this machine.
+      - "${SERVICE_BIND:-127.0.0.1}:${SERVICE_PORT:-6221}:8082"
     networks: [default, routing, trips]
     read_only: true
     mem_limit: ${SERVER_MEMORY:-6g} # imports take the most

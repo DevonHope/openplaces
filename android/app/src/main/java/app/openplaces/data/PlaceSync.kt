@@ -97,7 +97,7 @@ class PlaceSync(
         const val MIN_FREE = 500L * 1024 * 1024
         const val MAX_BROKEN = 3
         /** About this many bytes a place travels (gzip), for the estimate before a first sync. */
-        const val BYTES_PER_PLACE = 80L
+        const val BYTES_PER_PLACE = 90L
         const val FULL = "The phone is almost full: the copy stopped, to keep 500 MB free."
     }
 }

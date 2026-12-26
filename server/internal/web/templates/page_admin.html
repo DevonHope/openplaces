@@ -59,6 +59,23 @@
     {{if .Hint}}<form method="post" action="/admin/keys/transit/{{.Name}}"><button class="btn outlined danger" type="submit" name="remove" value="1">Remove the key</button></form>{{end}}
   </section>
   {{end}}
+  {{if .ServicesOn}}
+  <section class="card" id="services">
+    <h2>Other services on this machine</h2>
+    <p>Programs next to this server can read its places, regions, addresses and transit data. Each gets a key of its own. They can't change anything, and see no lists, notes or photos.</p>
+    {{with .NewKey}}<div class="notice good" role="status"><p>The new key. Copy it now, it isn't shown again:</p><pre class="secret">{{.}}</pre></div>{{end}}
+    {{if .Services}}<table class="tokens"><thead><tr><th>Service</th><th>Made</th><th>Last used</th><th></th></tr></thead><tbody>
+      {{range .Services}}<tr><td>{{.Name}}</td><td>{{date .CreatedAt}}</td><td>{{if .LastUsedAt}}{{date .LastUsedAt}}{{else}}never{{end}}</td>
+        <td><form method="post" action="/admin/services/{{.ID}}/remove"><button class="btn outlined danger" type="submit">Remove</button></form></td></tr>{{end}}
+    </tbody></table>{{else}}<p class="state never">None yet.</p>{{end}}
+    <form method="post" action="/admin/services" class="inline">
+      <label for="service">Name of the service</label>
+      <input id="service" name="name" type="text" autocomplete="off" maxlength="60" required>
+      <button class="btn filled" type="submit">Make a key</button>
+    </form>
+    <p class="meta">What to call and how: <code>docs/SERVICES.md</code>, or <code>/v1/openapi.json</code> on the service port.</p>
+  </section>
+  {{end}}
 </main>
 <script type="module" src="/static/admin.js"></script>
 {{end}}

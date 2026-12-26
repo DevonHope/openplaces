@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS jobs ( -- the last run of each
 `
 
 func (s *Store) migrateSettings() error {
-	if _, err := s.db.Exec(settingsSchema); err != nil {
+	if _, err := s.db.Exec(settingsSchema + serviceSchema); err != nil {
 		return err
 	}
 	var n int

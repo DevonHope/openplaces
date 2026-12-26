@@ -3,6 +3,7 @@
 //	openplaces serve                 run the web portal and API
 //	openplaces import FILE...        import google-maps-scraper JSON/JSONL files
 //	openplaces collector             run the scrape worker (in the collector container)
+//	openplaces service-key NAME      make a key for another program on this machine (docs/SERVICES.md)
 //	openplaces add-region -user U -name N -area FILE.geojson [-details] [-background]
 //	                                 queue a whole outline; restart the server afterwards
 //	openplaces add-towns -user U -country CC [-only PROVINCE,...] [-dry-run]
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -57,6 +59,8 @@ func main() {
 		err = scrape.Serve(ctx, socketPath(), "google-maps-scraper")
 	case "add-towns":
 		err = addTowns(os.Args[2:])
+	case "service-key":
+		err = serviceKey(os.Args[2:])
 	case "add-region":
 		err = addRegion(os.Args[2:])
 	case "osm-import":
@@ -70,7 +74,7 @@ func main() {
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unknown command %q (serve, import, collector, add-region, add-towns, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
+		err = fmt.Errorf("unknown command %q (serve, import, collector, service-key, add-region, add-towns, osm-import, osm-refresh, transit, addresses, healthcheck)", cmd)
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -161,6 +165,16 @@ func serve() error {
 				log.Printf("no live data for the trip planner: %v", err)
 			}
 		}()
+		if a := os.Getenv("SERVICE_LISTEN"); a != "" { // for other programs on this machine
+			sv := &http.Server{Addr: a, Handler: srv.ServiceHandler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+				WriteTimeout: 5 * time.Minute, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 16 << 10, BaseContext: hs.BaseContext}
+			go func() { <-ctx.Done(); sv.Close() }()
+			go func() {
+				if err := sv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+					log.Printf("the port for other services: %v", err)
+				}
+			}()
+		}
 		log.Printf("OpenPlaces listening on %s (public URL %s)", hs.Addr, cfg.PublicURL)
 		if err := hs.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			return err
@@ -174,6 +188,19 @@ func socketPath() string {
 		return p
 	}
 	return "/run/openplaces/collector.sock"
+}
+
+func serviceKey(args []string) error {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return errors.New("say which service it is for: openplaces service-key NAME")
+	}
+	return withStore(func(st *store.Store) error {
+		key, err := st.CreateServiceKey(context.Background(), strings.TrimSpace(args[0]))
+		if err == nil {
+			fmt.Println(key)
+		}
+		return err
+	})
 }
 
 func addRegion(args []string) error {
