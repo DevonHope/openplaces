@@ -152,9 +152,13 @@ export const lists = (() => {
     const attemptHere = (act) => attempt(status, act);
 
     function overview() {
+      const fresh = iconed("New list", "tonal", "add", () => {
+        const form = listForm("Create", "", ICONS[0], (l) => attemptHere(async () => show((await ctx.send("POST", "/lists", l)).id)));
+        fresh.replaceWith(form);
+        form.querySelector("input").focus();
+      });
       return [el("h2", { text: "Saved" }), el("p", { class: "sub", text: "Only you can see these lists." }),
-        el("ul", { class: "rows" }, ...all.map((l) => uiRow(l.icon, l.name, [l.items.length === 1 ? "1 place" : l.items.length + " places"], () => show(l.id)))),
-        el("h3", { text: "New list" }), listForm("Create", "", ICONS[0], (l) => attemptHere(async () => show((await ctx.send("POST", "/lists", l)).id))), status];
+        el("ul", { class: "rows" }, ...all.map((l) => uiRow(l.icon, l.name, [l.items.length === 1 ? "1 place" : l.items.length + " places"], () => show(l.id)))), fresh, status];
     }
 
     function one(l) {

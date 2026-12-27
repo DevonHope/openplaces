@@ -67,7 +67,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     leavePanel(); leaveDirections();
     drawSettings($("settings"), { ...$("shell").dataset, layers: () => showLayers(true), regions: regions && (() => regions.open({ text: "Settings", go: settings, at: "settings" })) });
     shell.back = explore;
-    shell.show("settings", "settings", "full");
+    shell.show("settings", "settings", "page");
   }
 
   // Where the map is stands in the address, to share it and to find it again after a reload.
@@ -130,6 +130,8 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     map.on("click", (e) => { if (looks.ready) clicked(e); });
     map.on("mousemove", (e) => { if (looks.ready) map.getCanvas().style.cursor = placesAt(e.point, 4).length || layers.some((l) => l.hit?.(map, e.point)) ? "pointer" : ""; });
     map.on("moveend", () => { clearTimeout(moveTimer); moveTimer = setTimeout(viewChanged, 300); });
+    // Small screens: the credits are read, then make room. The (i) brings them back.
+    if (shell.small()) setTimeout(() => { const c = map.getContainer().querySelector(".maplibregl-ctrl-attrib"); if (c?.matches(".maplibregl-compact-show")) c.querySelector(".maplibregl-ctrl-attrib-button").click(); }, 6000);
     map.on("rotate", () => map.getContainer().classList.toggle("turned", Math.abs(map.getBearing()) > 0.5)); // then there is a button to turn it back
     layerSheet();
     loadCategories().catch((e) => { hint.textContent = "Couldn't load the kinds of places: " + e.message; });
@@ -302,7 +304,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     selectedId = null; draw();
     const back = backButton(from);
     detail.replaceChildren(...(from?.start ? [] : [back]), ...nodes);
-    shell.show("detail", from?.at || from?.start, from?.start ? "full" : from?.size);
+    shell.show("detail", from?.at || from?.start, from?.start ? "page" : from?.size);
   }
 
   function backButton(from) {
