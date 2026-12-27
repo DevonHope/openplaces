@@ -46,8 +46,12 @@ a pill behind it, not by colour alone.
 | View | Shows |
 |---|---|
 | Map | the map, everything else out of the way |
-| Split (from 840 dp) | list beside the map; on phones the sheet at half height does this |
+| Split (from 840 dp) | list beside the map |
 | List | the places of the visible map as rows (on wide screens in columns), sorted by best known, rating or distance |
+
+On the web, below 840 dp, there is no switch: the sheet over the map is the list. One line of it shows; drawn up, or tapped,
+it takes half of the screen, then all below the search bar. *Saved* and *Settings* are whole pages there. The kinds
+show only while nothing is open. Fingers zoom without buttons; the credits fold into the ⓘ after a few seconds.
 
 The choice is remembered on the device. The list follows the map; a filter (kind, rating of 4 and more) counts for both.
 

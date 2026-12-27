@@ -7,10 +7,10 @@ export function createShell({ at, again, moved }) {
   const $ = (id) => document.getElementById(id);
   const shell = $("shell"), sheet = $("sheet"), grip = $("grip"), panel = $("panel"), nav = [...document.querySelectorAll(".nav [data-to]")];
   const small = matchMedia("(max-width: 839px)");
-  let page = "here", place = "explore", back = null;
+  let page = "here", place = "explore", back = null, start = "peek"; // start: how far the places around were drawn up
 
   // ---------------------------------------------------------------- pages
-  // size is how much of a small screen it takes.
+  // size is how much of a small screen it takes: peek, half, full, or page, which can't be drawn down.
   function show(name, to = "explore", size = "half") {
     if (name !== page) turn++;
     page = name; place = to;
@@ -21,7 +21,7 @@ export function createShell({ at, again, moved }) {
       if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
       b.querySelector("use").setAttribute("href", "/static/icons.svg#" + b.dataset.icon + (on ? "-fill" : ""));
     }
-    snap(name !== "here" ? size : view() === "list" ? "full" : "peek");
+    snap(name !== "here" ? size : view() === "list" ? "full" : start);
     panel.scrollTop = 0;
     remember();
     // The control that was used is gone with its page; go on from the new one's heading.
@@ -79,9 +79,11 @@ export function createShell({ at, again, moved }) {
   shell.dataset.view = view();
 
   // ---------------------------------------------------------------- the sheet
-  const tall = (s) => ({ peek: 96, half: $("map").clientHeight / 2, full: $("map").clientHeight - ($("finder").offsetHeight || 8) })[s]; // as in site.css
+  const PEEK = 68; // as in site.css
+  const tall = (s) => ({ peek: PEEK, half: $("map").clientHeight / 2 })[s] ?? $("map").clientHeight - $("finder").offsetHeight;
   function snap(s) {
     sheet.dataset.snap = s;
+    shell.dataset.snap = s; // the buttons on the map stand above the sheet
     sheet.style.removeProperty("height");
     grip.setAttribute("aria-expanded", String(s !== "peek"));
     grip.setAttribute("aria-label", s === "full" ? "Show the map" : "Show more");
@@ -93,9 +95,9 @@ export function createShell({ at, again, moved }) {
     if (!drag) return;
     const by = drag.y - e.clientY;
     if (Math.abs(by) > 6) drag.moved = true;
-    if (drag.moved) sheet.style.height = Math.max(96, Math.min(tall("full"), drag.h + by)) + "px";
+    if (drag.moved) sheet.style.height = Math.max(PEEK, Math.min(tall("full"), drag.h + by)) + "px";
   });
-  const settle = (s) => { if (page === "here" && (s === "full") !== (view() === "list")) setView(s === "full" ? "list" : "map"); snap(s); };
+  const settle = (s) => { if (page === "here") start = s === "half" ? s : "peek"; if (page === "here" && (s === "full") !== (view() === "list")) setView(s === "full" ? "list" : "map"); snap(s); };
   grip.addEventListener("pointerup", (e) => {
     if (!drag) return;
     const d = drag, h = sheet.offsetHeight; drag = null; sheet.style.removeProperty("transition");
@@ -109,6 +111,9 @@ export function createShell({ at, again, moved }) {
     if (grip.dataset.dragged) { delete grip.dataset.dragged; return; }
     settle({ peek: "half", half: "full", full: page === "here" ? "peek" : "half" }[sheet.dataset.snap]);
   });
+
+  // The sheet's first line opens it as well.
+  $("here").addEventListener("click", (e) => { if (small.matches && sheet.dataset.snap === "peek" && !e.target.closest("button, select, a")) settle("half"); });
 
   return {
     show, begin, setView, view, views, small: () => small.matches,
