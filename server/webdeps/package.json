@@ -4,6 +4,6 @@
   "description": "Browser libraries copied into the server image at build time (see Dockerfile).",
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "maplibre-gl": "6.23.0"
+    "maplibre-gl": "6.23.1"
   }
 }
