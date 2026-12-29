@@ -9,7 +9,7 @@ RUN go mod download
 COPY server/ ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /out/openplaces ./cmd/openplaces
 
-FROM gosom/google-maps-scraper:v1.32.0
+FROM gosom/google-maps-scraper:v1.33.0
 COPY --from=build /out/openplaces /usr/local/bin/openplaces
 # Its browser start-up takes a lock and rewrites a link here, also as a normal user.
 RUN chmod 1777 /opt/browsers && chmod -R a+rwX /opt/browsers/.links
