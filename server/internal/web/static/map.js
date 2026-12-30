@@ -113,6 +113,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     map = new maplibregl.Map({
       container: "map", style: looks.now.styleUrl, center: [cfg.defaultCenter.lon, cfg.defaultCenter.lat], zoom: cfg.defaultZoom, ...spotOf(location.hash),
       attributionControl: { compact: true },
+      pixelRatio: Math.min(devicePixelRatio, 2), // three or four pixels to a point can't be seen in a map, but have to be drawn
       refreshExpiredTiles: false, // MapLibre would load tiles again on a timer
     });
     mindful(map);
@@ -151,6 +152,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   // better known one wins, so zooming in shows more; from ALL_ZOOM on every known
   // place has a marker, and only names still give way to each other.
   const ALL_ZOOM = 17;
+  const NAMED = 300; // how many of the best known try for a name on a small screen, where some 80 fit
   const KINDS = [
     ["food", "#c2410c", /restaurant|cafe|café|coffee|bakery|bar\b|pub\b|food|pizza|dessert|ice cream|tea|deli|diner|bistro|grill|steak|sushi/i],
     ["shop", "#1d4ed8", /store|shop|market|mall|supplier|dealer|boutique|florist|butcher|wholesaler|grocer/i],
@@ -193,7 +195,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     const image = ["concat", "dot-", ["get", "kind"]];
     map.addLayer({ id: "places-all", type: "symbol", source: "places", minzoom: ALL_ZOOM,
       layout: { "icon-image": image, "icon-allow-overlap": true, "icon-ignore-placement": true, "symbol-sort-key": ["-", 0, ["get", "rank"]] } });
-    map.addLayer({ id: "places", type: "symbol", source: "places",
+    map.addLayer({ id: "places", type: "symbol", source: "places", filter: ["<", ["get", "rank"], shell.small() ? NAMED : 1000],
       layout: { "icon-image": image, "text-field": ["get", "name"], "text-font": font, "text-size": ["interpolate", ["linear"], ["zoom"], 12, 11, 17, 13],
         "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 0.85, "text-justify": "auto", "text-max-width": 9,
         "icon-padding": 1, "text-padding": 2, "symbol-sort-key": ["get", "rank"] },
@@ -236,13 +238,14 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     for (const l of layers) { const go = l.hit?.(map, e.point); if (go) return go(); }
     if (ids.length === 1) return openPlace(ids[0]);
     if (!ids.length) {
+      if (shell.lower()) return;
       // An empty spot has an address. A stop or a bike on it is for its layer.
       const { x, y } = e.point, at = e.lngLat.wrap();
       if (!map.queryRenderedFeatures([[x - 4, y - 4], [x + 4, y + 4]]).some((f) => !base.has(f.source))) addresses?.at(at.lat, at.lng);
       return;
     }
     // Several places on one spot, as in a mall: let the user pick.
-    addresses?.clear(); saved = [];
+    forget();
     lastResults = visible.filter((p) => ids.includes(p.id));
     showResults();
   }
@@ -308,7 +311,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
   }
 
   function backButton(from) {
-    const b = button(from?.text || (listed() ? "Results" : "Explore"), "text back", "arrow_back", () => (from?.go || explore)());
+    const b = button(from?.text || (listed() ? "Results" : "Explore"), "text back" + (from ? "" : " home"), "arrow_back", () => (from?.go || explore)());
     shell.back = from?.go || explore;
     return b;
   }
@@ -395,18 +398,18 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     let stored = [];
     const own = lists.find(q);
     saved = own.items;
-    lastResults = []; showResults(true);
+    lastResults = []; showResults("waiting");
     try {
       // What the text looks like decides which comes first.
       const [address] = await Promise.all([addresses?.search(q, mine.signal), findLines(q, mine.signal)]);
       const street = address && !lines.likely;
-      if (street || lines.likely) { lastResults = []; showResults(); }
+      if (street || lines.likely) { lastResults = []; showResults("more"); }
       if (street) addresses.go(addresses.first);
       // Addresses, lines and the user's own names are looked up here only; other searches also go to the source.
       const live = address || lines.likely || own.exact ? null : post("/places/search/live", { q, lat, lon }, mine.signal);
       live?.catch(() => {});
       stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=60`, mine.signal)).places;
-      if (stored.length || saved.length || addresses?.first || lines.results.length) { lastResults = stored; showResults(); if (!street && !lines.likely && !own.exact && stored.length) fit(stored); }
+      if (stored.length || saved.length || addresses?.first || lines.results.length) { lastResults = stored; showResults("more"); if (!street && !lines.likely && !own.exact && stored.length) fit(stored); }
       if (!live) { $("searching").textContent = ""; return; }
       $("searching").textContent = "Searching live…";
       const slow = setTimeout(() => { if (searching === mine) $("searching").textContent = "Still searching. A place nobody here has looked for before can take 20 seconds."; }, 4000);
@@ -415,12 +418,12 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
       lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];
       // Don't pull the page away from someone already reading a place.
-      if (shell.page === "results") { showResults(); if (fresh.length) fit(fresh); }
+      if (shell.page === "results") { showResults("more"); if (fresh.length) fit(fresh); }
       $("searching").textContent = "";
     } catch (err) {
       if (err.name === "AbortError") return;
       lastResults = stored;
-      if (shell.page === "results") showResults();
+      if (shell.page === "results") showResults("more");
       $("searching").textContent = "Showing saved places only: " + err.message;
     }
   });
@@ -465,15 +468,19 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     map.fitBounds(b, { padding: 60, maxZoom: 16 });
   }
 
-  function showResults(waiting) {
+  // state: "waiting" for the first answer, or "more" when it adds to what is shown.
+  function showResults(state) {
     leavePanel(); leaveDirections();
     shell.back = () => { forget(); explore(); };
-    shell.show("results");
+    shell.show("results", "explore", state === "more" ? "same" : "half");
     draw();
     const streets = addresses?.items(lastResults.length) || [], first = addresses?.likely;
     const rows = [...saved.map((i) => lists.row(i, () => lists.open(i))), ...lines.results.slice(0, lines.likely ? 8 : 2).map((r) => transit.item(r, () => { turnOn(transit.id); transit.open(r); })),
       ...(first ? streets : []), ...lastResults.map((p) => browse.item(p)), ...(first ? [] : streets)];
-    results.replaceChildren(...(rows.length ? rows : [el("li", { class: "empty", text: waiting ? "Searching…" : "Nothing found. Check the spelling, or try the name of a street or a kind of place." })]));
+    const q = $("q").value.trim(), waiting = state === "waiting";
+    const title = !rows.length ? (waiting ? "Searching…" : "Nothing found") : q ? `${count.format(rows.length)} for “${q}”` : `${count.format(rows.length)} places here`;
+    results.replaceChildren(el("div", { class: "head" }, el("h2", { text: title })),
+      el("ol", { class: "rows" }, ...(rows.length || waiting ? rows : [el("li", { class: "empty", text: "Check the spelling, or try the name of a street or a kind of place." })])));
   }
 
   // ---------------------------------------------------------------- details

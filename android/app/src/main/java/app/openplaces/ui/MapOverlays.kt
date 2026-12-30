@@ -69,6 +69,11 @@ interface MapOverlay {
     @Composable
     fun Legend() {}
 
+    /** The sheet of something picked in this layer is open. One sheet at a time: whoever opens one closes the others. */
+    val showing: Boolean get() = false
+
+    fun closeSheet() {}
+
     /** Sheets and dialogs for what the user picked in this layer. */
     @Composable
     fun Content() {}
