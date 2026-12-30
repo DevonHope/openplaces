@@ -150,7 +150,11 @@ fun MapSheet(
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (stops.any { abs(it - height) < 1f }) return Velocity.Zero
+                    val at = stops.indexOfFirst { abs(it - height) < 1f }
+                    if (at >= 0) {
+                        state.stop = at // the finger brought it all the way
+                        return Velocity.Zero
+                    }
                     settle(available.y)
                     return available
                 }
@@ -182,7 +186,8 @@ fun MapSheet(
                         IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                     }
                 }
-                if (height > peek + 1f) LazyColumn(
+                // Stays until the finger that draws it down is done.
+                if (state.stop != 0 || height > peek + 1f) LazyColumn(
                     Modifier.fillMaxWidth().weight(1f).nestedScroll(nested), state = list,
                     contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp + with(density) { below.toDp() }),
                     verticalArrangement = Arrangement.spacedBy(spacing), content = content,
