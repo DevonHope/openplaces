@@ -32,6 +32,7 @@ import app.openplaces.data.CameraSpot
 import app.openplaces.data.Look
 import app.openplaces.data.LookTiles
 import org.maplibre.android.style.layers.FillExtrusionLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.HillshadeLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.RasterLayer
@@ -42,7 +43,9 @@ import app.openplaces.data.LatLon
 import app.openplaces.data.PlaceSummary
 import app.openplaces.data.PlaceMarkers
 import app.openplaces.data.TapSelection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import org.maplibre.android.MapLibre
 import org.maplibre.android.module.http.HttpRequestUtil
@@ -249,7 +252,9 @@ fun PlacesMap(
     }
 
     LaunchedEffect(style, places, found) {
-        style?.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(PlaceMarkers.geoJson(places, found))
+        val s = style ?: return@LaunchedEffect
+        val json = withContext(Dispatchers.Default) { PlaceMarkers.geoJson(places, found) }
+        s.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(json)
     }
 
     LaunchedEffect(style, selectedId) {
@@ -388,8 +393,13 @@ internal fun tileSet(t: LookTiles) = TileSet("2.2.0", t.tiles).apply {
  */
 private fun addLook(style: Style, look: Look) {
     val firstName = style.layers.firstOrNull { it is SymbolLayer }?.id
-    // Drawn buildings would hide the ones in the photos.
-    if (look.imagery.isNotEmpty()) style.layers.filterIsInstance<FillExtrusionLayer>().forEach { it.setProperties(PropertyFactory.visibility(Property.NONE)) }
+    // Buildings in 3D take half the time of a frame, and photos show their own. The style's flat ones go on in their place.
+    for (l in style.layers.filterIsInstance<FillExtrusionLayer>()) {
+        val flat = style.layers.firstOrNull { it is FillLayer && it.sourceLayer == l.sourceLayer }
+        if (flat == null && look.imagery.isEmpty()) continue
+        l.setProperties(PropertyFactory.visibility(Property.NONE))
+        if (look.imagery.isEmpty()) flat?.maxZoom = 24f
+    }
     look.imagery.forEachIndexed { i, t ->
         if (style.getSource("look-imagery-$i") != null) return@forEachIndexed
         style.addSource(RasterSource("look-imagery-$i", tileSet(t), t.tileSize))
@@ -456,7 +466,7 @@ private fun decorate(style: Style, density: Float, dark: Boolean): Array<String>
     )
     // Dot and name; where they would collide the lower rank (better known) wins.
     style.addLayer(
-        SymbolLayer(PLACES, SOURCE).withProperties(
+        SymbolLayer(PLACES, SOURCE).withFilter(Expression.lt(Expression.get("rank"), Expression.literal(PlaceMarkers.NAMED))).withProperties(
             PropertyFactory.iconImage(image),
             PropertyFactory.textField(Expression.get("name")),
             PropertyFactory.textFont(font),

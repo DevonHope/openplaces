@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -189,7 +188,7 @@ class TransitOverlay(
             stop()
             view = null
             note = null
-            closeAll()
+            closeSheet()
             drawVehicles()
         }
     }
@@ -515,9 +514,9 @@ class TransitOverlay(
     }
 
     /** A stop, line or run is open. */
-    val showing get() = trail.isNotEmpty()
+    override val showing get() = trail.isNotEmpty()
 
-    fun closeAll() {
+    override fun closeSheet() {
         panelJob?.cancel()
         val had = trail.isNotEmpty()
         trail = emptyList()
@@ -660,8 +659,18 @@ class TransitOverlay(
                 }
             }
         }
-        // Back goes to the stop or line this was opened from; dragging the sheet away closes all.
-        DetailSheet(onDismiss = ::closeAll, onBack = { if (trail.size > 1) back() else closeAll() }, padded = true) {
+        val title = when (p) {
+            is Panel.Stop -> p.data?.stop?.name
+            is Panel.Route -> p.data?.route?.let { listOfNotNull(it.sign, it.long).distinct().joinToString(" ") }
+            is Panel.Trip -> listOfNotNull(p.data?.route?.sign ?: p.vehicle?.line, (p.data?.headsign ?: p.vehicle?.headsign)?.let { "to $it" }).joinToString(" ")
+        }
+        val key = when (p) {
+            is Panel.Stop -> "stop ${p.stop}"
+            is Panel.Route -> "route ${p.route}"
+            is Panel.Trip -> "trip ${p.trip} ${p.date} ${p.start}"
+        }
+        // Back goes to the stop or line this was opened from; the ✕ closes all.
+        DetailSheet(title ?: "Loading\u2026", key = "${p.feed} $key", onClose = ::closeSheet, onBack = { if (trail.size > 1) back() else closeSheet() }, padded = true) {
             if (trail.size > 1) item {
                 IconButton(onClick = ::back, modifier = Modifier.padding(start = 4.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")

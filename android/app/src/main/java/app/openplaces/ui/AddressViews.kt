@@ -20,26 +20,18 @@ import androidx.compose.material.icons.rounded.Share
 import app.openplaces.data.PlaceMarkers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -91,7 +83,7 @@ fun AddressSheetView(vm: MainViewModel, onDismiss: () -> Unit) {
     val s = vm.addressSheet ?: return
     val context = LocalContext.current
     val server = vm.server?.serverUrl
-    DetailSheet(onDismiss = onDismiss) {
+    DetailSheet(s.title, key = "address ${s.lat} ${s.lon}", onClose = onDismiss) {
         item {
             DetailHeader(s.title, listOfNotNull(s.detail.takeIf { !s.loading }, s.note), leading = {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = Alignment.Center) {

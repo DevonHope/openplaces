@@ -170,6 +170,7 @@ ul.chips li span { color: var(--muted); }
 .shell[data-view="map"] .side { position: absolute; left: 96px; top: 16px; width: 400px; max-height: calc(100% - 32px); border-radius: 28px; box-shadow: var(--rise); }
 .shell[data-view="map"][data-page="here"] .side { padding-bottom: 0.25rem; }
 @media (min-width: 840px) {
+  .away { display: none; }
   .shell[data-view="map"][data-page="here"] #here > :not(.head), .shell[data-view="map"][data-page="here"] #collecting { display: none; }
   .shell[data-view="list"][data-page="here"] .side, .shell[data-view="list"][data-page="results"] .side { position: absolute; inset: 0 0 0 80px; }
   .shell[data-view="list"] .stage { grid-column: 3; }
@@ -200,6 +201,14 @@ ul.chips li span { color: var(--muted); }
   .sheet[data-snap="page"] .grip { display: none; }
   .sheet[data-snap="page"] .panel { padding-top: 1rem; } .sheet[data-snap="page"] .head { min-height: 0; }
   .sheet[data-snap="peek"] .panel { overflow: hidden; }
+  /* What lies over the map until its ✕ is pressed. */
+  .sheet { touch-action: none; } .panel { touch-action: pan-x pan-y; } .panel :is(.head, h2) { touch-action: none; }
+  .away { position: absolute; z-index: 1; top: 16px; right: 12px; width: 40px; height: 40px; background: var(--secondary-container); color: var(--on-secondary-container); } .sheet[data-snap="peek"] .away { top: 24px; }
+  .away::after { content: ""; position: absolute; inset: -4px; }
+  .sheet.over .panel :is(h2, .hint, .btn.back) { margin-right: 44px; } .sheet.over .btn.home { display: none; }
+  #results .head { min-height: 48px; } #results h2 { font-size: 1rem; line-height: 1.5rem; }
+  .sheet.over[data-snap="peek"] .panel :is(.hint, .btn.back) { display: none; }
+  .sheet.over[data-snap="peek"] h2 { overflow: hidden; margin-block: 0; line-height: 3rem; white-space: nowrap; text-overflow: ellipsis; }
   .grip { position: relative; display: grid; place-items: center; flex: none; width: 100%; height: 20px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
   .grip::after { content: ""; position: absolute; inset: -12px 0 -8px; }
   .grip::before { content: ""; width: 32px; height: 4px; border-radius: 2px; background: var(--outline-variant); }

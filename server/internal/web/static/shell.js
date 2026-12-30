@@ -7,12 +7,17 @@ export function createShell({ at, again, moved }) {
   const $ = (id) => document.getElementById(id);
   const shell = $("shell"), sheet = $("sheet"), grip = $("grip"), panel = $("panel"), nav = [...document.querySelectorAll(".nav [data-to]")];
   const small = matchMedia("(max-width: 839px)");
-  let page = "here", place = "explore", back = null, start = "peek"; // start: how far the places around were drawn up
+  let page = "here", place = "explore", back = null, over = false, start = "peek"; // start: how far the places around were drawn up
 
   // ---------------------------------------------------------------- pages
-  // size is how much of a small screen it takes: peek, half, full, or page, which can't be drawn down.
+  // size is how much of a small screen it takes: peek, half, full, or page, which can't be drawn down;
+  // or same, for more of what is shown already. What opens at half height lies over the map until
+  // its ✕ is pressed: drawing it down leaves its first line at the bottom.
   function show(name, to = "explore", size = "half") {
+    const same = size === "same" && name === page;
+    if (size === "same") size = same ? sheet.dataset.snap : "half";
     if (name !== page) turn++;
+    if (!same) { over = size === "half" && (name === "detail" || name === "results"); $("away").hidden = !over; sheet.classList.toggle("over", over); }
     page = name; place = to;
     for (const p of PAGES) $(p).hidden = p !== name;
     shell.dataset.page = name; shell.dataset.at = to;
@@ -22,7 +27,7 @@ export function createShell({ at, again, moved }) {
       b.querySelector("use").setAttribute("href", "/static/icons.svg#" + b.dataset.icon + (on ? "-fill" : ""));
     }
     snap(name !== "here" ? size : view() === "list" ? "full" : start);
-    panel.scrollTop = 0;
+    if (!same) panel.scrollTop = 0;
     remember();
     // The control that was used is gone with its page; go on from the new one's heading.
     if (inPanel) requestAnimationFrame(() => {
@@ -82,6 +87,7 @@ export function createShell({ at, again, moved }) {
   const PEEK = 68; // as in site.css
   const tall = (s) => ({ peek: PEEK, half: $("map").clientHeight / 2 })[s] ?? $("map").clientHeight - $("finder").offsetHeight;
   function snap(s) {
+    if (s === "peek") panel.scrollTop = 0;
     sheet.dataset.snap = s;
     shell.dataset.snap = s; // the buttons on the map stand above the sheet
     sheet.style.removeProperty("height");
@@ -89,37 +95,73 @@ export function createShell({ at, again, moved }) {
     grip.setAttribute("aria-label", s === "full" ? "Show the map" : "Show more");
     moved();
   }
-  let drag = null;
-  grip.addEventListener("pointerdown", (e) => { drag = { y: e.clientY, h: sheet.offsetHeight, moved: false }; grip.setPointerCapture(e.pointerId); sheet.style.transition = "none"; });
-  grip.addEventListener("pointermove", (e) => {
-    if (!drag) return;
-    const by = drag.y - e.clientY;
-    if (Math.abs(by) > 6) drag.moved = true;
-    if (drag.moved) sheet.style.height = Math.max(PEEK, Math.min(tall("full"), drag.h + by)) + "px";
-  });
   const settle = (s) => { if (page === "here") start = s === "half" ? s : "peek"; if (page === "here" && (s === "full") !== (view() === "list")) setView(s === "full" ? "list" : "map"); snap(s); };
-  grip.addEventListener("pointerup", (e) => {
-    if (!drag) return;
-    const d = drag, h = sheet.offsetHeight; drag = null; sheet.style.removeProperty("transition");
-    if (!d.moved) return;
-    grip.dataset.dragged = "1"; // the click that follows is part of the drag
-    const flung = d.y - e.clientY, order = ["peek", "half", "full"];
-    settle(order.reduce((a, b) => (Math.abs(tall(b) - h - Math.sign(flung) * 40) < Math.abs(tall(a) - h - Math.sign(flung) * 40) ? b : a)));
+
+  // Dragged by the grip or the first line, with a finger also by what is in it, once that is at its top.
+  let drag = null, dragged = false;
+  const grab = (e) => { drag = { y: e.clientY, last: e.clientY, at: e.timeStamp, speed: 0, h: sheet.offsetHeight, moved: false }; };
+  function pull(e, time) {
+    const by = drag.y - e.clientY, passed = time - drag.at;
+    if (Math.abs(by) > 6 && !drag.moved) { drag.moved = true; sheet.style.transition = "none"; }
+    if (passed > 0) { drag.speed = (drag.last - e.clientY) / passed; drag.last = e.clientY; drag.at = time; }
+    if (drag.moved) sheet.style.height = Math.max(PEEK, Math.min(tall("full"), drag.h + by)) + "px";
+  }
+  function drop(time) {
+    const d = drag, h = sheet.offsetHeight;
+    drag = null;
+    sheet.style.removeProperty("transition");
+    if (!d?.moved) return;
+    dragged = true; setTimeout(() => { dragged = false; }); // the click that follows is part of the drag
+    const order = ["peek", "half", "full"], near = order.reduce((a, b) => (Math.abs(tall(b) - h) < Math.abs(tall(a) - h) ? b : a));
+    // A flick goes on to the next stop, else the nearest one.
+    if (Math.abs(d.speed) < 0.4 || time - d.at > 80) settle(near);
+    else settle(d.speed > 0 ? order.find((s) => tall(s) > h) || "full" : order.findLast((s) => tall(s) < h) || "peek");
+  }
+  const held = () => small.matches && sheet.dataset.snap !== "page";
+  sheet.addEventListener("pointerdown", (e) => {
+    if (!held() || e.button || !(e.target === grip || (e.target.closest(".head, h2") && !e.target.closest("button, a, select, input")))) return;
+    grab(e);
   });
-  grip.addEventListener("pointercancel", () => { drag = null; sheet.style.removeProperty("height"); sheet.style.removeProperty("transition"); });
-  grip.addEventListener("click", () => {
-    if (grip.dataset.dragged) { delete grip.dataset.dragged; return; }
-    settle({ peek: "half", half: "full", full: page === "here" ? "peek" : "half" }[sheet.dataset.snap]);
+  sheet.addEventListener("pointermove", (e) => {
+    if (!drag || drag.touch) return;
+    pull(e, e.timeStamp);
+    if (drag.moved && !sheet.hasPointerCapture(e.pointerId)) sheet.setPointerCapture(e.pointerId);
+  });
+  sheet.addEventListener("pointerup", (e) => { if (drag && !drag.touch) drop(e.timeStamp); });
+  sheet.addEventListener("pointercancel", () => { if (drag && !drag.touch) { drag = null; sheet.style.removeProperty("height"); sheet.style.removeProperty("transition"); } });
+  let finger = null;
+  panel.addEventListener("touchstart", (e) => { finger = held() && !drag && e.touches.length === 1 && !e.target.closest("input, textarea, select") ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+  panel.addEventListener("touchmove", (e) => {
+    const t = e.touches[0];
+    if (!finger || (drag && !drag.touch)) return;
+    if (!drag) {
+      const down = t.clientY - finger.y;
+      if (panel.scrollTop > 0 || down <= Math.abs(t.clientX - finger.x) || !e.cancelable) { finger = null; return; } // it scrolls
+      grab({ clientY: finger.y, timeStamp: e.timeStamp });
+      drag.touch = true;
+    }
+    e.preventDefault();
+    pull(t, e.timeStamp);
+  }, { passive: false });
+  for (const over of ["touchend", "touchcancel"]) panel.addEventListener(over, (e) => { finger = null; if (drag?.touch) drop(e.timeStamp); });
+  sheet.addEventListener("click", (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); } }, true);
+  grip.addEventListener("click", () => settle({ peek: "half", half: "full", full: page === "here" ? "peek" : "half" }[sheet.dataset.snap]));
+  $("away").addEventListener("click", () => {
+    const low = sheet.dataset.snap === "peek";
+    if (page === "results") back(); else at[place]();
+    if (low && over) snap("peek"); // what was under it stays as low
   });
 
   // The sheet's first line opens it as well.
-  $("here").addEventListener("click", (e) => { if (small.matches && sheet.dataset.snap === "peek" && !e.target.closest("button, select, a")) settle("half"); });
+  panel.addEventListener("click", (e) => { if (small.matches && sheet.dataset.snap === "peek" && !e.target.closest("button, select, a")) settle("half"); });
 
   return {
     show, begin, setView, view, views, small: () => small.matches,
     get page() { return page; },
     get place() { return place; },
     set back(f) { back = f; },
+    // A tap on the map beside what is open: makes room for the map. Tells whether something was.
+    lower() { if (!small.matches || !over) return false; snap("peek"); return true; },
     onView(f) { viewMark = f; },
     onLayout(f) { layoutChanged = f; }, // the window became wide or narrow
     // How much of the map lies under something, in pixels.

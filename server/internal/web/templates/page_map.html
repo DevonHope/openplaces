@@ -24,12 +24,13 @@
     </div>
     <div class="sheet" id="sheet">
       <button class="grip" id="grip" type="button" aria-controls="panel" aria-expanded="false" aria-label="Show more"></button>
+      <button class="iconbtn away" id="away" type="button" aria-label="Close" title="Close" hidden>{{template "icon" "close"}}</button>
       <main class="panel" id="panel">
         <p id="searching" class="hint" role="status"></p>
         <p id="hint" class="hint" role="status"></p>
         <section id="here" class="here"></section>
         <p id="collecting" class="hint" role="status"></p>
-        <ol id="results" class="rows" hidden></ol>
+        <section id="results" hidden></section>
         <article id="detail" class="detail" hidden></article>
         <section id="directions" class="directions" hidden></section>
         <section id="settings" class="settings" hidden></section>
