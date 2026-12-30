@@ -8,7 +8,6 @@ import android.graphics.PointF
 import android.graphics.RectF
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +36,7 @@ import app.openplaces.data.MeshNode
 import app.openplaces.data.MeshNodeDetail
 import app.openplaces.data.MeshSpots
 import app.openplaces.data.MeshText
+import app.openplaces.ui.DetailSheet
 import app.openplaces.ui.Intents
 import app.openplaces.ui.MainViewModel
 import app.openplaces.ui.MapOverlay
@@ -74,6 +74,8 @@ import org.maplibre.android.style.sources.GeoJsonSource
 class MeshtasticOverlay(
     private val scope: CoroutineScope,
     private val api: () -> ApiClient?,
+    /** Other details close. */
+    private val onOpen: () -> Unit,
 ) : MapOverlay {
     override val id = ID
     override val label = "Meshtastic nodes"
@@ -208,7 +210,9 @@ class MeshtasticOverlay(
         opening?.cancel()
         opening = scope.launch {
             try {
-                selected = client.meshNode(nodeId)
+                val node = client.meshNode(nodeId)
+                onOpen()
+                selected = node
                 drawSelected()
             } catch (e: CancellationException) {
                 throw e
@@ -218,7 +222,10 @@ class MeshtasticOverlay(
         }
     }
 
-    private fun close() {
+    override val showing get() = selected != null
+
+    override fun closeSheet() {
+        opening?.cancel()
         selected = null
         drawSelected()
     }
@@ -269,86 +276,84 @@ class MeshtasticOverlay(
     @Composable
     private fun Details(n: MeshNodeDetail) {
         val context = LocalContext.current
-        ModalBottomSheet(onDismissRequest = ::close) {
-            LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                item {
-                    Text(n.name.ifBlank { "!${n.id}" }, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        "${n.shortName} · Meshtastic ${if (n.kind == "router") "router" else "node"} · ${n.status} (${MeshText.status(n.status)})",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+        DetailSheet(n.name.ifBlank { "!${n.id}" }, key = "mesh ${n.id}", onClose = ::closeSheet, padded = true, spacing = 6.dp) {
+            item {
+                Text(n.name.ifBlank { "!${n.id}" }, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "${n.shortName} · Meshtastic ${if (n.kind == "router") "router" else "node"} · ${n.status} (${MeshText.status(n.status)})",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            val power = listOfNotNull(
+                if (n.externalPower) "Plugged in" else n.batteryLevel?.let { "$it%" },
+                n.voltage?.let { String.format(java.util.Locale.getDefault(), "%.2f V", it) },
+            ).joinToString(" · ")
+            val rows = listOf(
+                "Last heard" to MeshText.ago(n.lastHeard),
+                "Role" to n.role?.let(MeshText::words),
+                "Hardware" to n.hardware?.replace('_', ' '),
+                "Power" to power.ifEmpty { null },
+                "Altitude" to n.altitude?.let { "${it.toLong()} m" },
+                "Region" to n.region?.replace('_', ' '),
+                "Modem preset" to n.modemPreset?.let(MeshText::words),
+                "Channel" to n.channels.joinToString(", ").ifEmpty { null },
+                "Firmware" to n.firmware,
+                "Running for" to n.uptimeSeconds?.let(MeshText::duration),
+                "Nodes nearby" to n.onlineLocalNodes?.toString(),
+                "Node id" to "!${n.id}",
+            ).filter { it.second != null }
+            items(rows) { (k, v) ->
+                Row {
+                    Text(k, Modifier.width(120.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(v!!, style = MaterialTheme.typography.bodyMedium)
                 }
-                val power = listOfNotNull(
-                    if (n.externalPower) "Plugged in" else n.batteryLevel?.let { "$it%" },
-                    n.voltage?.let { String.format(java.util.Locale.getDefault(), "%.2f V", it) },
-                ).joinToString(" · ")
-                val rows = listOf(
-                    "Last heard" to MeshText.ago(n.lastHeard),
-                    "Role" to n.role?.let(MeshText::words),
-                    "Hardware" to n.hardware?.replace('_', ' '),
-                    "Power" to power.ifEmpty { null },
-                    "Altitude" to n.altitude?.let { "${it.toLong()} m" },
-                    "Region" to n.region?.replace('_', ' '),
-                    "Modem preset" to n.modemPreset?.let(MeshText::words),
-                    "Channel" to n.channels.joinToString(", ").ifEmpty { null },
-                    "Firmware" to n.firmware,
-                    "Running for" to n.uptimeSeconds?.let(MeshText::duration),
-                    "Nodes nearby" to n.onlineLocalNodes?.toString(),
-                    "Node id" to "!${n.id}",
-                ).filter { it.second != null }
-                items(rows) { (k, v) ->
-                    Row {
-                        Text(k, Modifier.width(120.dp), style = MaterialTheme.typography.bodySmall)
-                        Text(v!!, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                item {
-                    Text("Position", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                    Text(
-                        "Rounded on purpose: the node is somewhere in or near the shaded circle, within about ${MeshText.metres(n.precisionMeters)} of the marker.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                for ((direction, title) in listOf("via" to "Reached the internet through", "from" to "Passed on")) {
-                    val some = n.links.filter { it.direction == direction }
-                    if (some.isNotEmpty()) {
-                        item { Text("$title (${some.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
-                        items(some, key = { direction + it.id }) { l ->
-                            Column(Modifier.fillMaxWidth().clickable { open(l.id) }.padding(vertical = 6.dp)) {
-                                Text(l.name.ifBlank { "!${l.id}" }, style = MaterialTheme.typography.bodyMedium)
-                                Text(MeshText.ago(l.lastHeard), style = MaterialTheme.typography.bodySmall)
-                            }
+            }
+            item {
+                Text("Position", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                Text(
+                    "Rounded on purpose: the node is somewhere in or near the shaded circle, within about ${MeshText.metres(n.precisionMeters)} of the marker.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            for ((direction, title) in listOf("via" to "Reached the internet through", "from" to "Passed on")) {
+                val some = n.links.filter { it.direction == direction }
+                if (some.isNotEmpty()) {
+                    item { Text("$title (${some.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp)) }
+                    items(some, key = { direction + it.id }) { l ->
+                        Column(Modifier.fillMaxWidth().clickable { open(l.id) }.padding(vertical = 6.dp)) {
+                            Text(l.name.ifBlank { "!${l.id}" }, style = MaterialTheme.typography.bodyMedium)
+                            Text(MeshText.ago(l.lastHeard), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
-                if (n.links.isNotEmpty()) {
-                    item { Text("Dashed lines join nodes that reached each other, possibly over several hops.", style = MaterialTheme.typography.bodySmall) }
-                }
-                item {
-                    Text("Key", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                    for ((key, text) in listOf(
-                        "router-online" to "router or repeater",
-                        "client-online" to "client, " + MeshText.status("online"),
-                        "client-recent" to MeshText.status("recent"),
-                        "client-stale" to MeshText.status("stale"),
-                    )) {
-                        images[key]?.let { bmp ->
-                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(text, style = MaterialTheme.typography.bodySmall)
-                            }
+            }
+            if (n.links.isNotEmpty()) {
+                item { Text("Dashed lines join nodes that reached each other, possibly over several hops.", style = MaterialTheme.typography.bodySmall) }
+            }
+            item {
+                Text("Key", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                for ((key, text) in listOf(
+                    "router-online" to "router or repeater",
+                    "client-online" to "client, " + MeshText.status("online"),
+                    "client-recent" to MeshText.status("recent"),
+                    "client-stale" to MeshText.status("stale"),
+                )) {
+                    images[key]?.let { bmp ->
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(text, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
-                item {
-                    Text(
-                        "From MeshMap.net",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 32.dp).clickable { Intents.openWeb(context, SOURCE) },
-                    )
-                }
+            }
+            item {
+                Text(
+                    "From MeshMap.net",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 32.dp).clickable { Intents.openWeb(context, SOURCE) },
+                )
             }
         }
     }

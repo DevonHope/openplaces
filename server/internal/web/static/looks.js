@@ -41,8 +41,15 @@ export function createLooks(list) {
         map.addSource("look-relief", { type: "raster-dem", tiles: [r.tiles], tileSize: r.tileSize, maxzoom: r.maxZoom, encoding: "terrarium", attribution: credit(r.credit) });
         map.addLayer({ id: "look-relief", type: "hillshade", source: "look-relief", paint: { "hillshade-exaggeration": 0.45, "hillshade-shadow-color": "#3f4a3c", "hillshade-highlight-color": "#ffffff" } }, layers.find((l) => l.type === "line")?.id);
       }
+      // Buildings in 3D take half the time of a frame, and photos show their own. The style's flat ones go on in their place.
+      for (const l of layers) {
+        if (l.type !== "fill-extrusion") continue;
+        const flat = layers.find((f) => f.type === "fill" && f["source-layer"] === l["source-layer"]);
+        if (!flat && !now.imagery) continue;
+        map.setLayoutProperty(l.id, "visibility", "none");
+        if (flat && !now.imagery) map.setLayerZoomRange(flat.id, flat.minzoom ?? 0, 24);
+      }
       if (now.imagery) {
-        for (const l of layers) if (l.type === "fill-extrusion") map.setLayoutProperty(l.id, "visibility", "none");
         now.imagery.forEach((t, i) => {
           map.addSource("look-imagery-" + i, { type: "raster", tiles: [t.tiles], tileSize: t.tileSize, maxzoom: t.maxZoom, ...(t.bounds ? { bounds: t.bounds } : {}), attribution: credit(t.credit) });
           map.addLayer({ id: "look-imagery-" + i, type: "raster", source: "look-imagery-" + i }, names);

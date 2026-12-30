@@ -4,7 +4,6 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -265,7 +264,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val transitOverlay = TransitOverlay(
         viewModelScope, { api }, { server?.serverUrl }, mobilityClient,
         Pair({ store.transitHidden }, { v: Set<String> -> store.transitHidden = v }), { cameraChannel.trySend(it) },
-        onOpen = { closeSheet(); closeAddress() },
+        onOpen = ::closeDetails,
     )
 
     /** Optional map layers, in the order the Layers sheet lists them (the route first, unlisted). */
@@ -273,11 +272,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         directionsLayer,
         listsLayer,
         BikeLanesOverlay(viewModelScope, { api }, { server?.serverUrl }),
-        ClosuresOverlay(viewModelScope, { api }) { lastConfig?.closures != null },
+        ClosuresOverlay(viewModelScope, { api }, ::closeDetails) { lastConfig?.closures != null },
         TrafficOverlay({ lastConfig?.trafficColors }, { server?.serverUrl }, { !offlineMode && connection !is Connection.Offline }),
         ContributionsOverlay(viewModelScope, { api }) { p -> openPlace(PlaceSummary(p.id, p.name, null, p.lat, p.lon), flyTo = false) },
-        MeshtasticOverlay(viewModelScope, { api }),
-        SharedMobilityOverlay(viewModelScope, { api }, mobilityClient) { effectiveOverlays[TransitOverlay.ID] == true },
+        MeshtasticOverlay(viewModelScope, { api }, ::closeDetails),
+        SharedMobilityOverlay(viewModelScope, { api }, mobilityClient, { effectiveOverlays[TransitOverlay.ID] == true }, ::closeDetails),
         transitOverlay,
     )
 
@@ -345,11 +344,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** The list's rows: the map's places, filtered and sorted; distance from the middle of the map. */
     val listRows: List<PlaceSummary> get() = PlaceViews.rows(places, fourPlus, placesSort, lastViewport?.center)
 
-    /** Explore's start: the map with nothing open over it. */
-    fun exploreStart() {
+    /** The sheet of the one thing that is open, and how far it is drawn up. */
+    val detailSheet = SheetState(1)
+
+    /** Something picked on the map (a place, an address, a stop, a bike ...) has its sheet open. */
+    val detailOpen get() = sheet != null || addressSheet != null || overlays.any { it.showing }
+
+    fun closeDetails() {
         closeSheet()
         closeAddress()
-        transitOverlay.closeAll()
+        overlays.forEach { it.closeSheet() }
+    }
+
+    /** Explore's start: the map with nothing open over it. */
+    fun exploreStart() {
+        closeDetails()
         chooser = null
         clearSearch()
     }
@@ -388,19 +397,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * What the map draws: the loaded places plus the open one, if it came from elsewhere. After a
      * search only what it found, all of it.
      */
-    val shownPlaces: List<PlaceSummary>
-        get() {
-            val layers = effectiveOverlays
-            val found = foundPlaces
-            var all = PlaceMarkers.shown(if (found.isEmpty()) PlaceViews.filter(places, fourPlus) else emptyList(), sheet?.summary, found)
-            if (found.isEmpty() && layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
-            // A saved place has its list's badge and name on top: no second marker under it.
-            if (layers[ListsOverlay.ID] == true) {
-                val saved = SavedPlaces.placeIds(lists.lists)
-                if (saved.isNotEmpty()) all = all.filter { it.id !in saved }
-            }
-            return all
+    val shownPlaces: List<PlaceSummary> by derivedStateOf {
+        val layers = effectiveOverlays
+        val found = foundPlaces
+        var all = PlaceMarkers.shown(if (found.isEmpty()) PlaceViews.filter(places, fourPlus) else emptyList(), sheet?.summary, found)
+        if (found.isEmpty() && layers[TransitOverlay.ID] == true) all = PlaceMarkers.withoutTransitStops(all, keep = sheet?.summary?.id)
+        // A saved place has its list's badge and name on top: no second marker under it.
+        if (layers[ListsOverlay.ID] == true) {
+            val saved = SavedPlaces.placeIds(lists.lists)
+            if (saved.isNotEmpty()) all = all.filter { it.id !in saved }
         }
+        all
+    }
 
     /** Search results get their own (red) marker while they show. */
     val foundIds: Set<Long> get() = foundPlaces.mapTo(HashSet()) { it.id }
@@ -422,8 +430,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var searchResults by mutableStateOf<List<PlaceSummary>?>(null); private set
     /** A search was sent off: its results are on the map and in the sheet under it, until it is cleared or the text changes. */
     var resultsShown by mutableStateOf(false); private set
-    /** How far that sheet is drawn up: 0 its header alone, 1 half, 2 full. */
-    var resultsStop by mutableIntStateOf(0)
+    val resultsSheet = SheetState(0)
     /** Where the phone is, for the nearest first; null when it isn't known or not allowed. */
     var me by mutableStateOf<LatLon?>(null); private set
     /** The middle of the map when the search was sent off; the order must not change while the map moves. */
@@ -706,12 +713,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         liveNote = null
         val near = lastViewport?.center
         searchedAt = near
-        resultsStop = 0
+        resultsSheet.stop = 0
         resultsShown = true
         mapMoved = false
-        closeSheet()
-        closeAddress()
-        transitOverlay.closeAll()
+        closeDetails()
         findMe()
         searchJob = viewModelScope.launch {
             // What the text looks like decides which comes first; an address is never sent to
@@ -756,14 +761,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves the map to show everything found, unless the user has moved it or opened something since. */
     private fun showAllFound() {
-        if (mapMoved || sheet != null || addressSheet != null || transitOverlay.showing || directions.open) return
+        if (mapMoved || detailOpen || directions.open) return
         SearchHits.frame(hits, hitsFrom)?.let { cameraChannel.trySend(CameraCommand.Overview(it)) }
     }
 
     /** The user drags or zooms the map: the results make room for it. */
     fun onMapMoved() {
         mapMoved = true
-        if (sheet == null) resultsStop = 0
+        if (sheet == null) resultsSheet.stop = 0
     }
 
     /** Where the phone is: what it knows already, then a fresh fix. Never asks for permission. */
@@ -831,7 +836,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         closeSheet()
-        transitOverlay.closeAll()
+        overlays.forEach { it.closeSheet() }
         reverseJob?.cancel()
         cameraChannel.trySend(CameraCommand.Reveal(i.lat, i.lon, (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0)))
         addressSheet = AddressSheet(
@@ -930,7 +935,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openAddress(a: AddressResult) {
         if (!resultsShown) closeResults()
         closeSheet()
-        transitOverlay.closeAll()
+        overlays.forEach { it.closeSheet() }
         showView(AddressText.view(a))
         addressSheet = AddressText.sheet(a)
         directionsLayer.draw()
@@ -942,7 +947,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!addressesOn) return
         reverseJob?.cancel()
         closeSheet()
-        transitOverlay.closeAll()
+        overlays.forEach { it.closeSheet() }
         cameraChannel.trySend(CameraCommand.Reveal(lat, lon, null)) // the pin stays visible above the sheet
         addressSheet = AddressText.spotSheet(lat, lon, null, me).copy(title = String.format(java.util.Locale.ROOT, "%.5f, %.5f", lat, lon), detail = "Looking up the address\u2026", loading = true)
         directionsLayer.draw()
@@ -965,21 +970,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         directionsLayer.draw()
     }
 
-    /** A tap on nothing: closes what lies over the map, or shows the address of the spot. */
+    /** A tap on nothing: lowers what lies over the map, or shows the address of the spot. */
     fun onEmptyTap(lat: Double, lon: Double): Boolean {
         if (!resultsShown && (addressLikely || lineLikely || savedResults.isNotEmpty())) {
             closeResults()
             return true
         }
-        // The map stays usable under an open detail: a tap beside it closes it.
-        if (sheet != null || addressSheet != null || transitOverlay.showing) {
-            closeSheet()
-            closeAddress()
-            transitOverlay.closeAll()
+        // The map stays usable under an open detail: a tap beside it makes room for the map.
+        if (detailOpen) {
+            detailSheet.stop = 0
             return true
         }
         if (resultsShown && !directions.open) {
-            resultsStop = 0
+            resultsSheet.stop = 0
             return true
         }
         if (!addressesOn || directions.open || directions.following != null) return false
@@ -1025,8 +1028,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // The place stays visible above its sheet.
         val zoom = if (flyTo) (lastViewport?.zoom ?: 0.0).coerceAtLeast(16.0) else null
         cameraChannel.trySend(CameraCommand.Reveal(summary.lat, summary.lon, zoom))
-        transitOverlay.closeAll()
+        overlays.forEach { it.closeSheet() }
         closeAddress()
+        detailSheet.shown = null // also when it was open already, at the bottom
         sheet = PlaceSheet(summary)
         loadDetails(summary)
         loadContributions(summary.id)

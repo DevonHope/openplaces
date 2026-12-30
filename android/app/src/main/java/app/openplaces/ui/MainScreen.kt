@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,8 +36,6 @@ import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,8 +49,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,14 +62,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -95,7 +89,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.ui.graphics.Brush
 import app.openplaces.data.Saved
 import app.openplaces.data.SavedPlaces
-import androidx.compose.material.icons.filled.Bookmarks
 import app.openplaces.data.Looks
 import app.openplaces.data.PlaceViews
 import androidx.compose.foundation.layout.BoxScope
@@ -119,7 +112,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
-import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 /**
@@ -156,7 +148,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
 
     // Back: the results sheet small again, then the search away; while typing, the suggestions.
     BackHandler(enabled = vm.resultsShown || vm.savedResults.isNotEmpty()) {
-        if (!vm.resultsShown) vm.closeResults() else if (vm.resultsStop > 0) vm.resultsStop = 0 else vm.clearSearch()
+        if (!vm.resultsShown) vm.closeResults() else if (vm.resultsSheet.stop > 0) vm.resultsSheet.stop = 0 else vm.clearSearch()
     }
     BackHandler(enabled = vm.directions.open && vm.directions.following == null) { vm.directions.close() }
 
@@ -179,13 +171,13 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.followMapEvents() }
     }
 
-    val detailOpen = vm.sheet != null || vm.addressSheet != null || vm.transitOverlay.showing
+    val detailOpen = vm.detailOpen
+    LaunchedEffect(detailOpen) { if (!detailOpen) vm.detailSheet.shown = null }
     // What a search found is looked at on the map, also by those who like the list otherwise.
     val results = vm.resultsShown && !directionsShown
     val chosenView = PlaceViews.shown(vm.placesView, wide)
     val view = if (directionsShown || (results && chosenView == PlaceViews.View.LIST)) PlaceViews.View.MAP else chosenView
     val resultsSheet = results && view == PlaceViews.View.MAP && !detailOpen
-    var resultsPeek by remember { mutableIntStateOf(0) }
     val onPickHit: (Hit) -> Unit = { h ->
         when (h) {
             is Hit.OfPlace -> vm.openPlace(h.place, flyTo = true)
@@ -285,7 +277,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         if (d.following == null && !(view == PlaceViews.View.LIST && !detailOpen)) MapButtons(
             vm, darkMap, showLayersButton = !directionsShown && (vm.looks.size > 1 || vm.overlays.any { it.listed && it.available }),
             showViews = !directionsShown && !results, wide = wide,
-            above = if (resultsSheet) with(LocalDensity.current) { resultsPeek.toDp() } else 0.dp,
+            above = with(LocalDensity.current) { (if (detailOpen) vm.detailSheet.peek else if (resultsSheet) vm.resultsSheet.peek else 0).toDp() },
             onLayers = { showLayers = true }, onCredits = { showCredits = true },
             onLocate = {
                 if (hasLocationPermission(context)) showLocation()
@@ -303,22 +295,24 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         }
 
         if (resultsSheet) ResultsSheet(
-            vm, onPeek = { resultsPeek = it }, onPick = onPickHit, onPickLine = vm::openLine, onPickAddress = vm::openAddress, onUseLocation = askToSort,
+            vm, onPick = onPickHit, onPickLine = vm::openLine, onPickAddress = vm::openAddress, onUseLocation = askToSort,
         )
 
         // Details over the map, which stays usable above them.
-        vm.sheet?.let { sheet ->
-            PlaceDetailsSheet(
-                sheet = sheet, onDismiss = { vm.closeSheet(); onDetailClosed() }, onRetry = { vm.retryDetails() },
-                onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
-                saved = if (vm.lists.supported && vm.server != null) SavedPlaces.at(vm.lists.lists, vm.saveTarget(sheet.summary)).isNotEmpty() else null,
-                onSave = { vm.lists.startSave(vm.saveTarget(sheet.summary)) },
-            ) {
-                contributionItems(vm, sheet)
+        CompositionLocalProvider(LocalDetailSheet provides vm.detailSheet) {
+            vm.sheet?.let { sheet ->
+                PlaceDetailsSheet(
+                    sheet = sheet, onDismiss = { vm.closeSheet(); onDetailClosed() }, onRetry = { vm.retryDetails() },
+                    onDirections = if (d.available) ({ p -> vm.openDirections(p) }) else null,
+                    saved = if (vm.lists.supported && vm.server != null) SavedPlaces.at(vm.lists.lists, vm.saveTarget(sheet.summary)).isNotEmpty() else null,
+                    onSave = { vm.lists.startSave(vm.saveTarget(sheet.summary)) },
+                ) {
+                    contributionItems(vm, sheet)
+                }
             }
+            AddressSheetView(vm, onDismiss = { vm.closeAddress(); onDetailClosed() })
+            vm.overlays.forEach { it.Content() }
         }
-        AddressSheetView(vm, onDismiss = { vm.closeAddress(); onDetailClosed() })
-        vm.overlays.forEach { it.Content() }
 
         SnackbarHost(
             snackbar,
