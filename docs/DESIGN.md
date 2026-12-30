@@ -33,6 +33,9 @@ a pill behind it, not by colour alone.
 
 - A detail (place, address, stop, line, list) opens over where the user was. **Back**, on the screen and on the device or in the browser,
   leads there again; the map stays where it is.
+- On a phone it lies in a sheet over the map: it opens at half height, and drawing it down, or tapping the map beside it,
+  leaves its name on one line at the bottom. There it **stays until its ✕**, at the top right, is pressed. The same goes
+  for what a search found. Something else opened takes its place.
 - Tapping the current entry of the bar goes to its start.
 - One filled button per screen, for what people came for: *Directions* on a place, *Start* on a route, *Save* in a form.
   Next to it tonal or outlined ones. Text buttons for the rest.
@@ -65,7 +68,7 @@ closes that list, and:
   list at half and then full height; moving the map, tapping it, or Back makes it small again;
 - the list starts with the nearest to the user. Without the phone's position it goes by the middle of the map, says so,
   and offers *Use my location*;
-- a place opens over the results, and Back leads to them again. Back once more, or the ✕, ends the search.
+- a place opens over the results, and its ✕ or Back leads to them again. Back once more, or their ✕, ends the search.
 
 From 840 dp, in the split view, the results take the place of the list beside the map.
 
@@ -74,6 +77,9 @@ From 840 dp, in the split view, the results take the place of the list beside th
 From `looks` in [`/config`](API.md), chosen in the **Layers** sheet as pictures with names, above the switches of the
 layers: *Automatic* (the default: Standard by day, Dark in the dark theme), Standard, Light, Dark, Terrain, Satellite.
 Names and markers of ours follow the look's `dark`, not the theme.
+
+A phone has to draw it 60 times a second, zoomed in as well: buildings are flat (in 3D they took half the time of a
+frame), only the 300 best known places in view try for a name, and the web draws at most 2 × 2 pixels to a point.
 
 ## Themes
 

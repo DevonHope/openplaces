@@ -16,16 +16,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +45,7 @@ import app.openplaces.data.MobilityMarks
 import app.openplaces.data.MobilityView
 import app.openplaces.data.PlaceLinksText
 import app.openplaces.data.ServerEvent
+import app.openplaces.ui.DetailSheet
 import app.openplaces.ui.Intents
 import app.openplaces.ui.MainViewModel
 import app.openplaces.ui.MapOverlay
@@ -90,6 +88,8 @@ class SharedMobilityOverlay(
     private val clientId: String,
     /** Transit shows too: then bike pills thin out below zoom 14 so the map stays readable. */
     private val crowded: () -> Boolean = { false },
+    /** Other details close. */
+    private val onOpen: () -> Unit,
 ) : MapOverlay {
     override val id = ID
     override val label = "Shared bikes and scooters"
@@ -145,7 +145,7 @@ class SharedMobilityOverlay(
         ctx?.setVisible(style, LAYERS, visible)
         if (visible) look() else {
             stop()
-            view = null; note = null; close()
+            view = null; note = null; closeSheet()
             draw()
         }
     }
@@ -270,7 +270,9 @@ class SharedMobilityOverlay(
             return true
         }
         val m = MobilityMarks.marks(view).firstOrNull { it.key == key } ?: return false
-        open = Target(key, m.system ?: return false, m.station, m.vehicle)
+        val target = Target(key, m.system ?: return false, m.station, m.vehicle)
+        onOpen()
+        open = target
         details = null
         detailsError = null
         mark()
@@ -303,7 +305,9 @@ class SharedMobilityOverlay(
         }
     }
 
-    private fun close() {
+    override val showing get() = open != null
+
+    override fun closeSheet() {
         detailJob?.cancel()
         open = null
         details = null
@@ -372,101 +376,100 @@ class SharedMobilityOverlay(
                 delay(10_000)
             }
         }
-        ModalBottomSheet(onDismissRequest = ::close) {
-            LazyColumn(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val d = details
-                if (d == null) {
-                    item { Text(detailsError ?: "Loading\u2026", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 32.dp)) }
-                    return@LazyColumn
-                }
-                val station = d.station
-                val vehicle = d.vehicle
-                item {
-                    if (station != null) {
-                        Text(station.name.ifBlank { "Station" }, style = MaterialTheme.typography.headlineSmall)
-                        Text(listOfNotNull(d.system.name, station.address).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                    } else if (vehicle != null) {
-                        Text(MobilityMarks.kindLabel(vehicle.kind), style = MaterialTheme.typography.headlineSmall)
-                        Text(listOfNotNull(d.system.name, vehicle.type).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
+        val name = details?.let { d -> d.station?.let { it.name.ifBlank { "Station" } } ?: d.vehicle?.let { MobilityMarks.kindLabel(it.kind) } }
+        DetailSheet(name ?: "Loading\u2026", key = "shared ${t.key}", onClose = ::closeSheet, padded = true, spacing = 6.dp) {
+            val d = details
+            if (d == null) {
+                item { Text(detailsError ?: "Loading\u2026", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 32.dp)) }
+                return@DetailSheet
+            }
+            val station = d.station
+            val vehicle = d.vehicle
+            item {
                 if (station != null) {
-                    item {
-                        if (!station.known) {
-                            Text("The operator reports no numbers for this station.", style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                val kinds = station.kinds.entries.sortedByDescending { it.value }
-                                if (kinds.isEmpty()) Number(station.vehicles, "available")
-                                kinds.forEach { (k, n) -> Number(n, MobilityMarks.kindLabel(k).lowercase() + if (n == 1) "" else "s") }
-                                station.docks?.let { Number(it, if (it == 1) "free dock" else "free docks") }
-                            }
-                            if (!station.renting) Text("Not renting right now.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                            if (!station.returning) Text("You can't return a bike here right now.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                            if (station.types.isNotEmpty()) {
-                                Text(
-                                    station.types.joinToString(", ") { ty -> "${ty.count} × " + listOfNotNull(MobilityMarks.kindLabel(ty.kind), ty.name).distinct().joinToString(" · ") } +
-                                        (station.capacity?.let { ". $it places in all." } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
+                    Text(station.name.ifBlank { "Station" }, style = MaterialTheme.typography.headlineSmall)
+                    Text(listOfNotNull(d.system.name, station.address).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                } else if (vehicle != null) {
+                    Text(MobilityMarks.kindLabel(vehicle.kind), style = MaterialTheme.typography.headlineSmall)
+                    Text(listOfNotNull(d.system.name, vehicle.type).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            if (station != null) {
+                item {
+                    if (!station.known) {
+                        Text("The operator reports no numbers for this station.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            val kinds = station.kinds.entries.sortedByDescending { it.value }
+                            if (kinds.isEmpty()) Number(station.vehicles, "available")
+                            kinds.forEach { (k, n) -> Number(n, MobilityMarks.kindLabel(k).lowercase() + if (n == 1) "" else "s") }
+                            station.docks?.let { Number(it, if (it == 1) "free dock" else "free docks") }
+                        }
+                        if (!station.renting) Text("Not renting right now.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        if (!station.returning) Text("You can't return a bike here right now.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                        if (station.types.isNotEmpty()) {
+                            Text(
+                                station.types.joinToString(", ") { ty -> "${ty.count} × " + listOfNotNull(MobilityMarks.kindLabel(ty.kind), ty.name).distinct().joinToString(" · ") } +
+                                    (station.capacity?.let { ". $it places in all." } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         }
                     }
                 }
-                if (vehicle != null) {
-                    val facts = listOfNotNull(
-                        vehicle.batteryPercent?.let { "Battery $it%" },
-                        vehicle.rangeMeters?.takeIf { it > 0 }?.let { String.format(java.util.Locale.getDefault(), "about %.1f km left", it / 1000) },
-                    )
-                    if (facts.isNotEmpty()) item { Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium) }
+            }
+            if (vehicle != null) {
+                val facts = listOfNotNull(
+                    vehicle.batteryPercent?.let { "Battery $it%" },
+                    vehicle.rangeMeters?.takeIf { it > 0 }?.let { String.format(java.util.Locale.getDefault(), "about %.1f km left", it / 1000) },
+                )
+                if (facts.isNotEmpty()) item { Text(facts.joinToString(", "), style = MaterialTheme.typography.bodyMedium) }
+            }
+            updatedAt?.let { at ->
+                val seconds = runCatching { Duration.between(Instant.parse(at), now).seconds.coerceAtLeast(0) }.getOrNull()
+                if (seconds != null) item { Text("Updated " + MobilityMarks.ago(seconds), style = MaterialTheme.typography.bodySmall) }
+            }
+            item {
+                // The operator's app first, then the web.
+                val rent = MobilityMarks.rentLinks((station?.rent ?: vehicle?.rent) ?: app.openplaces.data.RentLinks())
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rent.firstOrNull()?.let { u -> Button(onClick = { Intents.openWeb(context, u) }) { Text("Rent") } }
+                    d.system.androidApp?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> OutlinedButton(onClick = { Intents.openWeb(context, u) }) { Text("Android app") } }
+                    d.system.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> OutlinedButton(onClick = { Intents.openWeb(context, u) }) { Text("Website") } }
                 }
-                updatedAt?.let { at ->
-                    val seconds = runCatching { Duration.between(Instant.parse(at), now).seconds.coerceAtLeast(0) }.getOrNull()
-                    if (seconds != null) item { Text("Updated " + MobilityMarks.ago(seconds), style = MaterialTheme.typography.bodySmall) }
-                }
+            }
+            if (d.system.plans.isNotEmpty()) {
                 item {
-                    // The operator's app first, then the web.
-                    val rent = MobilityMarks.rentLinks((station?.rent ?: vehicle?.rent) ?: app.openplaces.data.RentLinks())
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rent.firstOrNull()?.let { u -> Button(onClick = { Intents.openWeb(context, u) }) { Text("Rent") } }
-                        d.system.androidApp?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> OutlinedButton(onClick = { Intents.openWeb(context, u) }) { Text("Android app") } }
-                        d.system.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u -> OutlinedButton(onClick = { Intents.openWeb(context, u) }) { Text("Website") } }
-                    }
-                }
-                if (d.system.plans.isNotEmpty()) {
-                    item {
-                        var expanded by remember { mutableStateOf(false) }
-                        Column {
-                            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide prices" else "Prices") }
-                            if (expanded) {
-                                d.system.plans.forEach { p ->
-                                    Column(Modifier.padding(vertical = 4.dp)) {
-                                        Text(listOfNotNull(p.name, p.price).joinToString(" "), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                        p.description?.takeIf { it != p.name }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                                        p.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
-                                            Text("More", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-                                                modifier = Modifier.clickable { Intents.openWeb(context, u) })
-                                        }
+                    var expanded by remember { mutableStateOf(false) }
+                    Column {
+                        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide prices" else "Prices") }
+                        if (expanded) {
+                            d.system.plans.forEach { p ->
+                                Column(Modifier.padding(vertical = 4.dp)) {
+                                    Text(listOfNotNull(p.name, p.price).joinToString(" "), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    p.description?.takeIf { it != p.name }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                    p.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
+                                        Text("More", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.clickable { Intents.openWeb(context, u) })
                                     }
                                 }
-                                if (d.system.morePlans > 0) Text("and ${d.system.morePlans} more on the operator's site.", style = MaterialTheme.typography.bodySmall)
                             }
+                            if (d.system.morePlans > 0) Text("and ${d.system.morePlans} more on the operator's site.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
-                item {
-                    Column(Modifier.padding(top = 8.dp, bottom = 32.dp)) {
-                        Text("Run by " + (d.system.operator ?: d.system.name), style = MaterialTheme.typography.bodySmall)
-                        d.system.credit?.let { c ->
-                            val u = d.system.creditUrl?.takeIf { PlaceLinksText.isWebUrl(it) }
-                            Text("Data: $c", style = MaterialTheme.typography.bodySmall,
-                                color = if (u != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = if (u != null) Modifier.clickable { Intents.openWeb(context, u) } else Modifier)
-                        }
-                        d.system.licence?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
-                            Text("Data licence", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.clickable { Intents.openWeb(context, u) })
-                        }
+            }
+            item {
+                Column(Modifier.padding(top = 8.dp, bottom = 32.dp)) {
+                    Text("Run by " + (d.system.operator ?: d.system.name), style = MaterialTheme.typography.bodySmall)
+                    d.system.credit?.let { c ->
+                        val u = d.system.creditUrl?.takeIf { PlaceLinksText.isWebUrl(it) }
+                        Text("Data: $c", style = MaterialTheme.typography.bodySmall,
+                            color = if (u != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = if (u != null) Modifier.clickable { Intents.openWeb(context, u) } else Modifier)
+                    }
+                    d.system.licence?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
+                        Text("Data licence", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clickable { Intents.openWeb(context, u) })
                     }
                 }
             }

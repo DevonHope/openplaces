@@ -17,6 +17,9 @@ import kotlin.math.hypot
 object PlaceMarkers {
     const val ALL_ZOOM = 17f
 
+    /** How many of the best known try for a name: some 80 fit on a phone. */
+    const val NAMED = 300
+
     data class Kind(val id: String, val color: String, val pattern: Regex)
 
     private fun re(s: String) = Regex(s, RegexOption.IGNORE_CASE)

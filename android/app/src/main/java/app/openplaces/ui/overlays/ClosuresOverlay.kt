@@ -15,13 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +35,7 @@ import app.openplaces.data.ApiException
 import app.openplaces.data.Closure
 import app.openplaces.data.ClosuresResponse
 import app.openplaces.data.ServerEvent
+import app.openplaces.ui.DetailSheet
 import app.openplaces.ui.MainViewModel
 import app.openplaces.ui.MapOverlay
 import app.openplaces.ui.OverlayContext
@@ -73,6 +72,8 @@ import java.time.format.FormatStyle
 class ClosuresOverlay(
     private val scope: CoroutineScope,
     private val api: () -> ApiClient?,
+    /** Other details close. */
+    private val onOpen: () -> Unit,
     private val offered: () -> Boolean,
 ) : MapOverlay {
     override val id = ID
@@ -183,9 +184,14 @@ class ClosuresOverlay(
         val hits = map.queryRenderedFeatures(RectF(at.x - reachPx, at.y - reachPx, at.x + reachPx, at.y + reachPx), *LAYERS.toTypedArray())
         val found = hits.mapNotNull { it.getNumberProperty("i")?.toInt() }.distinct().mapNotNull { list.getOrNull(it) }
         if (found.isEmpty()) return false
+        onOpen()
         picked = found.take(10)
         return true
     }
+
+    override val showing get() = picked != null
+
+    override fun closeSheet() { picked = null }
 
     @Composable
     override fun Legend() {
@@ -220,14 +226,13 @@ class ClosuresOverlay(
     @Composable
     override fun Content() {
         val list = picked ?: return
-        ModalBottomSheet(onDismissRequest = { picked = null }) {
-            LazyColumn(Modifier.padding(horizontal = 16.dp)) {
-                itemsIndexed(list) { i, c ->
-                    if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Details(c)
-                }
-                item { Spacer(Modifier.size(32.dp)) }
+        val title = list.first().let { c -> c.road ?: NAMES.getValue(c.kind.takeIf { it in NAMES } ?: "closed") }
+        DetailSheet(title, key = "closures ${list.map { it.id }}", onClose = ::closeSheet, padded = true) {
+            itemsIndexed(list) { i, c ->
+                if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                Details(c)
             }
+            item { Spacer(Modifier.size(32.dp)) }
         }
     }
 
