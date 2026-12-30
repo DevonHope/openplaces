@@ -30,8 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -183,7 +183,7 @@ fun MapSheet(
                     Box(Modifier.padding(top = 8.dp).size(width = 32.dp, height = 4.dp).align(Alignment.TopCenter).background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
                     Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { title() }
-                        IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
+                        FilledTonalIconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                     }
                 }
                 // Stays until the finger that draws it down is done.

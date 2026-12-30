@@ -203,7 +203,8 @@ ul.chips li span { color: var(--muted); }
   .sheet[data-snap="peek"] .panel { overflow: hidden; }
   /* What lies over the map until its ✕ is pressed. */
   .sheet { touch-action: none; } .panel { touch-action: pan-x pan-y; } .panel :is(.head, h2) { touch-action: none; }
-  .away { position: absolute; z-index: 1; top: 12px; right: 8px; } .sheet[data-snap="peek"] .away { top: 20px; }
+  .away { position: absolute; z-index: 1; top: 16px; right: 12px; width: 40px; height: 40px; background: var(--secondary-container); color: var(--on-secondary-container); } .sheet[data-snap="peek"] .away { top: 24px; }
+  .away::after { content: ""; position: absolute; inset: -4px; }
   .sheet.over .panel :is(h2, .hint, .btn.back) { margin-right: 44px; } .sheet.over .btn.home { display: none; }
   #results .head { min-height: 48px; } #results h2 { font-size: 1rem; line-height: 1.5rem; }
   .sheet.over[data-snap="peek"] .panel :is(.hint, .btn.back) { display: none; }

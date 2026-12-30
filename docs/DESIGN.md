@@ -34,7 +34,7 @@ a pill behind it, not by colour alone.
 - A detail (place, address, stop, line, list) opens over where the user was. **Back**, on the screen and on the device or in the browser,
   leads there again; the map stays where it is.
 - On a phone it lies in a sheet over the map: it opens at half height, and drawing it down, or tapping the map beside it,
-  leaves its name on one line at the bottom. There it **stays until its ✕**, at the top right, is pressed. The same goes
+  leaves its name on one line at the bottom. There it **stays until its ✕**, a tonal round button at the top right, is pressed. The same goes
   for what a search found. Something else opened takes its place.
 - Tapping the current entry of the bar goes to its start.
 - One filled button per screen, for what people came for: *Directions* on a place, *Start* on a route, *Save* in a form.
