@@ -230,16 +230,16 @@ class ClosuresOverlay(
         DetailSheet(title, key = "closures ${list.map { it.id }}", onClose = ::closeSheet, padded = true) {
             itemsIndexed(list) { i, c ->
                 if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                Details(c)
+                Details(c, named = i > 0) // the first one's name is the sheet's title
             }
             item { Spacer(Modifier.size(32.dp)) }
         }
     }
 
     @Composable
-    private fun Details(c: Closure) {
+    private fun Details(c: Closure, named: Boolean) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(c.road ?: NAMES.getValue(c.kind.takeIf { it in NAMES } ?: "closed"), style = MaterialTheme.typography.titleLarge)
+            if (named) Text(c.road ?: NAMES.getValue(c.kind.takeIf { it in NAMES } ?: "closed"), style = MaterialTheme.typography.titleLarge)
             val sub = listOfNotNull(
                 NAMES[c.kind],
                 when { c.from != null && c.to != null -> "${c.from} to ${c.to}"; c.from != null -> "at ${c.from}"; else -> null },

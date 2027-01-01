@@ -99,7 +99,8 @@ class DirectionsModel(
     /** "Earlier" or "Later" is being asked for. */
     var paging by mutableStateOf<String?>(null); private set
     var open by mutableStateOf(false); private set
-    var collapsed by mutableStateOf(false)
+    /** The panel: small it says the time and distance of the route, and the map is free. */
+    val sheet = SheetState(1)
     var stops by mutableStateOf<List<Stop?>>(listOf(null, null)); private set
     var texts by mutableStateOf(listOf("", "")); private set
     var active by mutableIntStateOf(-1); private set
@@ -147,7 +148,7 @@ class DirectionsModel(
             texts = stops.map { it?.name.orEmpty() }
         }
         open = true
-        collapsed = false
+        sheet.stop = 1
         active = stops.indexOfFirst { it == null }
         changed()
         if (place != null || results.isEmpty()) plan()
@@ -167,6 +168,14 @@ class DirectionsModel(
     }
 
     // ---- stops
+
+    /** Typing ends without a choice: the fields say what is planned, and a tap on the map picks only what is missing. */
+    fun doneTyping() {
+        suggestJob?.cancel()
+        suggestions = emptyList()
+        texts = stops.mapIndexed { i, s -> s?.name ?: texts[i] }
+        active = stops.indexOfFirst { it == null }
+    }
 
     fun focus(i: Int) {
         active = i
@@ -210,7 +219,7 @@ class DirectionsModel(
         stops = listOf(stops.firstOrNull()?.takeIf { it != to }, to)
         texts = stops.map { it?.name.orEmpty() }
         open = true
-        collapsed = false
+        sheet.stop = 1
         active = stops.indexOfFirst { it == null }
         changed()
         plan()
@@ -503,15 +512,21 @@ class DirectionsModel(
         gate = OffRouteGate()
         voice = VoicePlanner(mode)
         following = Following(g, mode, voice = following?.voice ?: false)
-        collapsed = true
+        sheet.stop = 0
         changed()
     }
 
     fun stopFollowing() {
         rerouteJob?.cancel()
+        val moved = following != null && trackStops.stops != stops
         tracker = null
         voice = null
         following = null
+        if (moved) { // a new route was taken on the way: the trip is the one from there now
+            stops = trackStops.stops
+            texts = trackStops.stops.map { it.name }
+            plan()
+        }
         changed()
     }
 

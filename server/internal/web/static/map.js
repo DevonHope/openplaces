@@ -202,11 +202,11 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       paint: ink(color) });
     map.addLayer({ id: "places-selected", type: "circle", source: "places", filter: ["==", ["get", "id"], selectedId ?? -1],
       paint: { "circle-color": "#dc2626", "circle-radius": 9, "circle-stroke-width": 3, "circle-stroke-color": "#fff" } });
-    for (const l of layers) { l.add(map, { get, post, el, link, font, ink, names: names || "places-all", before: "places-all", panel, begin: shell.begin, openPlace, cfg,
+    for (const l of layers) { l.add(map, { get, post, el, link, font, ink, names: names || "places-all", before: "places-all", top: () => map.getLayer("directions-veil")?.id, panel, begin: shell.begin, openPlace, cfg,
       placesAt: (pt) => (directions?.picking() ? [0] : placesAt(pt, 4)), // that click is not for the layers
       legend: $("legend-" + l.id), client, on: news.on }); l.show(map, isOn(l)); }
-    directions?.add(map, names);
     regions?.add(map);
+    directions?.add(map, looks.now.dark);
     draw();
   }
 
@@ -409,7 +409,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       const live = address || lines.likely || own.exact ? null : post("/places/search/live", { q, lat, lon }, mine.signal);
       live?.catch(() => {});
       stored = (await get(`/places/search?q=${encodeURIComponent(q)}&lat=${lat}&lon=${lon}&limit=60`, mine.signal)).places;
-      if (stored.length || saved.length || addresses?.first || lines.results.length) { lastResults = stored; showResults("more"); if (!street && !lines.likely && !own.exact && stored.length) fit(stored); }
+      if (stored.length || saved.length || addresses?.first || lines.results.length) { lastResults = stored; showResults("more"); if (!street && !lines.likely && !own.exact && stored.length) fit(stored, q); }
       if (!live) { $("searching").textContent = ""; return; }
       $("searching").textContent = "Searching live…";
       const slow = setTimeout(() => { if (searching === mine) $("searching").textContent = "Still searching. A place nobody here has looked for before can take 20 seconds."; }, 4000);
@@ -418,7 +418,7 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       const ids = new Set(fresh.flatMap((p) => [p.id, p.osmPlaceId])); // a place can just have absorbed its OSM twin
       lastResults = [...fresh, ...stored.filter((p) => !ids.has(p.id))];
       // Don't pull the page away from someone already reading a place.
-      if (shell.page === "results") { showResults("more"); if (fresh.length) fit(fresh); }
+      if (shell.page === "results") { showResults("more"); if (fresh.length) fit(lastResults, q); }
       $("searching").textContent = "";
     } catch (err) {
       if (err.name === "AbortError") return;
@@ -460,11 +460,24 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
     }, 200);
   });
 
-  function fit(places) {
-    // Only the nearest few: far-away hits would zoom the map out over everything.
-    const c = map.getCenter(), away = (p) => Math.hypot(p.lat - c.lat, (p.lon - c.lng) * Math.cos((c.lat * Math.PI) / 180));
+  // What was found stays local (docs/DESIGN.md, Search): the map goes no farther than the nearest few around
+  // its middle, and not at all when it already shows some. Only a single result may be elsewhere.
+  const near = (places) => { const c = map.getCenter().wrap(); return places.map((p) => [c.distanceTo(new maplibregl.LngLat(p.lon, p.lat)), p]).sort((a, b) => a[0] - b[0]); };
+  const REACH = 30000;
+  // The one result, or the only one called just what was searched for; the same place can be there twice.
+  function single(places, q) {
+    if (places.length === 1) return places;
+    const named = places.filter((p) => p.name.toLowerCase() === q.toLowerCase());
+    return named.some((p) => new maplibregl.LngLat(p.lon, p.lat).distanceTo(new maplibregl.LngLat(named[0].lon, named[0].lat)) > 1000) ? [] : named;
+  }
+  function fit(places, q) {
+    const seen = map.getBounds(), inView = places.filter((p) => seen.contains([p.lon, p.lat])).length;
+    if (places.length > 1 && inView >= Math.min(3, places.length) && map.getZoom() >= 11) return;
+    let to = near(places).filter(([m]) => m <= REACH).slice(0, 8).map(([, p]) => p);
+    if (!to.length || places.length === 1) to = single(places, q);
+    if (!to.length) return;
     const b = new maplibregl.LngLatBounds();
-    [...places].sort((x, y) => away(x) - away(y)).slice(0, 8).forEach((p) => b.extend([p.lon, p.lat]));
+    for (const p of to) b.extend([p.lon, p.lat]);
     map.fitBounds(b, { padding: 60, maxZoom: 16 });
   }
 
@@ -479,7 +492,8 @@ import { button, el, icon, iconButton, link, safeURL } from "/static/ui.js";
       ...(first ? streets : []), ...lastResults.map((p) => browse.item(p)), ...(first ? [] : streets)];
     const q = $("q").value.trim(), waiting = state === "waiting";
     const title = !rows.length ? (waiting ? "Searching…" : "Nothing found") : q ? `${count.format(rows.length)} for “${q}”` : `${count.format(rows.length)} places here`;
-    results.replaceChildren(el("div", { class: "head" }, el("h2", { text: title })),
+    const nearest = lastResults.length && !single(lastResults, q).length ? near(lastResults)[0][0] : 0;
+    results.replaceChildren(el("div", { class: "head" }, el("h2", { text: title })), ...(nearest > REACH ? [el("p", { class: "hint", text: `None near the map. The nearest is ${Math.round(nearest / 1000)} km away.` })] : []),
       el("ol", { class: "rows" }, ...(rows.length || waiting ? rows : [el("li", { class: "empty", text: "Check the spelling, or try the name of a street or a kind of place." })])));
   }
 

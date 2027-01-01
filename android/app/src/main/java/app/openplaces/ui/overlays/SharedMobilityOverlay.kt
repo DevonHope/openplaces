@@ -387,10 +387,8 @@ class SharedMobilityOverlay(
             val vehicle = d.vehicle
             item {
                 if (station != null) {
-                    Text(station.name.ifBlank { "Station" }, style = MaterialTheme.typography.headlineSmall)
                     Text(listOfNotNull(d.system.name, station.address).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 } else if (vehicle != null) {
-                    Text(MobilityMarks.kindLabel(vehicle.kind), style = MaterialTheme.typography.headlineSmall)
                     Text(listOfNotNull(d.system.name, vehicle.type).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                 }
             }

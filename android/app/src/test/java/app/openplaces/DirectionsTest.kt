@@ -22,7 +22,6 @@ import app.openplaces.data.Step
 import app.openplaces.data.Stop
 import app.openplaces.data.VoicePlanner
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -207,8 +206,6 @@ class DirectionsTextTest {
     }
 
     @Test fun arrowsAndVia() {
-        assertEquals("\u2192", DirectionsText.arrow("right"))
-        assertEquals("\u2191", DirectionsText.arrow("something-new")) // unknown kinds go straight on
         val r = Route(legs = listOf(Leg(steps = listOf(
             Step(streets = listOf("High Street"), distance = 900.0), Step(streets = listOf("Mill Lane"), distance = 300.0),
             Step(streets = listOf("High Street"), distance = 200.0), Step(streets = listOf("Park Road"), distance = 500.0), Step(),

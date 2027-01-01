@@ -250,7 +250,7 @@ export function createDirections(ctx, config) {
     if (r.routes.length > 1) {
       out.push(el("div", { class: "choices", role: "radiogroup", "aria-label": "Routes" }, ...r.routes.map((x, i) => {
         const b = button("", "choice", () => choose(i), { role: "radio", "aria-checked": String(i === chosen), tabindex: i === chosen ? "0" : "-1" });
-        b.append(el("strong", { text: long(x.duration) }), ` ${far(x.distance)}`, el("span", { class: "sub", text: via(x) && "via " + via(x) }));
+        b.append(el("strong", { text: long(x.duration) }), ` · ${far(x.distance)}`, el("span", { class: "sub", text: via(x) && "via " + via(x) }));
         return b;
       })));
     } else out.push(el("p", {}, el("strong", { text: long(t.duration) }), ` · ${far(t.distance)}`, el("span", { class: "sub", text: via(t) && " · via " + via(t) })));
@@ -334,7 +334,7 @@ export function createDirections(ctx, config) {
 
   function drawLines() {
     if (!map?.getSource("directions")) return;
-    const rs = routes(), t = rs[chosen], features = mode === "transit" ? trips.features(t, line) : rs.map((r, i) => line(r.path, { i, part: i === chosen ? "main" : "other" }));
+    const rs = routes(), t = rs[chosen], features = mode === "transit" ? trips.features(t, line) : rs.map((r, i) => line(r.path, { i, part: i !== chosen ? "other" : mode === "walk" ? "foot" : "main" }));
     if (t) { // from each stop to the road, and what is closed
       stops.forEach((s, i) => {
         // By transit there are more legs than stretches between stops.
@@ -344,9 +344,12 @@ export function createDirections(ctx, config) {
       for (const c of [...t.avoidedClosures, ...t.crossedClosures]) if (c.line.length > 1) features.push(line(c.line, { part: "closed" }));
     }
     map.getSource("directions").setData({ type: "FeatureCollection", features });
-    map.setPaintProperty("directions-main", "line-dasharray", mode === "walk" ? [0.1, 1.7] : null);
+    veil();
     point(null);
   }
+
+  // Dims the rest of the map while a trip is planned. Elsewhere in the app the map is for other things again.
+  function veil() { map?.getLayer("directions-veil") && map.setLayoutProperty("directions-veil", "visibility", !root.hidden && routes().length ? "visible" : "none"); }
 
   function point(at, part) {
     const f = at ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: at } }] : [];
@@ -363,25 +366,29 @@ export function createDirections(ctx, config) {
   }
 
   const api = {
-    // Adds the map layers; again whenever the base style is replaced.
-    add(m, names) {
+    // Adds the map layers, above all others; again whenever the base style is replaced. While the trip is planned
+    // a veil lies between them and the rest of the map (docs/DESIGN.md, A route on the map).
+    add(m, dark) {
       map = m;
       map.addSource("directions", { type: "geojson", data: none() });
       map.addSource("directions-here", { type: "geojson", data: none() });
-      const wide = (f) => ["interpolate", ["linear"], ["zoom"], 8, 3 * f, 14, 5.5 * f, 18, 10 * f];
-      const put = (id, part, paint, layout = {}) => map.addLayer({ id: "directions-" + id, type: "line", source: "directions", filter: ["==", ["get", "part"], part],
-        layout: { "line-cap": "round", "line-join": "round", ...layout }, paint }, names); // street names stay readable
-      put("other-edge", "other", { "line-color": "#475569", "line-width": wide(1.35) });
-      put("other", "other", { "line-color": "#94a3b8", "line-width": wide(0.9) });
-      put("edge", "main", { "line-color": "#fff", "line-width": wide(1.7) });
-      put("main", "main", { "line-color": BLUE, "line-width": wide(1) });
-      put("ride-edge", "ride", { "line-color": "#fff", "line-width": wide(1.7) });
-      put("ride", "ride", { "line-color": ["get", "color"], "line-width": wide(1) });
-      put("foot", "foot", { "line-color": "#334155", "line-width": wide(0.8), "line-dasharray": [0.1, 1.7] });
-      map.addLayer({ id: "directions-calls", type: "circle", source: "directions", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": ["case", ["get", "end"], 6, 3], "circle-color": "#fff", "circle-stroke-color": ["get", "color"], "circle-stroke-width": ["case", ["get", "end"], 3, 1.5] } }, names);
-      put("access", "access", { "line-color": "#334155", "line-width": 3, "line-dasharray": [0.1, 2] });
-      put("closed", "closed", { "line-color": "#dc2626", "line-width": wide(1), "line-dasharray": [1.2, 1] }, { "line-cap": "butt" });
-      map.addLayer({ id: "directions-part", type: "line", source: "directions-here", filter: ["==", ["geometry-type"], "LineString"], layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#f59e0b", "line-width": wide(1) } }, names);
+      map.addLayer({ id: "directions-veil", type: "background", layout: { visibility: "none" }, paint: { "background-color": dark ? "#000" : "#fff", "background-opacity": dark ? 0.65 : 0.75 } });
+      const edge = dark ? "#fff" : "#0f172a", wide = (f) => ["interpolate", ["linear"], ["zoom"], 8, 4 * f, 14, 6.5 * f, 18, 11 * f];
+      const lines = (id, source, filter, color, width, more = {}, layout = {}) => map.addLayer({ id: "directions-" + id, type: "line", source, filter, layout: { "line-cap": "round", "line-join": "round", ...layout }, paint: { "line-color": color, "line-width": width, ...more } });
+      const put = (id, part, ...rest) => lines(id, "directions", ["==", ["get", "part"], part], ...rest);
+      put("other-edge", "other", "#475569", wide(1));
+      put("other", "other", "#94a3b8", wide(0.7));
+      put("access", "access", dark ? "#cbd5e1" : "#334155", 3, { "line-dasharray": [0.1, 2] });
+      put("edge", "main", edge, wide(1.4));
+      put("main", "main", BLUE, wide(1));
+      put("foot-edge", "foot", edge, wide(1));
+      put("foot", "foot", "#fff", wide(0.6), { "line-dasharray": [0.1, 1.7] });
+      put("ride-edge", "ride", edge, wide(1.4));
+      put("ride", "ride", ["get", "color"], wide(1));
+      const call = (end, between) => ["step", ["zoom"], ["case", ["get", "end"], end, 0], 12.5, ["case", ["get", "end"], end, between]]; // from afar the stops between would hide the line
+      map.addLayer({ id: "directions-calls", type: "circle", source: "directions", filter: ["==", ["geometry-type"], "Point"], minzoom: 10, paint: { "circle-radius": call(6, 3), "circle-color": "#fff", "circle-stroke-color": "#0f172a", "circle-stroke-width": call(3, 1.5) } });
+      put("closed", "closed", "#dc2626", wide(1), { "line-dasharray": [1.2, 1] }, { "line-cap": "butt" });
+      lines("part", "directions-here", ["==", ["geometry-type"], "LineString"], "#f59e0b", wide(1));
       map.addLayer({ id: "directions-here", type: "circle", source: "directions-here", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#fff", "circle-stroke-color": "#b45309", "circle-stroke-width": 4 } });
       drawLines();
     },
@@ -396,12 +403,12 @@ export function createDirections(ctx, config) {
       root.hidden = false;
       active = stops.findIndex((s) => !s);
       ctx.opened();
-      if (place || !results[mode]) changed(); else drawMarkers();
+      if (place || !results[mode]) changed(); else { drawMarkers(); veil(); }
       if (active >= 0) list.children[active].querySelector("input").focus({ preventScroll: true });
     },
 
     // Puts the panel away but keeps the trip on the map.
-    hide() { root.hidden = true; active = -1; tips.hidden = true; drawMarkers(); },
+    hide() { root.hidden = true; active = -1; tips.hidden = true; drawMarkers(); veil(); },
 
     close() {
       asking?.abort(); looking?.abort();

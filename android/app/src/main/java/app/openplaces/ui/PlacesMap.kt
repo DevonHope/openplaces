@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -55,6 +56,7 @@ import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.location.LocationComponentActivationOptions
+import org.maplibre.android.location.OnLocationCameraTransitionListener
 import org.maplibre.android.location.modes.CameraMode
 import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
@@ -91,7 +93,18 @@ fun rememberLifecycleMapView(beforeDestroy: () -> Unit = {}): MapView {
         MapLibre.getInstance(context.applicationContext)
         // MapLibre's own requests through our client: TileAuth adds the token for our server only.
         HttpRequestUtil.setOkHttpClient(mapHttp)
-        MapView(context).apply { onCreate(null) }
+        MapView(context).apply {
+            onCreate(null)
+            // Enter zooms the map in. One that was pressed elsewhere, such as in the search bar, and only
+            // ends here would do so too, and stop the map on its way to what was found.
+            var pressed = false
+            setOnKeyListener { _, key, event ->
+                val enter = key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                val stray = enter && event.action == KeyEvent.ACTION_UP && !pressed
+                if (enter) pressed = event.action == KeyEvent.ACTION_DOWN
+                stray
+            }
+        }
     }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -118,10 +131,10 @@ fun rememberLifecycleMapView(beforeDestroy: () -> Unit = {}): MapView {
 
 /** Lets the screen ask the map for things the map owns (here: showing the user's location). */
 class MapHandle {
-    internal var showLocation: (() -> Boolean)? = null
+    internal var showLocation: ((Double) -> Boolean)? = null
 
     /** Turns on the location puck and follows it. Returns false if the map or permission isn't ready. */
-    fun showMyLocation(): Boolean = showLocation?.invoke() ?: false
+    fun showMyLocation(zoom: Double = 15.0): Boolean = showLocation?.invoke(zoom) ?: false
 }
 
 /**
@@ -310,20 +323,20 @@ fun PlacesMap(
                     val pad = (56 * density.density).toInt()
                     val bounds = org.maplibre.android.geometry.LatLngBounds.from(b.maxLat, b.maxLon, b.minLat, b.minLon)
                     // Room at the bottom for the directions panel.
-                    m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad, pad * 3, pad, (mapView.height * 0.5).toInt().coerceAtLeast(pad)), 700)
+                    m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad, pad * 3, pad, mapView.height / 2 + pad), 700)
                 }
             }
         }
     }
 
     SideEffect {
-        handle.showLocation = {
+        handle.showLocation = { zoom ->
             val m = map
             val s = style
             if (m == null || s == null || !hasLocationPermission(context)) {
                 false
             } else {
-                enableLocation(context, m, s)
+                enableLocation(context, m, s, zoom)
                 true
             }
         }
@@ -336,7 +349,8 @@ fun hasLocationPermission(context: Context) =
     ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-private fun enableLocation(context: Context, map: MapLibreMap, style: Style) {
+/** The map goes to where the phone is, at least as close as [zoom], and goes along with it. */
+private fun enableLocation(context: Context, map: MapLibreMap, style: Style, zoom: Double) {
     val lc = map.locationComponent
     // Checked again right here so the guarded calls are visibly guarded.
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -347,8 +361,12 @@ private fun enableLocation(context: Context, map: MapLibreMap, style: Style) {
         }
         lc.isLocationComponentEnabled = true
         lc.renderMode = RenderMode.COMPASS
-        lc.cameraMode = CameraMode.TRACKING
-        lc.zoomWhileTracking(15.0)
+        val close = maxOf(zoom, map.cameraPosition.zoom)
+        lc.setCameraMode(CameraMode.TRACKING, object : OnLocationCameraTransitionListener {
+            // Asked for on the way there, the zoom would be dropped.
+            override fun onLocationCameraTransitionFinished(cameraMode: Int) = lc.zoomWhileTracking(close)
+            override fun onLocationCameraTransitionCanceled(cameraMode: Int) = Unit
+        })
     }
 }
 

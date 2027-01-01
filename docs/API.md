@@ -327,11 +327,11 @@ be added: leave out what you don't know.
 
 ```json
 {"feeds": [{"id": "mdb-123", "name": "Springfield Transit", "url": "https://example.org", "licence": "https://example.org/terms",
-            "bbox": [-0.5, 51.3, 0.3, 51.7], "until": "2027-02-28", "over": false, "kinds": ["subway", "tram", "bus"], "realtime": true}],
+            "bbox": [-0.5, 51.3, 0.3, 51.7], "from": "2026-12-01", "until": "2027-02-28", "over": false, "kinds": ["subway", "tram", "bus"], "realtime": true}],
  "tiles": "/api/v1/transit/tiles/{z}/{x}/{y}?v=1797885000123456789", "minZoom": 8, "maxZoom": 15}
 ```
 
-`feeds` is empty when the server's owner added none. `until` is the last day of the timetable; `over` means it has
+`feeds` is empty when the server's owner added none. `from` and `until` are the first and last day of the timetable; `over` means it has
 passed and there are no departures. `url` and `licence` may be absent. Kinds, from the most to the
 least prominent: `rail`, `subway`, `ferry`, `tram`, `lift` (cable cars and funiculars), `bus`.
 

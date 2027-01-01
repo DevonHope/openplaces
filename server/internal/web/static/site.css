@@ -204,6 +204,7 @@ ul.chips li span { color: var(--muted); }
   /* What lies over the map until its ✕ is pressed. */
   .sheet { touch-action: none; } .panel { touch-action: pan-x pan-y; } .panel :is(.head, h2) { touch-action: none; }
   .away { position: absolute; z-index: 1; top: 16px; right: 12px; width: 40px; height: 40px; background: var(--secondary-container); color: var(--on-secondary-container); } .sheet[data-snap="peek"] .away { top: 24px; }
+  #directions > .head > .iconbtn { width: 40px; height: 40px; margin-right: -4px; background: var(--secondary-container); color: var(--on-secondary-container); }
   .away::after { content: ""; position: absolute; inset: -4px; }
   .sheet.over .panel :is(h2, .hint, .btn.back) { margin-right: 44px; } .sheet.over .btn.home { display: none; }
   #results .head { min-height: 48px; } #results h2 { font-size: 1rem; line-height: 1.5rem; }
@@ -387,6 +388,7 @@ ul.chips li span { color: var(--muted); }
 .choice.trip .long { text-align: right; }
 .choice.trip .chain { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
 .choice.trip .chain i { color: var(--muted); font-style: normal; }
+.choice.trip .chain .icon { display: block; width: 20px; height: 20px; }
 .choice.trip .sub { grid-column: 1 / -1; }
 .legs { list-style: none; margin: 0.4rem 0; padding: 0; }
 .legs > li { padding: 0.3rem 0 0.3rem 0.8rem; margin-left: 0.3rem; border-left: 4px dotted var(--muted); }

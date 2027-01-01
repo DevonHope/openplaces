@@ -2,11 +2,37 @@ package app.openplaces.ui
 
 import android.Manifest
 import android.speech.tts.TextToSpeech
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import app.openplaces.data.TransitText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,23 +49,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,10 +67,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,193 +98,220 @@ import app.openplaces.data.Route
 import java.util.Locale
 import kotlinx.coroutines.flow.collectLatest
 
-/** The directions panel at the bottom of the map; the map above stays usable for picking stops. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Directions, a sheet over the map like all others. While a stop is typed it is at full height, with
+ * the suggestions above the keyboard; once all are known the map comes back, and moving the map
+ * leaves one line with the time and distance.
+ */
 @Composable
-fun DirectionsPanel(vm: MainViewModel, onLocate: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun DirectionsSheet(vm: MainViewModel, hidden: Boolean, onLocate: (Int) -> Unit) {
     val d = vm.directions
     val context = LocalContext.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        shadowElevation = 8.dp,
-        tonalElevation = 2.dp,
+    val focus = LocalFocusManager.current
+    val fields = remember { List(26) { FocusRequester() } }
+    var typing by remember { mutableIntStateOf(-1) } // the field with the cursor
+    var options by rememberSaveable { mutableStateOf(false) }
+
+    // A stop chosen while typing: on to the next empty one, or back to the map.
+    LaunchedEffect(d.active) {
+        if (typing >= 0 && typing != d.active) if (d.active in d.stops.indices) fields[d.active].requestFocus() else focus.clearFocus()
+    }
+    LaunchedEffect(typing >= 0) { if (typing >= 0) d.sheet.stop = 2 else if (d.sheet.stop == 2) d.sheet.stop = 1 }
+    BackHandler(enabled = typing >= 0) { focus.clearFocus(); d.doneTyping() }
+
+    MapSheet(
+        d.sheet, half = 0.5f, full = 0.92f, onClose = d::close, hidden = hidden,
+        progress = { if (d.complete && d.current == ModeResult.Asking) LinearProgressIndicator(Modifier.fillMaxWidth()) },
+        title = {
+            val r = d.route
+            if (d.sheet.stop > 0 || r == null) {
+                Text("Directions", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            } else Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(modeIcon(d.mode), contentDescription = DirectionsText.modeLabel(d.mode), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(DirectionsText.duration(r.duration), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (d.mode == "transit") "${TransitText.clock(r.departs)} \u2013 ${TransitText.clock(r.arrives)}" else DirectionsText.distance(r.distance, d.miles),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                StartButton(vm)
+                Spacer(Modifier.width(8.dp))
+            }
+        },
     ) {
-        Column(Modifier.navigationBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                val r = d.route
-                Text(
-                    when {
-                        !d.collapsed || r == null -> "Directions"
-                        d.mode == "transit" -> "${app.openplaces.data.TransitText.clock(r.departs)} – ${app.openplaces.data.TransitText.clock(r.arrives)} · ${DirectionsText.duration(r.duration)}"
-                        else -> "${DirectionsText.duration(r.duration)} · ${DirectionsText.distance(r.distance, d.miles)}"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = { d.collapsed = !d.collapsed }) {
-                    Icon(if (d.collapsed) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = if (d.collapsed) "Show" else "Make smaller")
-                }
-                IconButton(onClick = d::close) { Icon(Icons.Filled.Close, contentDescription = "Close directions") }
+        item(key = "stops") {
+            Stops(vm, onLocate, fields, typing) { i, has -> if (has) { typing = i; d.focus(i) } else if (typing == i) typing = -1 }
+        }
+        if (typing >= 0) return@MapSheet
+        item(key = "change") {
+            Row(Modifier.padding(horizontal = 12.dp)) {
+                if (d.stops.size < d.maxStops) TextButton(onClick = d::addStop) { IconLabel(Icons.Rounded.Add, "Add stop") }
+                TextButton(onClick = d::swap) { IconLabel(Icons.Rounded.SwapVert, "Swap") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { options = !options }) { IconLabel(Icons.Rounded.Tune, if (options) "Hide options" else "Options") }
             }
-            if (d.collapsed) {
-                d.route?.let { Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { StartButton(vm) } }
-                return@Column
-            }
-            LazyColumn(Modifier.heightIn(max = 460.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-                item { Stops(vm, onLocate) }
-                item {
-                    Row(Modifier.padding(horizontal = 12.dp)) {
-                        if (d.stops.size < d.maxStops) TextButton(onClick = d::addStop) { Text("+ Add stop") }
-                        TextButton(onClick = d::swap) {
-                            Icon(Icons.Filled.SwapVert, contentDescription = null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Swap")
-                        }
+        }
+        item(key = "modes") { Modes(vm) }
+        if (options) item(key = "options") { Options(vm) }
+        item(key = "answer") { Answer(vm) }
+        if (d.mode != "transit") d.route?.let { r -> stepItems(vm, r) }
+        if (d.complete) item(key = "elsewhere") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { Intents.openWeb(context, DirectionsText.googleMapsUrl(d.stops.filterNotNull(), d.mode)) }) { Text("Open in Google Maps") }
+                    d.stops.lastOrNull()?.let { to ->
+                        OutlinedButton(onClick = { Intents.directions(context, to.lat, to.lon, to.name) }) { Text("Open in\u2026") }
                     }
                 }
-                item { ModeTabs(vm) }
-                item { Options(vm) }
-                item { Answer(vm) }
-                if (d.mode != "transit") d.route?.let { r -> stepItems(vm, r) }
-                item {
-                    if (d.complete) {
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = { Intents.openWeb(context, DirectionsText.googleMapsUrl(d.stops.filterNotNull(), d.mode)) }) { Text("Open in Google Maps") }
-                                d.stops.lastOrNull()?.let { to ->
-                                    OutlinedButton(onClick = { Intents.directions(context, to.lat, to.lon, to.name) }) { Text("Open in\u2026") }
-                                }
-                            }
-                            Text("Google Maps knows live traffic; it sees this trip only once you tap.", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
+                Text("Google Maps knows live traffic; it sees this trip only once you tap.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
 @Composable
-private fun Stops(vm: MainViewModel, onLocate: (Int) -> Unit) {
+private fun IconLabel(icon: ImageVector, text: String) {
+    Icon(icon, contentDescription = null, Modifier.size(18.dp))
+    Spacer(Modifier.width(6.dp))
+    Text(text)
+}
+
+@Composable
+private fun Stops(vm: MainViewModel, onLocate: (Int) -> Unit, fields: List<FocusRequester>, typing: Int, onFocus: (Int, Boolean) -> Unit) {
     val d = vm.directions
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         d.stops.forEachIndexed { i, _ ->
             val what = when (i) { 0 -> "From"; d.stops.size - 1 -> "To"; else -> "Stop $i" }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(26.dp).background(Color(0xFF1D4ED8), CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Text(('A' + i).toString(), color = Color.White, fontWeight = FontWeight.Bold) }
-                Spacer(Modifier.width(8.dp))
+                ) { Text(('A' + i).toString(), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.width(12.dp))
                 OutlinedTextField(
                     value = d.texts.getOrElse(i) { "" },
                     onValueChange = { d.type(i, it.take(200)) },
                     placeholder = { Text(what) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    // Without the cursor: the one a tap on the map is for.
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = if (d.active == i && typing < 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+                    trailingIcon = if (typing == i && d.texts.getOrElse(i) { "" }.isNotEmpty()) ({
+                        IconButton(onClick = { d.type(i, "") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear $what") }
+                    }) else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { d.suggestions.firstOrNull { it.stop != null }?.stop?.let { d.set(i, it) } }),
-                    modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) d.focus(i) }
-                        .then(if (d.active == i) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        d.suggestions.firstOrNull { it.stop != null }?.stop?.let { d.set(i, it) } ?: if (d.suggestions.any { it.action == DirectionsModel.ACTION_LIVE }) d.searchLive(i) else Unit
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(fields[i]).onFocusChanged { onFocus(i, it.isFocused) },
                 )
-                if (d.stops.size > 2) {
-                    Column {
-                        if (i > 0) IconButton(onClick = { d.move(i, -1) }) { Icon(Icons.Filled.ArrowUpward, contentDescription = "Move $what up") }
-                        if (i < d.stops.size - 1) IconButton(onClick = { d.move(i, 1) }) { Icon(Icons.Filled.ArrowDownward, contentDescription = "Move $what down") }
-                    }
-                    IconButton(onClick = { d.removeStop(i) }) { Icon(Icons.Filled.Close, contentDescription = "Remove $what") }
-                }
+                if (d.stops.size > 2 && typing < 0) StopMenu(vm, i, what)
             }
-            if (d.active == i && d.suggestions.isNotEmpty()) {
-                Column(Modifier.padding(start = 34.dp)) {
-                    d.suggestions.forEach { s ->
-                        val action = s.action
-                        val clickable = s.stop != null || action == DirectionsModel.ACTION_LOCATE || action == DirectionsModel.ACTION_LIVE
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .then(if (clickable) Modifier.clickable {
-                                    when {
-                                        s.stop != null -> d.set(i, s.stop)
-                                        action == DirectionsModel.ACTION_LOCATE -> onLocate(i)
-                                        action == DirectionsModel.ACTION_LIVE -> d.searchLive(i)
-                                    }
-                                } else Modifier)
-                                .padding(vertical = 6.dp),
-                        ) {
-                            Text(
-                                when (action) {
-                                    DirectionsModel.ACTION_LOCATE -> "\u25ce ${s.title}"
-                                    DirectionsModel.ACTION_ADDRESS -> "\ud83d\udccd ${s.title}"
-                                    else -> s.title
-                                },
-                                style = if (clickable) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                                color = if (clickable) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            s.sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
-                    }
+            if (typing == i) d.suggestions.forEach { s -> SuggestionRow(s) {
+                when {
+                    s.stop != null -> d.set(i, s.stop)
+                    s.action == DirectionsModel.ACTION_LOCATE -> onLocate(i)
+                    s.action == DirectionsModel.ACTION_LIVE -> d.searchLive(i)
                 }
-            }
+            } }
+        }
+    }
+}
+
+/** What can be done with one of several stops. */
+@Composable
+private fun StopMenu(vm: MainViewModel, i: Int, what: String) {
+    val d = vm.directions
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Change $what") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (i > 0) DropdownMenuItem(text = { Text("Move up") }, leadingIcon = { Icon(Icons.Rounded.ArrowUpward, null) }, onClick = { open = false; d.move(i, -1) })
+            if (i < d.stops.size - 1) DropdownMenuItem(text = { Text("Move down") }, leadingIcon = { Icon(Icons.Rounded.ArrowDownward, null) }, onClick = { open = false; d.move(i, 1) })
+            DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Rounded.Close, null) }, onClick = { open = false; d.removeStop(i) })
         }
     }
 }
 
 @Composable
-private fun ModeTabs(vm: MainViewModel) {
-    val d = vm.directions
-    if (d.modes.isEmpty()) return
-    val index = d.modes.indexOf(d.mode).coerceAtLeast(0)
-    ScrollableTabRow(selectedTabIndex = index, edgePadding = 12.dp) {
-        d.modes.forEach { m ->
-            val r = d.results[m]
-            val time = when (r) {
-                is ModeResult.Routes -> DirectionsText.duration(r.answer.routes.first().duration)
-                is ModeResult.Failed -> "\u2013"
-                ModeResult.Asking -> "\u2026"
-                null -> ""
-            }
-            Tab(selected = m == d.mode, onClick = { d.chooseMode(m) }, text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(DirectionsText.modeLabel(m))
-                    if (time.isNotEmpty()) Text(time, style = MaterialTheme.typography.labelSmall)
-                }
-            })
+private fun SuggestionRow(s: Suggestion, onPick: () -> Unit) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    if (s.action == DirectionsModel.ACTION_HINT) {
+        Text(s.title, style = MaterialTheme.typography.bodyMedium, color = quiet, modifier = Modifier.padding(start = 38.dp, top = 8.dp, bottom = 8.dp))
+        return
+    }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onPick).heightIn(min = 48.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            when (s.action) {
+                DirectionsModel.ACTION_LOCATE -> Icons.Rounded.MyLocation
+                DirectionsModel.ACTION_LIVE -> Icons.Rounded.Search
+                else -> Icons.Rounded.Place
+            },
+            contentDescription = null, tint = if (s.action == DirectionsModel.ACTION_LOCATE) MaterialTheme.colorScheme.primary else quiet, modifier = Modifier.size(24.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(s.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            s.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = quiet, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
 
+/** Car, bike, walk, transit, each with the time it takes. */
+@Composable
+private fun Modes(vm: MainViewModel) {
+    val d = vm.directions
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        d.modes.forEach { m ->
+            val on = m == d.mode
+            val label = DirectionsText.modeLabel(m)
+            Surface(
+                shape = RoundedCornerShape(12.dp), color = if (on) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                border = BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.weight(1f).selectable(selected = on, role = Role.RadioButton, onClick = { d.chooseMode(m) }),
+            ) {
+                Column(Modifier.padding(vertical = 8.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(modeIcon(m), contentDescription = label, modifier = Modifier.size(24.dp))
+                    Text(
+                        when (val r = d.results[m]) {
+                            is ModeResult.Routes -> DirectionsText.duration(r.answer.routes.getOrNull(r.answer.best)?.duration ?: r.answer.routes.first().duration)
+                            is ModeResult.Failed -> "\u2013"
+                            ModeResult.Asking -> "\u2026"
+                            null -> label
+                        },
+                        style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A row of choices after what they are about. */
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun Choices(about: String?, chips: @Composable () -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+    about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    chips()
+}
+
 @Composable
 private fun Options(vm: MainViewModel) {
     val d = vm.directions
-    var open by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 12.dp)) {
-        TextButton(onClick = { open = !open }) { Text(if (open) "Hide options" else "Options") }
-        if (!open) return@Column
-        if (d.mode == "transit") {
-            TransitOptions(vm)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Distances in:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
-                FilterChip(selected = !d.miles, onClick = { d.chooseMiles(false) }, label = { Text("km") })
-                FilterChip(selected = d.miles, onClick = { d.chooseMiles(true) }, label = { Text("miles") })
-            }
-            return@Column
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        if (d.mode == "transit") TransitOptions(vm) else Choices(null) {
             DirectionsText.avoidable(d.mode).forEach { k ->
                 FilterChip(selected = k in d.avoid, onClick = { d.toggleAvoid(k) }, label = { Text("Avoid " + DirectionsText.AVOID.getValue(k).lowercase()) })
             }
         }
-        if (d.mode == "bike") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
-                Text("Hills:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
-                listOf(null to "as they come", "avoid" to "avoid", "welcome" to "welcome").forEach { (v, t) ->
-                    FilterChip(selected = d.hills == v, onClick = { d.chooseHills(v) }, label = { Text(t) })
-                }
+        if (d.mode == "bike") Choices("Hills") {
+            listOf(null to "as they come", "avoid" to "avoid", "welcome" to "welcome").forEach { (v, t) ->
+                FilterChip(selected = d.hills == v, onClick = { d.chooseHills(v) }, label = { Text(t) })
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Distances in:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
+        Choices("Distances in") {
             FilterChip(selected = !d.miles, onClick = { d.chooseMiles(false) }, label = { Text("km") })
             FilterChip(selected = d.miles, onClick = { d.chooseMiles(true) }, label = { Text("miles") })
         }
@@ -279,14 +322,13 @@ private fun Options(vm: MainViewModel) {
 @Composable
 private fun Answer(vm: MainViewModel) {
     val d = vm.directions
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!d.complete) {
-            Text("Choose where from and where to: type, pick \u201cMy location\u201d, or tap the map.", style = MaterialTheme.typography.bodySmall)
+            Text("Choose where from and where to: type, or tap the map.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }
         when (val r = d.current) {
-            null -> Unit
-            ModeResult.Asking -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            null, ModeResult.Asking -> Unit
             is ModeResult.Failed -> {
                 Text(r.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 if (d.mode == "transit" && d.transit.whenKind == "now") TextButton(onClick = d::plan) { Text("Look again") }
@@ -301,7 +343,7 @@ private fun Answer(vm: MainViewModel) {
                     routes.forEachIndexed { i, x ->
                         ChoiceCard(selected = i == d.chosen, onClick = { d.choose(i) }) {
                             Text(
-                                DirectionsText.duration(x.duration) + (if (noTraffic) " without traffic" else "") + " · " + DirectionsText.distance(x.distance, d.miles),
+                                DirectionsText.duration(x.duration) + " · " + DirectionsText.distance(x.distance, d.miles),
                                 fontWeight = FontWeight.SemiBold,
                             )
                             DirectionsText.via(x).takeIf { it.isNotEmpty() }?.let { Text("via $it", style = MaterialTheme.typography.bodySmall) }
@@ -309,7 +351,7 @@ private fun Answer(vm: MainViewModel) {
                     }
                 } else {
                     Text(
-                        DirectionsText.duration(t.duration) + (if (noTraffic) " without traffic" else "") + " · " + DirectionsText.distance(t.distance, d.miles) +
+                        DirectionsText.duration(t.duration) + " · " + DirectionsText.distance(t.distance, d.miles) +
                             DirectionsText.via(t).takeIf { it.isNotEmpty() }?.let { " · via $it" }.orEmpty(),
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -393,10 +435,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.stepItems(vm: MainVie
             Modifier.fillMaxWidth()
                 .background(if (d.highlighted == i) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                 .clickable { d.highlight(i) }
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(DirectionsText.arrow(s.step.kind), style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(28.dp))
+            Icon(turnIcon(s.step.kind), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 16.dp).size(24.dp))
             Text(s.step.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             if (s.step.distance > 0) Text(DirectionsText.distance(s.step.distance, d.miles), style = MaterialTheme.typography.bodySmall)
         }
@@ -409,7 +451,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.stepItems(vm: MainVie
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        if (i < g.steps.size - 1) HorizontalDivider(Modifier.padding(start = 44.dp))
+        if (i < g.steps.size - 1) HorizontalDivider(Modifier.padding(start = 56.dp))
     }
 }
 
@@ -460,8 +502,7 @@ fun FollowView(vm: MainViewModel) {
         Surface(color = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary, shape = RoundedCornerShape(16.dp), shadowElevation = 6.dp,
             modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp)) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(DirectionsText.arrow(next?.step?.kind ?: "arrive"), style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.width(44.dp))
+                Icon(turnIcon(next?.step?.kind ?: "arrive"), contentDescription = null, modifier = Modifier.padding(end = 14.dp).size(40.dp))
                 Column(Modifier.weight(1f)) {
                     if (p == null) {
                         Text("Waiting for your position\u2026", style = MaterialTheme.typography.titleMedium)

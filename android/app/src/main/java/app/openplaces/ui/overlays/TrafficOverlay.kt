@@ -30,7 +30,6 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.RasterLayer
-import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.RasterSource
 import org.maplibre.android.style.sources.TileSet
 
@@ -60,7 +59,7 @@ class TrafficOverlay(
 
     override fun add(style: Style, ctx: OverlayContext) {
         this.style = style
-        before = ctx.underNames(style)
+        before = ctx.lines
         since = 0L
         if (on) put(style)
     }

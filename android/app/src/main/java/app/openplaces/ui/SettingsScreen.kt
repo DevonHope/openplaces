@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -252,10 +252,12 @@ private fun Appearance(vm: MainViewModel) {
     Text("Colour", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
     val chosen = a.colourFor(wallpaperAvailable)
     val dark = vm.darkTheme
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.selectableGroup()) {
-        Appearance.colours(wallpaperAvailable).forEach { c ->
+    val colours = Appearance.colours(wallpaperAvailable)
+    // In even rows: five beside each other, six as three and three.
+    FlowRow(maxItemsInEachRow = if (colours.size > 5) 3 else 5, modifier = Modifier.selectableGroup().widthIn(max = 480.dp)) {
+        colours.forEach { c ->
             val scheme = colorSchemeFor(ThemeChoice(c, false), dark)
-            ColourSwatch(c.label, scheme.primary, scheme.onPrimary, c == chosen) { vm.changeAppearance(a.copy(colour = c)) }
+            ColourSwatch(c.label, scheme.primary, scheme.onPrimary, c == chosen, Modifier.weight(1f)) { vm.changeAppearance(a.copy(colour = c)) }
         }
     }
     val high = a.contrast(deviceHighContrast(context))

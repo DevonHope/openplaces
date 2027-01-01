@@ -83,16 +83,13 @@ fun AddressSheetView(vm: MainViewModel, onDismiss: () -> Unit) {
     val s = vm.addressSheet ?: return
     val context = LocalContext.current
     val server = vm.server?.serverUrl
-    DetailSheet(s.title, key = "address ${s.lat} ${s.lon}", onClose = onDismiss) {
-        item {
-            DetailHeader(s.title, listOfNotNull(s.detail.takeIf { !s.loading }, s.note), leading = {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = Alignment.Center) {
-                    if (s.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                }
-            })
-            if (s.loading) Text(s.detail, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 68.dp, end = 16.dp))
+    DetailSheet(s.title, key = "address ${s.lat} ${s.lon}", onClose = onDismiss, leading = {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.errorContainer), contentAlignment = Alignment.Center) {
+            if (s.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Rounded.Place, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
         }
+    }) {
+        item { DetailLines(listOfNotNull(s.detail, s.note)) }
         item {
             val saveable = vm.lists.supported && vm.server != null && !s.loading
             val target = vm.saveTarget(s)

@@ -251,6 +251,47 @@ func TestSensible(t *testing.T) {
 	if len(got) != 3 || got[0].EndTime != trip(0, 60).EndTime {
 		t.Errorf("%d trips left", len(got))
 	}
+	// Leaving the evening before to wait all night, for a few minutes.
+	if got = sensible([]itinerary{trip(0, 540), trip(420, 545)}); len(got) != 1 || got[0].StartTime != trip(420, 545).StartTime {
+		t.Errorf("a night of waiting: %d trips left", len(got))
+	}
+	if got = sensible([]itinerary{trip(0, 540), trip(420, 600)}); len(got) != 2 {
+		t.Error("the one that arrives an hour earlier is gone")
+	}
+}
+
+func TestTheBestTripIsNotANightAtAStop(t *testing.T) {
+	now := time.Now()
+	trip := func(from, to int) itinerary {
+		return itinerary{StartTime: now.Add(time.Duration(from) * time.Hour), EndTime: now.Add(time.Duration(to) * time.Hour)}
+	}
+	if n := best([]itinerary{trip(30, 40), trip(38, 42)}, Request{Time: now}); n != 1 {
+		t.Error("ten hours on the way, to arrive two hours earlier")
+	}
+	if n := best([]itinerary{trip(0, 2), trip(2, 3)}, Request{Time: now}); n != 0 {
+		t.Error("the one that arrives first")
+	}
+}
+
+func TestSaysWhenTheFirstTripIsFarOff(t *testing.T) {
+	c := newCity(t)
+	asked := time.Now().Add(20 * time.Hour).Truncate(time.Minute)
+	for _, x := range []struct {
+		wait time.Duration
+		want string
+	}{{10 * time.Minute, ""}, {40 * time.Hour, "The best trip known here leaves on "}} {
+		c.answer = func(url.Values) string { return ways(0, asked.Add(x.wait)) }
+		a, err := c.Plan(ctx, Request{From: here, To: there, Time: asked})
+		if err != nil || (x.want == "") != (len(a.Notes) == 0) || x.want != "" && !strings.HasPrefix(a.Notes[0], x.want) {
+			t.Errorf("after %s: %q %v", x.wait, a.Notes, err)
+		}
+	}
+	s := transit.Source{Agency: "Springfield", From: "2027-01-03", Until: "2027-02-13"}
+	for day, want := range map[string]string{"2027-01-01": "starts on 3 January 2027", "2027-01-03": "", "2027-02-13": "", "2027-02-14": "ends on 13 February 2027"} {
+		if got := missing(s, day); (want == "") != (got == "") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q", day, got)
+		}
+	}
 }
 
 func TestLessWalkingGoesFartherWhenItMust(t *testing.T) {
