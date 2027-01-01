@@ -18,11 +18,17 @@ sealed interface Hit {
 
 /** What a search found, as the map and the sheet under it show it (docs/DESIGN.md, Search in the app). */
 object SearchHits {
-    /** Each thing once (a saved place as saved), the nearest to [from] first; without [from] as they came. */
-    fun order(places: List<PlaceSummary>, saved: List<Saved>, from: LatLon?): List<Hit> {
+    /**
+     * Each thing once (a saved place as saved), the nearest to [from] first; without [from] as they came. When all
+     * are far from the [middle] of the map, the one that [query] meant comes before them.
+     */
+    fun order(places: List<PlaceSummary>, saved: List<Saved>, from: LatLon?, query: String, middle: LatLon?): List<Hit> {
         val own = saved.mapNotNullTo(HashSet()) { it.item.placeId }
         val all = saved.map { Hit.OfSaved(it) } + places.filter { it.id !in own }.map { Hit.OfPlace(it) }
-        return if (from == null) all else all.sortedBy { metres(from, it.at) }
+        val sorted = if (from == null) all else all.sortedBy { metres(from, it.at) }
+        if (middle == null || anyNear(sorted, middle)) return sorted
+        val meant = single(sorted, query)
+        return meant + (sorted - meant.toSet())
     }
 
     /** So far from the middle of the map something still counts as near it, in metres. */

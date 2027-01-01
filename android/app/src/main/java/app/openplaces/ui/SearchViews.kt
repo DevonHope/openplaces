@@ -115,6 +115,7 @@ private fun first(vm: MainViewModel): String? {
         vm.lineLikely && line != null -> line
         vm.addressLikely && address != null -> address
         hit != null && vm.hitsElsewhere -> "None near the map. Nearest: $hit"
+        hit != null && vm.hitMeant -> hit
         hit != null -> "Nearest: $hit"
         vm.searching || vm.liveSearching -> vm.liveNote
         else -> line ?: address ?: "Try other words or another area."

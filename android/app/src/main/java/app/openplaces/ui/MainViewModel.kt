@@ -438,11 +438,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var searchedAt by mutableStateOf<LatLon?>(null)
     /** Distances are from the phone while the map is around it, else from the middle of the map. */
     val hitsFrom: LatLon? get() = me?.takeIf { m -> searchedAt?.let { metres(m, it) <= SearchHits.REACH } ?: true } ?: searchedAt
+    private val allFar: Boolean get() = hits.isNotEmpty() && searchedAt?.let { !SearchHits.anyNear(hits, it) } == true
     /** Everything found is elsewhere, and the map stayed where it was. */
-    val hitsElsewhere: Boolean get() = hits.isNotEmpty() && SearchHits.single(hits, query).isEmpty() && searchedAt?.let { !SearchHits.anyNear(hits, it) } == true
+    val hitsElsewhere: Boolean get() = allFar && SearchHits.single(hits, query).isEmpty()
+    /** Everything is elsewhere, and the map went to the one that was meant: it is the first. */
+    val hitMeant: Boolean get() = allFar && SearchHits.single(hits, query).isNotEmpty()
     /** Everything found that has a spot on the map, the nearest first. */
     val hits: List<Hit> by derivedStateOf {
-        if (resultsShown) SearchHits.order(searchResults.orEmpty(), savedResults, hitsFrom) else emptyList()
+        if (resultsShown) SearchHits.order(searchResults.orEmpty(), savedResults, hitsFrom, query, searchedAt) else emptyList()
     }
     private val foundPlaces: List<PlaceSummary> by derivedStateOf {
         if (directions.open || directions.following != null) emptyList() else hits.mapNotNull { h ->

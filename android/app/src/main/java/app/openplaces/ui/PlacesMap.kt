@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -92,7 +93,18 @@ fun rememberLifecycleMapView(beforeDestroy: () -> Unit = {}): MapView {
         MapLibre.getInstance(context.applicationContext)
         // MapLibre's own requests through our client: TileAuth adds the token for our server only.
         HttpRequestUtil.setOkHttpClient(mapHttp)
-        MapView(context).apply { onCreate(null) }
+        MapView(context).apply {
+            onCreate(null)
+            // Enter zooms the map in. One that was pressed elsewhere, such as in the search bar, and only
+            // ends here would do so too, and stop the map on its way to what was found.
+            var pressed = false
+            setOnKeyListener { _, key, event ->
+                val enter = key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER
+                val stray = enter && event.action == KeyEvent.ACTION_UP && !pressed
+                if (enter) pressed = event.action == KeyEvent.ACTION_DOWN
+                stray
+            }
+        }
     }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
