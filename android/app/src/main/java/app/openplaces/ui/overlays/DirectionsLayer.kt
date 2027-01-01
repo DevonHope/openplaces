@@ -13,6 +13,7 @@ import app.openplaces.ui.DirectionsModel
 import app.openplaces.ui.MapOverlay
 import app.openplaces.ui.ModeResult
 import app.openplaces.ui.OverlayContext
+import app.openplaces.ui.VEIL
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -23,8 +24,8 @@ import kotlinx.serialization.json.putJsonObject
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
 import org.maplibre.android.style.layers.CircleLayer
-import org.maplibre.android.style.layers.Layer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -55,55 +56,53 @@ class DirectionsLayer(
         this.style = style
         density = ctx.density
         for (s in listOf(LINES, HERE, STOPS, PIN)) style.addSource(GeoJsonSource(s))
-        // Above every road and building, under the names after them and under the places.
-        fun put(layer: Layer) = style.addLayerBelow(layer, ctx.lines)
-        fun line(layerId: String, part: String, color: String, factor: Float, dash: Array<Float>? = null, cap: String = Property.LINE_CAP_ROUND) =
-            put(LineLayer(layerId, LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal(part))).withProperties(
-                PropertyFactory.lineCap(cap), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), PropertyFactory.lineColor(color),
-                PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
-                    Expression.stop(8, 3f * factor), Expression.stop(14, 5.5f * factor), Expression.stop(18, 10f * factor))),
+        // Above everything else on the map, which a veil dims while a route shows.
+        style.addLayer(BackgroundLayer(VEIL).withProperties(
+            PropertyFactory.visibility(Property.NONE), PropertyFactory.backgroundColor(if (ctx.dark) "#000000" else "#FFFFFF"),
+            PropertyFactory.backgroundOpacity(if (ctx.dark) 0.65f else 0.75f),
+        ))
+        val edge = if (ctx.dark) "#FFFFFF" else INK
+        fun wide(f: Float) = PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
+            Expression.stop(8, 4f * f), Expression.stop(14, 6.5f * f), Expression.stop(18, 11f * f)))
+        fun line(layerId: String, part: String, color: String?, factor: Float, dash: Array<Float>? = null, cap: String = Property.LINE_CAP_ROUND) =
+            style.addLayer(LineLayer(layerId, LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal(part))).withProperties(
+                PropertyFactory.lineCap(cap), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), wide(factor),
+                if (color != null) PropertyFactory.lineColor(color) else PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
             ).apply { dash?.let { setProperties(PropertyFactory.lineDasharray(it)) } })
-        line("$ID-other-edge", "other", "#475569", 1.35f)
-        line("$ID-other", "other", "#94A3B8", 0.9f)
-        line("$ID-edge", "main", "#FFFFFF", 1.7f)
+        line("$ID-other-edge", "other", "#475569", 1f)
+        line("$ID-other", "other", "#94A3B8", 0.7f)
+        line("$ID-access", "access", if (ctx.dark) "#CBD5E1" else "#334155", 0.5f, arrayOf(0.1f, 2f))
+        line("$ID-edge", "main", edge, 1.4f)
         line("$ID-main", "main", BLUE, 1f)
-        line("$ID-edge-walk", "main-walk", "#FFFFFF", 1.7f, arrayOf(0.1f, 1.7f))
-        line("$ID-main-walk", "main-walk", BLUE, 1f, arrayOf(0.1f, 1.7f))
-        put(LineLayer("$ID-access", LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal("access"))).withProperties(
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineColor("#334155"), PropertyFactory.lineWidth(3f),
-            PropertyFactory.lineDasharray(arrayOf(0.1f, 2f)),
-        ))
+        // On foot, or by bike to a stop: dots on a line of their own.
+        line("$ID-foot-edge", "foot", edge, 1f)
+        line("$ID-foot", "foot", if (ctx.dark) INK else "#FFFFFF", 0.6f, arrayOf(0.1f, 1.7f))
+        // Rides have their line's colour.
+        line("$ID-ride-edge", "ride", edge, 1.4f)
+        line("$ID-ride", "ride", null, 1f)
         line("$ID-closed", "closed", "#DC2626", 1f, arrayOf(1.2f, 1f), Property.LINE_CAP_BUTT)
-        // Transit trips: rides in their line's colour, walks and bike rides dotted.
-        line("$ID-ride-edge", "ride", "#FFFFFF", 1.7f)
-        put(LineLayer("$ID-ride", LINES).withFilter(Expression.eq(Expression.get("part"), Expression.literal("ride"))).withProperties(
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-            PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
-            PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(),
-                Expression.stop(8, 3f), Expression.stop(14, 5.5f), Expression.stop(18, 10f))),
-        ))
-        line("$ID-foot", "foot", "#334155", 0.7f, arrayOf(0.1f, 1.8f))
-        ctx.addBelow(style, CircleLayer("$ID-ride-stops", LINES).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
-            PropertyFactory.circleRadius(Expression.switchCase(Expression.get("end"), Expression.literal(5.5f), Expression.literal(3.5f))),
-            PropertyFactory.circleColor("#FFFFFF"),
-            PropertyFactory.circleStrokeColor(Expression.toColor(Expression.get("color"))),
-            PropertyFactory.circleStrokeWidth(Expression.switchCase(Expression.get("end"), Expression.literal(3f), Expression.literal(2f))),
+        // From afar the stops between would hide the line.
+        fun call(end: Float, between: Float) = Expression.step(Expression.zoom(), Expression.switchCase(Expression.get("end"), Expression.literal(end), Expression.literal(0f)),
+            Expression.stop(12.5f, Expression.switchCase(Expression.get("end"), Expression.literal(end), Expression.literal(between))))
+        style.addLayer(CircleLayer("$ID-ride-stops", LINES).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
+            PropertyFactory.circleRadius(call(6f, 3f)),
+            PropertyFactory.circleColor("#FFFFFF"), PropertyFactory.circleStrokeColor(INK),
+            PropertyFactory.circleStrokeWidth(call(3f, 1.5f)),
         ).apply { minZoom = 10f })
-        put(LineLayer("$ID-part", HERE).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString"))).withProperties(
-            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), PropertyFactory.lineColor("#F59E0B"),
-            PropertyFactory.lineWidth(Expression.interpolate(Expression.linear(), Expression.zoom(), Expression.stop(8, 3f), Expression.stop(14, 5.5f), Expression.stop(18, 10f))),
+        style.addLayer(LineLayer("$ID-part", HERE).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("LineString"))).withProperties(
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND), PropertyFactory.lineColor("#F59E0B"), wide(1f),
         ))
-        ctx.addOnTop(style, CircleLayer("$ID-here", HERE).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
+        style.addLayer(CircleLayer("$ID-here", HERE).withFilter(Expression.eq(Expression.geometryType(), Expression.literal("Point"))).withProperties(
             PropertyFactory.circleRadius(7f), PropertyFactory.circleColor("#FFFFFF"), PropertyFactory.circleStrokeColor("#B45309"), PropertyFactory.circleStrokeWidth(4f),
         ))
         for (i in 0 until 26) style.addImage("$ID-pin-${'A' + i}", pin('A' + i, density))
-        ctx.addOnTop(style, SymbolLayer("$ID-stops", STOPS).withProperties(
+        style.addLayer(SymbolLayer("$ID-stops", STOPS).withProperties(
             PropertyFactory.iconImage(Expression.concat(Expression.literal("$ID-pin-"), Expression.get("letter"))),
             PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
         ))
         style.addImage("$ID-pin-address", addressPin(density))
-        ctx.addOnTop(style, SymbolLayer("$ID-address", PIN).withProperties(
+        style.addLayer(SymbolLayer("$ID-address", PIN).withProperties(
             PropertyFactory.iconImage("$ID-pin-address"), PropertyFactory.iconAllowOverlap(true), PropertyFactory.iconIgnorePlacement(true),
             PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
         ))
@@ -129,7 +128,7 @@ class DirectionsLayer(
             val walk = m.mode == "walk"
             shown.geometry.forEachIndexed { i, g ->
                 if (following != null && i != m.chosen) return@forEachIndexed
-                val part = if (i == m.chosen) (if (walk) "main-walk" else "main") else "other"
+                val part = if (i != m.chosen) "other" else if (walk) "foot" else "main"
                 features += line(g.points, part, i)
             }
             val chosen = following?.geometry ?: shown.geometry.getOrNull(m.chosen)
@@ -152,6 +151,7 @@ class DirectionsLayer(
             }
         }
         s.getSourceAs<GeoJsonSource>(LINES)?.setGeoJson(collection(features))
+        s.getLayer(VEIL)?.setProperties(PropertyFactory.visibility(if (features.isEmpty()) Property.NONE else Property.VISIBLE))
 
         // The step in view (from the list) or being followed.
         val here = ArrayList<JsonObject>()
@@ -169,7 +169,8 @@ class DirectionsLayer(
         s.getSourceAs<GeoJsonSource>(HERE)?.setGeoJson(collection(here))
 
         val pins = if (m.open || following != null) m.stops.mapIndexedNotNull { i, st ->
-            st?.let { point(it.lat, it.lon, ('A' + i.coerceAtMost(25)).toString()) }
+            if (i == 0 && following != null) null // under way the start would only hide where one is
+            else st?.let { point(it.lat, it.lon, ('A' + i.coerceAtMost(25)).toString()) }
         } else emptyList()
         s.getSourceAs<GeoJsonSource>(STOPS)?.setGeoJson(collection(pins))
         s.getSourceAs<GeoJsonSource>(PIN)?.setGeoJson(collection(listOfNotNull(pin()?.let { (lat, lon) -> point(lat, lon) })))
@@ -247,6 +248,7 @@ class DirectionsLayer(
             return bmp
         }
         private const val BLUE = "#1D4ED8"
+        private const val INK = "#0F172A"
 
         private fun coords(points: List<LatLon>) = JsonArray(points.map { JsonArray(listOf(JsonPrimitive(it.lon), JsonPrimitive(it.lat))) })
 

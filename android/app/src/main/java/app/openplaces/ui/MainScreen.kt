@@ -160,7 +160,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
     val askToStart = rememberLocationAsker(onDenied = { vm.cancelStart(); say("Following needs your location.") }) {
         vm.startFollowing()
         if (!locationEnabled(context)) say("Location is turned off on this phone.")
-        mapHandle.showMyLocation()
+        mapHandle.showMyLocation(zoom = 16.5)
     }
     LaunchedEffect(vm.startRequested) { if (vm.startRequested) askToStart() }
     val shownLayers = vm.effectiveOverlays
@@ -209,7 +209,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
                 onClear = vm::clearSearch,
             )
             if (directionsShown) {
-                if (d.picking) MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}")
+                if (d.picking) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { MapHint("Tap the map to choose ${if (d.active == 0) "the start" else if (d.active == d.stops.size - 1) "the destination" else "stop ${'A' + d.active}"}") }
             } else if (!results && ((vm.addressLikely && vm.addressResults.isNotEmpty()) || vm.lineLikely || vm.savedResults.isNotEmpty())) {
                 Suggestions(
                     vm,
@@ -275,9 +275,9 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         }
 
         if (d.following == null && !(view == PlaceViews.View.LIST && !detailOpen)) MapButtons(
-            vm, darkMap, showLayersButton = !directionsShown && (vm.looks.size > 1 || vm.overlays.any { it.listed && it.available }),
+            vm, darkMap, showLayersButton = vm.looks.size > 1 || vm.overlays.any { it.listed && it.available },
             showViews = !directionsShown && !results, wide = wide,
-            above = with(LocalDensity.current) { (if (detailOpen) vm.detailSheet.peek else if (resultsSheet) vm.resultsSheet.peek else 0).toDp() },
+            above = with(LocalDensity.current) { (if (detailOpen) vm.detailSheet.peek else if (d.open) d.sheet.peek else if (resultsSheet) vm.resultsSheet.peek else 0).toDp() },
             onLayers = { showLayers = true }, onCredits = { showCredits = true },
             onLocate = {
                 if (hasLocationPermission(context)) showLocation()
@@ -291,7 +291,7 @@ fun MainScreen(vm: MainViewModel, wide: Boolean, onOpenSettings: () -> Unit, onD
         if (d.following != null) {
             FollowBar(vm, Modifier.align(Alignment.BottomCenter))
         } else if (d.open) {
-            DirectionsPanel(vm, onLocate = { i -> locateIndex = i; askToLocate() }, modifier = Modifier.align(Alignment.BottomCenter))
+            DirectionsSheet(vm, hidden = detailOpen, onLocate = { i -> locateIndex = i; askToLocate() })
         }
 
         if (resultsSheet) ResultsSheet(
@@ -378,8 +378,6 @@ private fun BoxScope.MapButtons(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Quiet: the best-known places are already on the map.
-            if (showViews && vm.truncated) MapHint("Zoom in to see more places")
             if (showViews && vm.loadingPlaces) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             if (showViews && (vm.connection is Connection.Connected || vm.hasOfflineData)) ViewSwitch(vm, wide)
         }
@@ -394,7 +392,7 @@ private fun BoxScope.MapButtons(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface,
                 ) { Icon(Icons.Rounded.Layers, contentDescription = "Layers and look of the map") }
             }
-            if (!vm.directions.open) FloatingActionButton(onClick = onLocate) {
+            FloatingActionButton(onClick = onLocate) {
                 Icon(Icons.Rounded.MyLocation, contentDescription = "Show my location")
             }
         }

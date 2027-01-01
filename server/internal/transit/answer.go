@@ -183,7 +183,6 @@ func (s *Service) Stop(ctx context.Context, feedID, id string, limit int, now ti
 	out := StopDetails{Stop: info(feedID, f, st), Timezone: zone.String(), Routes: []Route{}, Departures: []Departure{}, Source: src}
 	routes := map[string]bool{}
 	for _, r := range f.RoutesAt(st.ID) {
-		out.Routes = append(out.Routes, routeOf(feedID, r))
 		routes[r.ID] = true
 	}
 	members := map[string]bool{}
@@ -209,6 +208,7 @@ func (s *Service) Stop(ctx context.Context, feedID, id string, limit int, now ti
 	}
 	slices.SortStableFunc(out.Departures, func(a, b Departure) int { return a.at.Compare(b.at) })
 	out.Departures = out.Departures[:min(len(out.Departures), limit)]
+	out.Routes = linesAt(feedID, f.RoutesAt(st.ID), out.Departures)
 	// What is about the stop itself comes first, then what is about its routes, then the rest.
 	out.Alerts = lv.alertsFor(now, func(x gtfs.Selector) bool {
 		return members[x.Stop] && x.Trip == "" && (x.Route == "" || routes[x.Route])
@@ -218,6 +218,24 @@ func (s *Service) Stop(ctx context.Context, feedID, id string, limit int, now ti
 		return x.Stop == "" && x.Trip == "" && x.Route == "" && x.RouteType < 0
 	})
 	return out, nil
+}
+
+// linesAt lists each line once: agencies give the same line another id for the next period, in one
+// timetable. Of those, the one that leaves next counts.
+func linesAt(feed string, all []*gtfs.Route, next []Departure) []Route {
+	out := []Route{}
+	for _, r := range all {
+		x := routeOf(feed, r)
+		i := slices.IndexFunc(out, func(o Route) bool { return o.Short == x.Short && o.Long == x.Long && o.Kind == x.Kind })
+		if i < 0 {
+			out = append(out, x)
+		} else if leaves := func(id string) bool {
+			return slices.ContainsFunc(next, func(d Departure) bool { return d.Route.ID == id })
+		}; !leaves(out[i].ID) && leaves(x.ID) {
+			out[i] = x
+		}
+	}
+	return out
 }
 
 // number is a train's number. Bus feeds put other things into that field, such as the branch.

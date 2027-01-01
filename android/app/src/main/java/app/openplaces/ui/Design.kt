@@ -60,19 +60,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.openplaces.data.PlaceMarkers
 
-/** The top of every detail (place, address, stop, line): title 22/28, then quiet lines. */
+/** What belongs to the title of a detail, in lines below it. */
 @Composable
-fun DetailHeader(title: String, lines: List<String> = emptyList(), leading: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(12.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            lines.filter { it.isNotBlank() }.forEach {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+fun DetailLines(lines: List<String>) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        lines.filter { it.isNotBlank() }.forEach {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -208,10 +201,9 @@ private fun DrawScope.drawLook(id: String) {
 
 /** A colour choice: a round swatch with its name; the chosen one has a check, not only a ring. */
 @Composable
-fun ColourSwatch(name: String, swatch: Color, onSwatch: Color, selected: Boolean, onClick: () -> Unit) {
+fun ColourSwatch(name: String, swatch: Color, onSwatch: Color, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(
-        Modifier
-            .width(76.dp)
+        modifier
             .clip(RoundedCornerShape(12.dp))
             .clickable(role = Role.RadioButton, onClickLabel = "Choose") { onClick() }
             .semantics { stateDescription = if (selected) "Chosen" else "Not chosen" }
@@ -240,9 +232,9 @@ fun ColourSwatch(name: String, swatch: Color, onSwatch: Color, selected: Boolean
 fun ChoiceCard(selected: Boolean, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         modifier = Modifier.fillMaxWidth()
-            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier)
+            .border(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
     ) {
         Row(verticalAlignment = Alignment.Top) {

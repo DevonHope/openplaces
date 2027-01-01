@@ -231,7 +231,7 @@ class TransitOverlay(
         }))
         style.addSource(GeoJsonSource(COURSE))
         style.addSource(GeoJsonSource(VEHICLES))
-        val names = ctx.underNames(style)
+        val names = ctx.lines
         fun under(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); style.addLayerBelow(l, names) }
         fun belowPlaces(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); ctx.addBelow(style, l) }
         fun top(l: Layer) { layerIds += l.id; l.setProperties(PropertyFactory.visibility(Property.NONE)); ctx.addOnTop(style, l) }
@@ -661,8 +661,8 @@ class TransitOverlay(
         }
         val title = when (p) {
             is Panel.Stop -> p.data?.stop?.name
-            is Panel.Route -> p.data?.route?.let { listOfNotNull(it.sign, it.long).distinct().joinToString(" ") }
-            is Panel.Trip -> listOfNotNull(p.data?.route?.sign ?: p.vehicle?.line, (p.data?.headsign ?: p.vehicle?.headsign)?.let { "to $it" }).joinToString(" ")
+            is Panel.Route -> p.data?.route?.let { r -> r.long?.takeIf { r.short != null && it.isNotBlank() } ?: TransitText.kind(r.kind).label }
+            is Panel.Trip -> (p.data?.headsign ?: p.vehicle?.headsign)?.let { "To $it" } ?: if (p.loaded) TransitText.kind(p.data?.route?.kind ?: p.vehicle?.kind ?: "bus").vehicle else null
         }
         val key = when (p) {
             is Panel.Stop -> "stop ${p.stop}"
@@ -670,16 +670,32 @@ class TransitOverlay(
             is Panel.Trip -> "trip ${p.trip} ${p.date} ${p.start}"
         }
         // Back goes to the stop or line this was opened from; the ✕ closes all.
-        DetailSheet(title ?: "Loading\u2026", key = "${p.feed} $key", onClose = ::closeSheet, onBack = { if (trail.size > 1) back() else closeSheet() }, padded = true) {
-            if (trail.size > 1) item {
-                IconButton(onClick = ::back, modifier = Modifier.padding(start = 4.dp)) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
-            }
+        DetailSheet(title ?: "Loading\u2026", key = "${p.feed} $key", onClose = ::closeSheet, onBack = { if (trail.size > 1) back() else closeSheet() }, padded = true,
+            leading = if (trail.size > 1 || p !is Panel.Stop) ({ Leading(p) }) else null,
+        ) {
             when (p) {
                 is Panel.Stop -> stopItems(p, now)
                 is Panel.Route -> routeItems(p)
                 is Panel.Trip -> tripItems(p, now)
+            }
+        }
+    }
+
+    /** The way back, and the sign of a line; on a vehicle it opens the line. */
+    @Composable
+    private fun Leading(p: Panel) = Row(verticalAlignment = Alignment.CenterVertically) {
+        if (trail.size > 1) IconButton(onClick = ::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
+        when (p) {
+            is Panel.Stop -> Unit
+            is Panel.Route -> p.data?.route?.let { RouteSign(it.sign, it.color, it.textColor, it.kind) }
+            is Panel.Trip -> {
+                val r = p.data?.route
+                val v = p.vehicle
+                if (r != null || v != null) Box(Modifier.clickable(enabled = r != null || v?.route != null) {
+                    open(Panel.Route(p.feed, r?.id ?: v?.route ?: return@clickable), first = false)
+                }) {
+                    RouteSign(r?.sign ?: v?.line ?: "?", r?.color ?: v?.color ?: "#475569", r?.textColor ?: v?.textColor ?: "#FFFFFF", r?.kind ?: v?.kind ?: "bus")
+                }
             }
         }
     }
@@ -691,11 +707,10 @@ class TransitOverlay(
     private fun LazyListScope.stopItems(p: Panel.Stop, now: Instant) {
         val d = p.data ?: return loadingOr(p.error)
         item {
-            Text(d.stop.name, style = MaterialTheme.typography.titleLarge)
             val sub = listOfNotNull(
                 d.stop.code?.let { "Stop $it" }, d.stop.platforms?.takeIf { it > 1 }?.let { "$it platforms" },
                 when (d.stop.wheelchair) { true -> "step-free"; false -> "not step-free"; null -> null },
-            ).joinToString(" · ")
+            ).joinToString(" · ").replaceFirstChar { it.uppercase() }
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall)
         }
         item { Signs(d.routes) { r -> open(Panel.Route(r.feed, r.id), first = false) } }
@@ -740,11 +755,6 @@ class TransitOverlay(
     private fun LazyListScope.routeItems(p: Panel.Route) {
         val d = p.data ?: return loadingOr(p.error)
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RouteSign(d.route.sign, d.route.color, d.route.textColor, d.route.kind)
-                Spacer(Modifier.width(8.dp))
-                Text(if (d.route.short != null) d.route.long.orEmpty() else "", style = MaterialTheme.typography.titleLarge)
-            }
             Text(
                 listOfNotNull(TransitText.kind(d.route.kind).label, d.agency, d.vehicles?.takeIf { it > 0 }?.let { "$it on the road" }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
@@ -780,15 +790,6 @@ class TransitOverlay(
         val v = p.vehicle
         val d = p.data
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val r = d?.route
-                Box(Modifier.clickable(enabled = r != null || v?.route != null) {
-                    open(Panel.Route(p.feed, r?.id ?: v?.route ?: return@clickable), first = false)
-                }) {
-                    RouteSign(r?.sign ?: v?.line ?: "?", r?.color ?: v?.color ?: "#475569", r?.textColor ?: v?.textColor ?: "#FFFFFF", r?.kind ?: v?.kind ?: "bus")
-                }
-                (d?.headsign ?: v?.headsign)?.let { Text(" to $it", style = MaterialTheme.typography.titleLarge) }
-            }
             val facts = buildList {
                 if (v != null) {
                     add(TransitText.kind(v.kind).vehicle + (v.label?.let { " $it" } ?: ""))

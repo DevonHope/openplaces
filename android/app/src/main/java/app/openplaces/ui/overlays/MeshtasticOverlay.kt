@@ -278,7 +278,6 @@ class MeshtasticOverlay(
         val context = LocalContext.current
         DetailSheet(n.name.ifBlank { "!${n.id}" }, key = "mesh ${n.id}", onClose = ::closeSheet, padded = true, spacing = 6.dp) {
             item {
-                Text(n.name.ifBlank { "!${n.id}" }, style = MaterialTheme.typography.headlineSmall)
                 Text(
                     "${n.shortName} · Meshtastic ${if (n.kind == "router") "router" else "node"} · ${n.status} (${MeshText.status(n.status)})",
                     style = MaterialTheme.typography.bodySmall,

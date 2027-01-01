@@ -31,6 +31,8 @@ const (
 	liveSpan    = 3 * time.Hour // live data says nothing about later
 	liveWait    = 4 * time.Second
 
+	nearby = 3000 // metres from an end to a stop that counts for it
+
 	walkFar     = 30 * time.Minute // to the first stop and from the last
 	walkFarther = 45 * time.Minute // when there is nothing closer
 	walkLittle  = 8 * time.Minute  // for people who want to walk less
@@ -354,6 +356,9 @@ func (p *Planner) Plan(ctx context.Context, q Request) (Answer, error) {
 		out.Routes = append(out.Routes, r)
 	}
 	out.Best = best(list, q)
+	if q.Page == "" {
+		out.Notes = append(append(out.Notes, farOff(q, zone, list[out.Best])...), p.gaps(ctx, q, zone)...)
+	}
 	if q.Wheelchair {
 		out.Notes = append(out.Notes, "Based on what the timetables and the map say about ramps, lifts and steps. That can be incomplete: check with the agency.")
 	}
@@ -362,11 +367,13 @@ func (p *Planner) Plan(ctx context.Context, q Request) (Answer, error) {
 
 // sensible drops trips nobody would take. The planner offers whatever has fewer changes, even if one
 // has to ride a bus back and forth for hours; one that starts no earlier and arrives much sooner beats it.
+// So does one that arrives at nearly the same time without hours of waiting on the way.
 func sensible(l []itinerary) []itinerary {
 	return slices.DeleteFunc(slices.Clone(l), func(i itinerary) bool {
 		return slices.ContainsFunc(l, func(j itinerary) bool {
-			spare := max(30*time.Minute, j.EndTime.Sub(j.StartTime)/2)
-			return !j.StartTime.Before(i.StartTime) && i.EndTime.Sub(j.EndTime) > spare
+			took, takes := i.EndTime.Sub(i.StartTime), j.EndTime.Sub(j.StartTime)
+			sooner := i.EndTime.Sub(j.EndTime)
+			return !j.StartTime.Before(i.StartTime) && (sooner > max(30*time.Minute, takes/2) || sooner > -15*time.Minute && took > 2*takes+time.Hour)
 		})
 	})
 }
@@ -389,12 +396,15 @@ func least(l []itinerary, value func(itinerary) float64, slack float64) []itiner
 	return slices.DeleteFunc(l, func(i itinerary) bool { return value(i) > low+slack })
 }
 
-// best weighs time against changes and walking: a change is worth some minutes.
+// best weighs time against changes and walking: a change is worth some minutes. When nothing goes
+// for hours, time on the way counts as well: nobody leaves the evening before to wait at a stop.
 func best(l []itinerary, q Request) int {
 	cost := func(i itinerary) float64 {
 		late := i.EndTime.Sub(q.Time)
 		if q.ArriveBy {
 			late = q.Time.Sub(i.StartTime)
+		} else if i.StartTime.Sub(q.Time) > longWait {
+			late += i.EndTime.Sub(i.StartTime)
 		}
 		return late.Seconds() + 300*float64(i.Transfers) + onFoot(i)/2
 	}
@@ -437,6 +447,49 @@ func (p *Planner) ended(q Request, zone *time.Location, all []transit.Source) st
 	return ""
 }
 
+const longWait = 3 * time.Hour
+
+// farOff says so when the best trip is hours or days away from what was asked.
+func farOff(q Request, zone *time.Location, i itinerary) []string {
+	const when = "Monday 2 January, 15:04"
+	switch {
+	case q.ArriveBy && q.Time.Sub(i.EndTime) > longWait:
+		return []string{"The best trip known here arrives on " + i.EndTime.In(zone).Format(when) + "."}
+	case !q.ArriveBy && i.StartTime.Sub(q.Time) > longWait:
+		return []string{"The best trip known here leaves on " + i.StartTime.In(zone).Format(when) + "."}
+	}
+	return nil
+}
+
+// gaps names the agencies at either end whose timetable here doesn't cover the day: without their
+// lines a trip can be a strange one.
+func (p *Planner) gaps(ctx context.Context, q Request, zone *time.Location) (notes []string) {
+	day := q.Time.In(zone).Format(time.DateOnly)
+	for _, end := range []routing.Stop{q.From, q.To} {
+		near, err := p.transit.Around(ctx, end.Lat, end.Lon, nearby)
+		if err != nil {
+			return notes
+		}
+		for _, s := range near {
+			if n := missing(s, day) + " Its lines are left out."; missing(s, day) != "" && !slices.Contains(notes, n) {
+				notes = append(notes, n)
+			}
+		}
+	}
+	return notes
+}
+
+// missing says so when a timetable doesn't cover a day.
+func missing(s transit.Source, day string) string {
+	switch {
+	case day < s.From:
+		return fmt.Sprintf("The timetable of %s here starts on %s.", s.Agency, nice(s.From))
+	case day > s.Until:
+		return fmt.Sprintf("The timetable of %s here ends on %s.", s.Agency, nice(s.Until))
+	}
+	return ""
+}
+
 func nice(day string) string {
 	t, err := time.Parse(time.DateOnly, day)
 	if err != nil {
@@ -452,20 +505,12 @@ func (p *Planner) why(ctx context.Context, q Request, zone *time.Location) strin
 		what string
 		at   routing.Stop
 	}{{"the start", q.From}, {"the destination", q.To}} {
-		near, err := p.transit.Around(ctx, end.at.Lat, end.at.Lon, 3000)
+		near, err := p.transit.Around(ctx, end.at.Lat, end.at.Lon, nearby)
 		if err != nil || len(near) == 0 {
 			return "There is no public transport within walking distance of " + end.what + ", as far as the timetables here know."
 		}
-		over := ""
-		for _, s := range near {
-			if s.Until >= day {
-				over = ""
-				break
-			}
-			over = fmt.Sprintf("The timetable of %s here ended on %s, and no other serves %s on that day.", s.Name, nice(s.Until), end.what)
-		}
-		if over != "" {
-			return over
+		if !slices.ContainsFunc(near, func(s transit.Source) bool { return missing(s, day) == "" }) {
+			return missing(near[0], day) + " No other serves " + end.what + " on that day."
 		}
 	}
 	if q.Wheelchair {

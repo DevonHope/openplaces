@@ -107,7 +107,7 @@ class BikeLanesOverlay(
             i.attribution?.let { attribution = it }
         }))
         // Above roads and buildings, under the route, the names after them and our places.
-        val before = ctx?.underNames(style) ?: return
+        val before = ctx?.lines ?: return
         fun put(layer: LineLayer) = style.addLayerBelow(layer, before)
         put(LineLayer(EDGE, SOURCE).withSourceLayer("lanes").withProperties(
             PropertyFactory.visibility(Property.NONE),

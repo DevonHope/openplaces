@@ -179,10 +179,12 @@ func (s *Service) Tile(ctx context.Context, id mvt.ID) ([]byte, error) {
 type Source struct {
 	ID       string     `json:"id"`
 	Name     string     `json:"name"`
+	Agency   string     `json:"-"` // as people call it
 	URL      string     `json:"url,omitempty"`
 	Licence  string     `json:"licence,omitempty"`
 	BBox     [4]float64 `json:"bbox"`
-	Until    string     `json:"until"` // the last day it knows
+	From     string     `json:"from"`  // the first day it knows
+	Until    string     `json:"until"` // the last one
 	Over     bool       `json:"over"`  // that day has passed
 	Kinds    []string   `json:"kinds"`
 	Realtime bool       `json:"realtime"`
@@ -190,8 +192,8 @@ type Source struct {
 
 func (f *feed) source() Source {
 	last, _ := time.ParseInLocation(time.DateOnly, f.sum.Last, time.Local)
-	out := Source{ID: f.conf.ID, Name: f.conf.Name, Licence: webURL(f.conf.Licence), BBox: [4]float64{f.sum.MinLon, f.sum.MinLat, f.sum.MaxLon, f.sum.MaxLat},
-		Until: f.sum.Last, Over: time.Since(last) > 30*time.Hour, Kinds: f.data.Kinds(), Realtime: len(f.conf.Realtime) > 0}
+	out := Source{ID: f.conf.ID, Name: f.conf.Name, Agency: f.data.Agencies[0].Name, Licence: webURL(f.conf.Licence), BBox: [4]float64{f.sum.MinLon, f.sum.MinLat, f.sum.MaxLon, f.sum.MaxLat},
+		From: f.sum.First, Until: f.sum.Last, Over: time.Since(last) > 30*time.Hour, Kinds: f.data.Kinds(), Realtime: len(f.conf.Realtime) > 0}
 	out.URL = webURL(f.data.Agencies[0].URL)
 	return out
 }

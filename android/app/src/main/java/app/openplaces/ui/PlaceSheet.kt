@@ -97,11 +97,11 @@ fun PlaceDetailsSheet(
     onSave: () -> Unit,
     extra: LazyListScope.() -> Unit = {},
 ) {
-    DetailSheet(sheet.summary.name, key = "place ${sheet.summary.id}", onClose = onDismiss) {
+    DetailSheet(sheet.summary.name, key = "place ${sheet.summary.id}", onClose = onDismiss, leading = { KindIcon(sheet.summary.category) }) {
         item { Header(sheet.summary, sheet.place) }
         item { Actions(sheet.summary, sheet.place, onDirections, saved, onSave) }
         if (sheet.fromCopy) item {
-            Notice("From the copy on this phone: reviews, photos and descriptions need a connection.", NoticeKind.WARN)
+            Box(Modifier.padding(horizontal = 16.dp)) { Notice("From the copy on this phone: reviews, photos and descriptions need a connection.", NoticeKind.WARN) }
         }
         val place = sheet.place
         when {
@@ -124,18 +124,11 @@ fun PlaceDetailsSheet(
 @Composable
 private fun Header(s: PlaceSummary, place: Place?) {
     val category = place?.categories?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: s.category
-    DetailHeader(
-        title = s.name,
-        lines = listOfNotNull(
-            listOfNotNull(ratingText(s.rating, s.reviewCount), category, s.priceRange).joinToString(" \u00b7 "),
-            s.address,
-        ),
-        leading = { KindIcon(s.category) },
-    )
+    DetailLines(listOfNotNull(listOfNotNull(ratingText(s.rating, s.reviewCount), category, s.priceRange).joinToString(" \u00b7 "), s.address))
     // Free text from the source (often a tagline): never shown as live open/closed state.
     place?.status?.takeIf { it.isNotBlank() }?.let {
         Text(it, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 68.dp, end = 16.dp, top = 2.dp))
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
     }
 }
 
@@ -168,7 +161,7 @@ private fun LazyListScope.details(p: Place) {
             }
         }
     }
-    p.description?.takeIf { it.isNotBlank() }?.let { item { Section(null) { Text(it, style = MaterialTheme.typography.bodyMedium) } } }
+    p.description?.takeIf { it.isNotBlank() }?.let { item { Section(null) { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 12.dp)) } } }
 
     item { Contacts(p) }
 

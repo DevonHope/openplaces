@@ -22,6 +22,8 @@ import (
 
 // In the data folder, transit/<feed>/ holds gtfs.zip, the timetable as published (trip
 // planners such as MOTIS read it as it is), and feed-<version>.db, made from it.
+// Agencies publish the next period's timetable some days early. It waits there as
+// next-<its first day>.zip, and the one that runs stays in use until that day.
 // transit/map-<version>.db is the drawn network of all feeds.
 
 // ValidID keeps feed ids usable as folder names and in addresses.
@@ -89,7 +91,10 @@ func (k *Keeper) Update(ctx context.Context, feeds []store.TransitFeed, force bo
 }
 
 func (k *Keeper) update(ctx context.Context, f store.TransitFeed, force bool) (bool, error) {
-	if !force && f.Version > 0 && time.Since(f.CheckedAt) < minAge {
+	today := time.Now().Format(time.DateOnly)
+	waiting, starts := k.waiting(f.ID)
+	due := waiting != "" && starts <= today
+	if !force && !due && f.Version > 0 && time.Since(f.CheckedAt) < minAge {
 		k.Log("%s: already checked today", f.ID)
 		return false, nil
 	}
@@ -97,15 +102,23 @@ func (k *Keeper) update(ctx context.Context, f store.TransitFeed, force bool) (b
 		return false, err
 	}
 	fresh, err := k.obtain(ctx, &f, force)
-	if err != nil {
+	if err != nil && !due {
 		return false, err
 	}
+	if err != nil { // what waits here doesn't need the publisher
+		k.Log("%s: %v", f.ID, err)
+	}
 	f.CheckedAt = time.Now()
+	if fresh == "" && due {
+		fresh = waiting
+	}
 	if fresh == "" {
 		k.Log("%s: the timetable has not changed", f.ID)
 		return false, k.Store.PutTransitFeed(ctx, f)
 	}
-	defer os.Remove(fresh)
+	if fresh != waiting { // that one is only gone once it is in use
+		defer os.Remove(fresh)
+	}
 	start := time.Now()
 	version := start.UnixNano()
 	part := feedFile(k.Dir, f.ID, version) + ".part"
@@ -114,7 +127,24 @@ func (k *Keeper) update(ctx context.Context, f store.TransitFeed, force bool) (b
 	if err != nil {
 		return false, err
 	}
-	if sum.Last < start.Format(time.DateOnly) {
+	if sum.First > today && f.Version > 0 {
+		var now gtfs.Summary
+		if err := json.Unmarshal(f.Summary, &now); err != nil {
+			return false, err
+		}
+		if now.First <= today && now.Last >= today {
+			k.Log("%s: the next timetable starts on %s; the one until %s stays in use", f.ID, sum.First, now.Last)
+			next := filepath.Join(k.folder(f.ID), "next-"+sum.First+".zip")
+			if waiting != "" && waiting != next {
+				os.Remove(waiting)
+			}
+			if err := os.Rename(fresh, next); err != nil {
+				return false, err
+			}
+			return false, k.Store.PutTransitFeed(ctx, f)
+		}
+	}
+	if sum.Last < today {
 		k.Log("%s: this timetable ended on %s; the publisher has not replaced it yet", f.ID, sum.Last)
 	}
 	if err := errors.Join(os.Rename(part, feedFile(k.Dir, f.ID, version)), os.Rename(fresh, filepath.Join(k.folder(f.ID), "gtfs.zip"))); err != nil {
@@ -128,12 +158,24 @@ func (k *Keeper) update(ctx context.Context, f store.TransitFeed, force bool) (b
 		return false, err
 	}
 	k.tidy(k.folder(f.ID), "feed-", version)
+	if waiting != "" { // in use now, or replaced
+		os.Remove(waiting)
+	}
 	k.Log("%s: %s. %d routes, %d stops, %d trips, %d stop times, from %s to %s, in %s", f.ID, strings.Join(sum.Agencies, ", "), sum.Routes, sum.Stops, sum.Trips, sum.StopTimes,
 		sum.First, sum.Last, time.Since(start).Round(100*time.Millisecond))
 	if sum.Skipped > 0 {
 		k.Log("%s: left out %d trips without days or stops", f.ID, sum.Skipped)
 	}
 	return true, nil
+}
+
+// waiting finds the timetable that is here but hasn't started, and its first day.
+func (k *Keeper) waiting(id string) (file, starts string) {
+	all, _ := filepath.Glob(filepath.Join(k.folder(id), "next-*.zip"))
+	if len(all) == 0 {
+		return "", ""
+	}
+	return all[0], strings.TrimSuffix(strings.TrimPrefix(filepath.Base(all[0]), "next-"), ".zip")
 }
 
 // tidy deletes the files of other versions. A server that has the previous one open can
