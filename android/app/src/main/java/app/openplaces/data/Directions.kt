@@ -365,17 +365,6 @@ object DirectionsText {
         return sum.entries.sortedByDescending { it.value }.take(2).joinToString(" and ") { it.key }
     }
 
-    private val ARROWS = mapOf(
-        "start" to "\u25cf", "arrive" to "\u2691", "arrive-right" to "\u2691", "arrive-left" to "\u2691",
-        "slight-right" to "\u2197", "right" to "\u2192", "sharp-right" to "\u2198", "u-turn-right" to "\u21b7", "u-turn-left" to "\u21b6",
-        "sharp-left" to "\u2199", "left" to "\u2190", "slight-left" to "\u2196", "ramp-right" to "\u2197", "ramp-left" to "\u2196",
-        "exit-right" to "\u2197", "exit-left" to "\u2196", "keep-right" to "\u2197", "keep-left" to "\u2196",
-        "roundabout" to "\u21bb", "roundabout-exit" to "\u2197", "ferry" to "\u26f4", "merge-right" to "\u2197", "merge-left" to "\u2196",
-    )
-
-    /** An arrow for a step; unknown kinds go straight on. */
-    fun arrow(kind: String) = ARROWS[kind] ?: "\u2191"
-
     fun closureName(c: Closure): String = (c.road ?: "a road") + when {
         c.from != null && c.to != null -> " (${c.from} to ${c.to})"
         c.from != null -> " at ${c.from}"

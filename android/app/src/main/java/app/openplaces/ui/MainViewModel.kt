@@ -32,6 +32,7 @@ import app.openplaces.data.OfflineDb
 import app.openplaces.data.PlacesResponse
 import app.openplaces.data.Hit
 import app.openplaces.data.SearchHits
+import app.openplaces.data.metres
 import app.openplaces.data.SearchMerge
 import app.openplaces.data.TransitLine
 import app.openplaces.data.AddressResult
@@ -435,7 +436,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var me by mutableStateOf<LatLon?>(null); private set
     /** The middle of the map when the search was sent off; the order must not change while the map moves. */
     private var searchedAt by mutableStateOf<LatLon?>(null)
-    val hitsFrom: LatLon? get() = me ?: searchedAt
+    /** Distances are from the phone while the map is around it, else from the middle of the map. */
+    val hitsFrom: LatLon? get() = me?.takeIf { m -> searchedAt?.let { metres(m, it) <= SearchHits.REACH } ?: true } ?: searchedAt
+    /** Everything found is elsewhere, and the map stayed where it was. */
+    val hitsElsewhere: Boolean get() = hits.isNotEmpty() && SearchHits.single(hits, query).isEmpty() && searchedAt?.let { !SearchHits.anyNear(hits, it) } == true
     /** Everything found that has a spot on the map, the nearest first. */
     val hits: List<Hit> by derivedStateOf {
         if (resultsShown) SearchHits.order(searchResults.orEmpty(), savedResults, hitsFrom) else emptyList()
@@ -740,7 +744,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 stored = remoteOrSaved({ client.search(q, near = near, limit = SearchHits.LIMIT) }, { offline.search(q, near, limit = SearchHits.LIMIT) })
                 searchResults = stored
-                if (!street && !line) showAllFound()
+                if (!street && !line) showFound()
             } catch (e: ApiException) {
                 noteError(e)
             } finally {
@@ -752,23 +756,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (found != null) {
                     searchResults = PlaceMarkers.dropReplaced(SearchMerge.merge(found, stored))
                     liveNote = null
-                    showAllFound()
+                    showFound()
                 }
                 else if (searchResults == null) searchResults = stored
             }
         }
     }
 
-    /** Moves the map to show everything found, unless the user has moved it or opened something since. */
-    private fun showAllFound() {
+    /** Moves the map to what was found near it, unless the user has moved it or opened something since. */
+    private fun showFound() {
         if (mapMoved || detailOpen || directions.open) return
-        SearchHits.frame(hits, hitsFrom)?.let { cameraChannel.trySend(CameraCommand.Overview(it)) }
+        val v = lastViewport ?: return
+        SearchHits.frame(hits, query, v.boxes, searchedAt ?: v.center, v.zoom)?.let { cameraChannel.trySend(CameraCommand.Overview(it)) }
     }
 
     /** The user drags or zooms the map: the results make room for it. */
     fun onMapMoved() {
         mapMoved = true
         if (sheet == null) resultsSheet.stop = 0
+        if (directions.route != null) directions.sheet.stop = 0
     }
 
     /** Where the phone is: what it knows already, then a fresh fix. Never asks for permission. */

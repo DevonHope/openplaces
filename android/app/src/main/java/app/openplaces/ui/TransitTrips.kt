@@ -18,11 +18,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +45,6 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import app.openplaces.data.DirectionsResponse
 import app.openplaces.data.DirectionsText
 import app.openplaces.data.Leg
 import app.openplaces.data.PlaceLinksText
@@ -65,8 +71,7 @@ fun TransitOptions(vm: MainViewModel) {
     val zone = ((d.results["transit"] as? ModeResult.Routes)?.answer?.timezone)?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
     fun nowThere() = LocalDateTime.now(zone).withSecond(0).withNano(0).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm"))
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Leave:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
+        Choices("Leave") {
             listOf("now" to "now", "depart" to "at", "arrive" to "to arrive by").forEach { (k, t) ->
                 FilterChip(selected = w.whenKind == k, onClick = { d.setWhen(k, ::nowThere) }, label = { Text(t) })
             }
@@ -79,11 +84,10 @@ fun TransitOptions(vm: MainViewModel) {
                         d.setTime(LocalDateTime.of(y, mo + 1, day, h, min).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm")))
                     }, at.hour, at.minute, true).show()
                 }, at.year, at.monthValue - 1, at.dayOfMonth).show()
-            }) { Text(at.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", LocalLocale.current.platformLocale)) + "  \u270e") }
+            }) { Text(at.format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", LocalLocale.current.platformLocale))); Spacer(Modifier.width(6.dp)); Icon(Icons.Rounded.Edit, contentDescription = "Change", Modifier.size(18.dp)) }
             Text("On the clock where the trip starts.", style = MaterialTheme.typography.labelSmall)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Prefer:", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 14.dp))
+        Choices("Prefer") {
             listOf("" to "the fastest", "changes" to "fewer changes", "walking" to "less walking").forEach { (k, t) ->
                 FilterChip(selected = w.prefer == k, onClick = { d.setPrefer(k) }, label = { Text(t) })
             }
@@ -95,7 +99,7 @@ fun TransitOptions(vm: MainViewModel) {
     }
 }
 
-/** Trips found: cards in order of departure (the best selected), and the chosen one's legs. */
+/** Trips found: cards in order of departure (the best selected), the chosen one with its legs below it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TransitAnswer(vm: MainViewModel) {
@@ -119,12 +123,12 @@ fun TransitAnswer(vm: MainViewModel) {
                 Text(dayLabel(day), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
             }
             TripCard(t, selected = i == d.chosen, best = i == a.best, far = far) { d.choose(i) }
+            if (i == d.chosen) TripLegs(vm, t, far)
         }
         if (a.later != null) {
             TextButton(onClick = { d.more("later") }, enabled = d.paging == null) { Text(if (d.paging == "later") "Looking\u2026" else "Later") }
         }
         if (d.paging != null) LinearProgressIndicator(Modifier.fillMaxWidth())
-        a.routes.getOrNull(d.chosen)?.let { t -> TripLegs(vm, t, far) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 a.liveAt?.let { "With live data as of ${localTime(it)}." } ?: "Planned times.",
@@ -146,11 +150,11 @@ private fun TripCard(t: Route, selected: Boolean, best: Boolean, far: (Double) -
             Spacer(Modifier.width(8.dp))
             Text(DirectionsText.duration(t.duration), style = MaterialTheme.typography.bodyMedium)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.Center) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             TripPages.chain(t).forEachIndexed { i, l ->
                 if (i > 0) Text("\u203a", style = MaterialTheme.typography.bodyMedium)
                 val ride = l.ride
-                if (ride != null) LineSign(ride.route) else Text(if (l.mode == "bike") "\ud83d\udeb2" else "\ud83d\udeb6", style = MaterialTheme.typography.bodyMedium)
+                if (ride != null) LineSign(ride.route) else Icon(modeIcon(l.mode), contentDescription = DirectionsText.modeLabel(l.mode), Modifier.size(18.dp))
             }
         }
         Text(TripPages.summary(t, far), style = MaterialTheme.typography.bodySmall)
@@ -171,8 +175,7 @@ fun LineSign(r: TransitRoute) {
 @Composable
 private fun TripLegs(vm: MainViewModel, t: Route, far: (Double) -> String) {
     val legs = TripPages.legsToShow(t)
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("${TransitText.clock(t.departs)} \u2013 ${TransitText.clock(t.arrives)} · ${DirectionsText.duration(t.duration)}", fontWeight = FontWeight.SemiBold)
+    Column(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         legs.forEachIndexed { i, l ->
             if (l.ride != null) RideBlock(vm, l, stays = legs.getOrNull(i + 1)?.ride?.stay == true)
             else WalkBlock(vm, l, last = i == legs.size - 1, far = far)
@@ -208,7 +211,11 @@ private fun RideBlock(vm: MainViewModel, l: Leg, stays: Boolean) {
             ride.alerts.forEach { a ->
                 var open by remember { mutableStateOf(false) }
                 Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).clickable { open = !open }.padding(8.dp)) {
-                    Text("\u26a0 ${a.title}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Row {
+                        Icon(Icons.Rounded.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(a.title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                    }
                     if (open) {
                         a.text?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer) }
                         a.url?.takeIf { PlaceLinksText.isWebUrl(it) }?.let { u ->
@@ -221,7 +228,10 @@ private fun RideBlock(vm: MainViewModel, l: Leg, stays: Boolean) {
             }
             if (ride.between.isNotEmpty()) {
                 var open by remember { mutableStateOf(false) }
-                TextButton(onClick = { open = !open }) { Text("${ride.between.size} stop${if (ride.between.size == 1) "" else "s"} between") }
+                Row(Modifier.fillMaxWidth().clickable { open = !open }.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${ride.between.size} stop${if (ride.between.size == 1) "" else "s"} between", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (open) "Hide them" else "Show them")
+                }
                 if (open) ride.between.forEach { Call(vm, ride.route.feed, it, null) }
             }
             if (!stays) Call(vm, ride.route.feed, ride.to, "get off")
@@ -253,14 +263,18 @@ private fun WalkBlock(vm: MainViewModel, l: Leg, last: Boolean, far: (Double) ->
     val text = "${if (l.mode == "bike") "Bike" else "Walk"} ${far(l.distance)}, ${DirectionsText.duration(l.duration)}" +
         when { l.mode == "bike" -> ", and leave it at the stop"; last -> " to the destination"; else -> "" }
     Column(Modifier.padding(start = 15.dp)) {
-        Text(
-            (if (l.mode == "bike") "\ud83d\udeb2 " else "\ud83d\udeb6 ") + text + if (l.steps.size > 1) (if (open) "  \u25b4" else "  \u25be") else "",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = if (l.steps.size > 1) Modifier.clickable { open = !open } else Modifier,
-        )
+        Row(
+            (if (l.steps.size > 1) Modifier.clickable { open = !open } else Modifier).fillMaxWidth().heightIn(min = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(modeIcon(l.mode), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            if (l.steps.size > 1) Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = if (open) "Hide the way" else "Show the way")
+        }
         if (open) l.steps.forEach { s ->
-            Row(Modifier.padding(start = 8.dp, top = 2.dp)) {
-                Text(DirectionsText.arrow(s.kind), modifier = Modifier.width(22.dp))
+            Row(Modifier.padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(turnIcon(s.kind), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 8.dp).size(20.dp))
                 Text(s.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 if (s.distance > 0) Text(far(s.distance), style = MaterialTheme.typography.labelSmall)
             }

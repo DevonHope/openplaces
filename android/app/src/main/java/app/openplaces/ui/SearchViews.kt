@@ -75,13 +75,13 @@ private fun LazyListScope.resultItems(
     val addresses = AddressText.toList(vm.addressLikely, vm.addressResults, vm.hits.size)
     if (vm.lineLikely) lineItems(vm, onPickLine)
     if (vm.addressLikely) addressItems(addresses, vm.addressCredits, onPickAddress)
-    if (vm.hits.isNotEmpty() && vm.me == null) item(key = "from") {
+    if (vm.hits.isNotEmpty() && vm.hitsFrom != vm.me) item(key = "from") {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Nearest to the middle of the map first", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onUseLocation) { Text("Use my location") }
+            if (vm.me == null) TextButton(onClick = onUseLocation) { Text("Use my location") }
         }
     }
     items(vm.hits, key = { h -> when (h) { is Hit.OfPlace -> "p${h.place.id}"; is Hit.OfSaved -> "s${SavedPlaces.key(h.saved.item)}" } }) { h ->
@@ -114,6 +114,7 @@ private fun first(vm: MainViewModel): String? {
     return when {
         vm.lineLikely && line != null -> line
         vm.addressLikely && address != null -> address
+        hit != null && vm.hitsElsewhere -> "None near the map. Nearest: $hit"
         hit != null -> "Nearest: $hit"
         vm.searching || vm.liveSearching -> vm.liveNote
         else -> line ?: address ?: "Try other words or another area."
@@ -151,7 +152,7 @@ fun ResultsPanel(
     Column(modifier) {
         Box(Modifier.fillMaxWidth().height(4.dp)) { if (vm.searching || vm.liveSearching) LinearProgressIndicator(Modifier.fillMaxWidth()) }
         Text(title(vm), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite })
-        if (vm.hits.isEmpty()) first(vm)?.let { QuietNote(it) }
+        if (vm.hits.isEmpty() || vm.hitsElsewhere) first(vm)?.let { QuietNote(it) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             resultItems(vm, onPick, onPickLine, onPickAddress, onUseLocation)
         }

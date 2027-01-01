@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -58,6 +60,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -96,6 +101,8 @@ fun MapSheet(
     spacing: Dp = 0.dp,
     /** Along the top: something is still being looked for. */
     progress: @Composable () -> Unit = {},
+    /** Out of the way while another sheet is open; it comes back as it was. */
+    hidden: Boolean = false,
     title: @Composable () -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
@@ -116,8 +123,11 @@ fun MapSheet(
             moving?.cancel()
             moving = scope.launch { animate(height, to, animationSpec = tween(250)) { v, _ -> height = v } }
         }
-        LaunchedEffect(state.stop, stops) {
-            if (height == 0f) height = stops[state.stop] else glide(stops[state.stop])
+        var shown by remember { mutableStateOf(false) }
+        LaunchedEffect(state.stop, stops, hidden) {
+            val to = if (hidden) 0f else stops[state.stop]
+            if (shown) glide(to) else height = to // it is simply there at first
+            shown = true
             if (state.stop == 0) list.scrollToItem(0)
         }
         // A fast flick goes one stop on, else the nearest one.
@@ -181,7 +191,7 @@ fun MapSheet(
                 ) {
                     Box(Modifier.fillMaxWidth().height(4.dp)) { progress() }
                     Box(Modifier.padding(top = 8.dp).size(width = 32.dp, height = 4.dp).align(Alignment.TopCenter).background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) { title() }
                         FilledTonalIconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                     }
@@ -189,7 +199,7 @@ fun MapSheet(
                 // Stays until the finger that draws it down is done.
                 if (state.stop != 0 || height > peek + 1f) LazyColumn(
                     Modifier.fillMaxWidth().weight(1f).nestedScroll(nested), state = list,
-                    contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp + with(density) { below.toDp() }),
+                    contentPadding = PaddingValues(start = side, end = side, bottom = 24.dp + maxOf(with(density) { below.toDp() }, WindowInsets.ime.asPaddingValues().calculateBottomPadding())),
                     verticalArrangement = Arrangement.spacedBy(spacing), content = content,
                 )
             }
@@ -209,6 +219,8 @@ fun DetailSheet(
     onClose: () -> Unit,
     /** Back: closes, unless the detail has a step to go back to. */
     onBack: () -> Unit = onClose,
+    /** Before the title: what kind of thing it is. */
+    leading: (@Composable () -> Unit)? = null,
     /** 16 dp at the sides for content that has none of its own. */
     padded: Boolean = false,
     spacing: Dp = 0.dp,
@@ -223,8 +235,17 @@ fun DetailSheet(
     MapSheet(
         state, half = 0.5f, full = 0.92f, onClose = onClose, side = if (padded) 16.dp else 0.dp, spacing = spacing,
         title = {
-            // Higher up the content says it itself, with all that belongs to it.
-            if (state.stop == 0) Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            val small = state.stop == 0
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (leading != null) {
+                    leading()
+                    Spacer(Modifier.width(12.dp))
+                }
+                Text(
+                    title, style = if (small) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                    maxLines = if (small) 1 else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
+                )
+            }
         },
         content = content,
     )

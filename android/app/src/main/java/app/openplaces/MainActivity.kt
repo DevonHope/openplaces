@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Dest.DIRECTIONS -> {
                     tab = Tab.MAP
-                    if (!d.open) vm.openDirections(null) else d.collapsed = false
+                    if (!d.open) vm.openDirections(null) else d.sheet.stop = 1
                 }
                 Dest.SAVED -> if (tab == Tab.SAVED) savedStart++ else tab = Tab.SAVED
                 Dest.SETTINGS -> { tab = Tab.SETTINGS; sub = Sub.NONE }

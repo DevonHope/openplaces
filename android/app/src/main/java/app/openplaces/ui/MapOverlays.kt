@@ -79,6 +79,9 @@ interface MapOverlay {
     fun Content() {}
 }
 
+/** The layer that dims the map while a route shows; everything above it belongs to the route. */
+const val VEIL = "directions-veil"
+
 class OverlayContext(
     val context: Context,
     val map: MapLibreMap,
@@ -96,13 +99,8 @@ class OverlayContext(
 ) {
     fun addBelow(style: Style, layer: Layer) = style.addLayerBelow(layer, below)
 
-    fun addOnTop(style: Style, layer: Layer) = style.addLayer(layer)
-
-    /**
-     * Where lines that should stay under the route go (bike lanes, traffic, transit): below the
-     * route if there is one, else where all our lines go.
-     */
-    fun underNames(style: Style): String = style.getLayer("directions-other-edge")?.id ?: lines
+    /** Above the places, but under a route and its veil (docs/DESIGN.md, A route on the map). */
+    fun addOnTop(style: Style, layer: Layer) = if (style.getLayer(VEIL) != null) style.addLayerBelow(layer, VEIL) else style.addLayer(layer)
 
     fun setVisible(style: Style, layerIds: List<String>, visible: Boolean) {
         for (id in layerIds) style.getLayer(id)?.setProperties(PropertyFactory.visibility(if (visible) Property.VISIBLE else Property.NONE))

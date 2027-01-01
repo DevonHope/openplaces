@@ -25,19 +25,37 @@ object SearchHits {
         return if (from == null) all else all.sortedBy { metres(from, it.at) }
     }
 
+    /** So far from the middle of the map something still counts as near it, in metres. */
+    const val REACH = 30_000.0
+    private const val ONE_SPOT = 1_000.0
+    private const val ENOUGH = 3
+    private const val FEW = 8
+    private const val CLOSE_ZOOM = 11.0
+
+    fun anyNear(hits: List<Hit>, middle: LatLon) = hits.any { metres(middle, it.at) <= REACH }
+
     /**
-     * The box the map moves to. Everything found is in it, except what lies far from all the rest
-     * (30 km, and five times as far as the middle one): one such place would make the others a dot.
-     * Those are still on the map and in the list.
+     * Where the map goes after a search for [query], or null when it stays. Results stay local: the map goes no
+     * farther than the nearest few around its middle, and not at all when it already shows some of them from close
+     * by. Only a single result may be elsewhere, or a single one that is called just what was searched for.
      */
-    fun frame(hits: List<Hit>, from: LatLon?): Bbox? {
-        if (hits.isEmpty()) return null
-        val start = from ?: hits.first().at
-        val near = hits.map { it.at to metres(start, it.at) }.sortedBy { it.second }
-        val reach = maxOf(30_000.0, near[near.size / 2].second * 5)
-        val shown = near.filter { it.second <= reach }.ifEmpty { near.take(1) }.map { it.first }
-        return Bbox(shown.minOf { it.lon }, shown.minOf { it.lat }, shown.maxOf { it.lon }, shown.maxOf { it.lat })
+    fun frame(hits: List<Hit>, query: String, view: List<Bbox>, middle: LatLon, zoom: Double): Bbox? {
+        if (hits.size == 1) return box(hits)
+        val seen = hits.count { h -> view.any { h.at.lon in it.minLon..it.maxLon && h.at.lat in it.minLat..it.maxLat } }
+        if (seen >= minOf(ENOUGH, hits.size) && seen > 0 && zoom >= CLOSE_ZOOM) return null
+        val near = hits.filter { metres(middle, it.at) <= REACH }.sortedBy { metres(middle, it.at) }
+        return box(near.take(FEW)) ?: box(single(hits, query))
     }
+
+    /** The one result, or the only one called just what was searched for; the same place can be there twice. */
+    fun single(hits: List<Hit>, query: String): List<Hit> {
+        if (hits.size == 1) return hits
+        val named = hits.filter { it.name.equals(query.trim(), ignoreCase = true) }
+        return named.takeIf { l -> l.all { metres(l[0].at, it.at) <= ONE_SPOT } }.orEmpty()
+    }
+
+    private fun box(hits: List<Hit>) = hits.map { it.at }.takeIf { it.isNotEmpty() }
+        ?.let { l -> Bbox(l.minOf { it.lon }, l.minOf { it.lat }, l.maxOf { it.lon }, l.maxOf { it.lat }) }
 
     /** As many as the server gives for one search. */
     const val LIMIT = 100

@@ -1,5 +1,6 @@
 package app.openplaces
 
+import app.openplaces.data.Bbox
 import app.openplaces.data.Hit
 import app.openplaces.data.LatLon
 import app.openplaces.data.ListItem
@@ -32,21 +33,34 @@ class SearchHitsTest {
         assertTrue(hits.last() is Hit.OfSaved)
     }
 
-    @Test fun theMapShowsEverythingFound() {
-        val b = SearchHits.frame(SearchHits.order(listOf(p(1, 0.01, 0.02), p(2, -0.03), p(3, 0.0, -0.05)), emptyList(), here), here)!!
-        assertEquals(51.47, b.minLat, 1e-9)
-        assertEquals(51.51, b.maxLat, 1e-9)
-        assertEquals(-0.17, b.minLon, 1e-9)
-        assertEquals(-0.10, b.maxLon, 1e-9)
-        assertNull(SearchHits.frame(emptyList(), here))
+    private val city = listOf(Bbox(-0.2, 51.45, -0.04, 51.55))
+    private fun frame(hits: List<PlaceSummary>, query: String = "cafe", zoom: Double = 12.0) =
+        SearchHits.frame(SearchHits.order(hits, emptyList(), here), query, city, here, zoom)
+
+    @Test fun theMapStaysWhereItShowsSome() {
+        assertNull(frame(listOf(p(1, 0.01), p(2, -0.02), p(3, 0.03), p(4, 8.0))))
+        assertNull(frame(emptyList()))
     }
 
-    @Test fun onePlaceFarFromAllTheRestDoesNotShrinkThem() {
-        val near = listOf(p(1, 0.01), p(2, 0.02), p(3, -0.01))
-        val b = SearchHits.frame(SearchHits.order(near + p(9, 3.0), emptyList(), here), here)!!
-        assertEquals(51.52, b.maxLat, 1e-9)
-        // Found only far away: then that is where the map goes.
-        assertEquals(54.5, SearchHits.frame(SearchHits.order(listOf(p(9, 3.0)), emptyList(), here), here)!!.maxLat, 1e-9)
+    @Test fun theMapGoesNoFartherThanTheNearestFew() {
+        val far = (20L..60L).map { p(it, 7.0 + it * 0.01) }
+        val b = frame(listOf(p(1, 0.06), p(2, 0.1), p(3, -0.08)) + far)!!
+        assertEquals(51.42, b.minLat, 1e-9)
+        assertEquals(51.6, b.maxLat, 1e-9)
+        // From high above, it comes down to the nearest few.
+        assertEquals(51.58, frame((1L..30L).map { p(it, it * 0.01) }, zoom = 7.0)!!.maxLat, 1e-9)
+    }
+
+    @Test fun onlyASingleResultMayBeElsewhere() {
+        assertEquals(54.5, frame(listOf(p(9, 3.0)))!!.maxLat, 1e-9)
+        assertNull(frame(listOf(p(8, 2.0), p(9, 3.0))))
+        // The one that is called just that is a single result too.
+        assertEquals(54.5, frame(listOf(p(8, 2.0), p(9, 3.0)), " place 9")!!.maxLat, 1e-9)
+        val twice = listOf(p(9, 3.0), p(9, 3.001).copy(id = 10), p(8, 2.0))
+        assertEquals(54.501, frame(twice, "Place 9")!!.maxLat, 1e-9)
+        assertNull(frame(twice + p(9, 4.0).copy(id = 11), "Place 9")) // a chain
+        assertTrue(SearchHits.anyNear(SearchHits.order(listOf(p(1, 0.2), p(9, 3.0)), emptyList(), here), here))
+        assertTrue(!SearchHits.anyNear(SearchHits.order(listOf(p(9, 3.0)), emptyList(), here), here))
     }
 
     @Test fun counts() {
