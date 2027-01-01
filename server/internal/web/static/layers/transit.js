@@ -352,7 +352,7 @@ function source(s, liveAt) {
 
 function renderStop(mine) {
   const { el } = ctx, { stop, routes, departures, timezone } = mine.data, out = [el("h2", { text: stop.name })];
-  out.push(el("div", { class: "sub", text: [stop.code ? "Stop " + stop.code : null, stop.platforms > 1 ? `${stop.platforms} platforms` : null, stop.wheelchair ? "step-free" : stop.wheelchair === false ? "not step-free" : null].filter(Boolean).join(" · ") }));
+  out.push(el("div", { class: "sub", text: [stop.code ? "Stop " + stop.code : null, stop.platforms > 1 ? `${stop.platforms} platforms` : null, stop.wheelchair ? "step-free" : stop.wheelchair === false ? "not step-free" : null].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase()) }));
   const chips = el("div", { class: "signs" });
   for (const r of routes) {
     const b = button([signOf(r)], () => show({ type: "route", feed: r.feed, id: r.id }), "textbtn");

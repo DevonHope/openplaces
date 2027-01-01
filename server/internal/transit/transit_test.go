@@ -414,3 +414,14 @@ func TestLiveDataByTimeWithAKey(t *testing.T) {
 		t.Errorf("%v %v", news, err)
 	}
 }
+
+func TestALineOfTwoPeriodsIsListedOnce(t *testing.T) {
+	route := func(id, short, long string) *gtfs.Route {
+		return &gtfs.Route{ID: id, Short: short, Long: long, Kind: "bus"}
+	}
+	all := []*gtfs.Route{route("old-1", "1", "Main Street"), route("new-1", "1", "Main Street"), route("1x", "1", "Express")}
+	got := linesAt("spring", all, []Departure{{Route: Route{ID: "new-1"}}})
+	if len(got) != 2 || got[0].ID != "new-1" || got[1].ID != "1x" {
+		t.Errorf("got %+v", got)
+	}
+}

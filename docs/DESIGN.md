@@ -34,8 +34,9 @@ a pill behind it, not by colour alone.
 - A detail (place, address, stop, line, list) opens over where the user was. **Back**, on the screen and on the device or in the browser,
   leads there again; the map stays where it is.
 - On a phone it lies in a sheet over the map: it opens at half height, and drawing it down, or tapping the map beside it,
-  leaves its name on one line at the bottom. There it **stays until its ✕**, a tonal round button at the top right, is pressed. The same goes
-  for what a search found. Something else opened takes its place.
+  leaves its name on one line at the bottom. There it **stays until its ✕**, a tonal round button at the top right, is
+  pressed. The same goes for what a search found. Something else opened takes its place. In the app the name stands
+  beside the ✕ at every height, after the sign of its kind or line.
 - Tapping the current entry of the bar goes to its start.
 - One filled button per screen, for what people came for: *Directions* on a place, *Start* on a route, *Save* in a form.
   Next to it tonal or outlined ones. Text buttons for the rest.
@@ -79,7 +80,8 @@ From 840 dp, in the split view, the results take the place of the list beside th
 
 A sheet like all others. While a stop is typed it is at full height and shows only the stops and the suggestions, above
 the keyboard. A chosen stop passes the cursor on to the next empty one; when none is left the keyboard goes and the map
-comes back. Moving the map leaves one line: how one goes, how long it takes, and *Start*.
+comes back. Moving the map leaves one line: how one goes, how long it takes, and *Start*. The steps of a chosen trip are
+right below it. While the details of a stop or place are open, the sheet makes way for them, and comes back as it was.
 
 ### A route on the map
 
