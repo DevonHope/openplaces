@@ -102,7 +102,7 @@ function addToMap() {
     attribution: 'Transit: the agencies\' timetables and live data, found through the <a href="https://mobilitydatabase.org/" target="_blank" rel="noopener">Mobility Database</a>' });
   map.addSource("transit-course", { type: "geojson", data: empty() });
   map.addSource("transit-vehicles", { type: "geojson", data: vehicles() });
-  const add = (l, before) => { layerIds.push(l.id); map.addLayer({ ...l, layout: { visibility: "none", ...l.layout } }, before); };
+  const add = (l, before = ctx.top()) => { layerIds.push(l.id); map.addLayer({ ...l, layout: { visibility: "none", ...l.layout } }, before); };
   // Lines lie under the base map's names, so streets stay readable.
   const { names } = ctx;
   const round = { "line-join": "round", "line-cap": "round" };

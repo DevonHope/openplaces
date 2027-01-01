@@ -32,7 +32,10 @@ type agency struct {
 	zip   []byte
 }
 
-func timetable(t *testing.T, stop string) []byte {
+func timetable(t *testing.T, stop string) []byte { return period(t, stop, -3, 30) }
+
+// period is a timetable from one day to another, counted from today.
+func period(t *testing.T, stop string, first, last int) []byte {
 	t.Helper()
 	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format("20060102") }
 	var b strings.Builder
@@ -46,7 +49,7 @@ func timetable(t *testing.T, stop string) []byte {
 	}
 	for n, s := range map[string]string{
 		"agency.txt": "agency_name,agency_url,agency_timezone\nSpringfield Transit,https://example.org,UTC\n", "routes.txt": "route_id,route_short_name,route_type\nR,5,3\n",
-		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1," + day(-3) + "," + day(30) + "\n",
+		"calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1," + day(first) + "," + day(last) + "\n",
 		"stops.txt":    "stop_id,stop_name,stop_lat,stop_lon\nA," + stop + ",51.5,-0.1\nB,Beach,51.51,-0.1\n", "trips.txt": trips, "stop_times.txt": times,
 	} {
 		w, _ := z.Create(n)
@@ -208,6 +211,64 @@ func TestRefreshSwapsInWhatChanged(t *testing.T) {
 	}
 	if _, err := os.Stat(k.folder("spring")); err == nil {
 		t.Error("its files stay")
+	}
+}
+
+func TestTheNextTimetableWaitsForItsFirstDay(t *testing.T) {
+	a, k, s, url := start(t)
+	if err := k.Update(ctx, []store.TransitFeed{{ID: "spring", Name: "Springfield", Source: url + "/gtfs.zip"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	tomorrow := func(etag string, zip []byte) { // the next look at the publisher's file
+		t.Helper()
+		a.mu.Lock()
+		a.etag, a.zip = etag, zip
+		a.mu.Unlock()
+		f := k.feeds(t)[0]
+		f.CheckedAt = time.Now().Add(-25 * time.Hour)
+		k.Store.PutTransitFeed(ctx, f)
+		if err := k.Update(ctx, k.feeds(t), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shown := func(want string) {
+		t.Helper()
+		if d, err := s.Stop(ctx, "spring", "A", 5, time.Now()); err != nil || d.Stop.Name != want || len(d.Departures) != 5 {
+			t.Errorf("want %s with 5 departures, got %+v %v", want, d, err)
+		}
+	}
+	tomorrow(`"2"`, period(t, "New Road", 3, 60))
+	tomorrow(`"3"`, period(t, "Newer Road", 2, 60)) // they corrected it
+	shown("Station Road")
+	waits, _ := filepath.Glob(filepath.Join(k.folder("spring"), "next-*.zip"))
+	if len(waits) != 1 {
+		t.Fatalf("waiting: %v", waits)
+	}
+	tomorrow(`"3"`, nil) // not changed, and not its day yet
+	shown("Station Road")
+
+	// Its first day comes, and the publisher can't be reached.
+	os.WriteFile(waits[0], period(t, "Newer Road", 0, 60), 0o644)
+	os.Rename(waits[0], filepath.Join(k.folder("spring"), "next-"+time.Now().Format(time.DateOnly)+".zip"))
+	a.mu.Lock()
+	a.gone = true
+	a.mu.Unlock()
+	if err := k.Update(ctx, k.feeds(t), false); err != nil { // although it looked today
+		t.Fatal(err)
+	}
+	shown("Newer Road")
+	if files, _ := filepath.Glob(filepath.Join(k.folder("spring"), "*")); len(files) != 2 {
+		t.Errorf("left over: %v", files)
+	}
+
+	// One that has ended doesn't hold up the next.
+	a.mu.Lock()
+	a.gone = false
+	a.mu.Unlock()
+	tomorrow(`"4"`, period(t, "Old Road", -9, -1))
+	tomorrow(`"5"`, period(t, "Next Road", 2, 60))
+	if f := k.feeds(t)[0]; !strings.Contains(string(f.Summary), time.Now().UTC().AddDate(0, 0, 2).Format(time.DateOnly)) {
+		t.Errorf("still the ended one: %s", f.Summary)
 	}
 }
 

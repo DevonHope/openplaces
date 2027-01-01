@@ -63,14 +63,31 @@ The choice is remembered on the device. The list follows the map; a filter (kind
 The map comes first. While typing, what is saved, transit lines and addresses are offered under the search bar. Enter
 closes that list, and:
 
-- the map shows only what was found, all of it, and moves so that it fits. Once the user moves the map it stays theirs;
+- the map shows only what was found, and stays local. When it already shows some of it from close by, it doesn't move;
+  else it goes to the nearest few within 30 km of its middle. It goes elsewhere only for a single result, or the only one
+  called just what was searched for. When everything is elsewhere it stays, and the header says so and how far the
+  nearest is. The web does the same. Once the user moves the map it stays theirs;
 - a small header at the bottom says how many there are and which is the nearest. Drawn up, or tapped, it becomes the
   list at half and then full height; moving the map, tapping it, or Back makes it small again;
-- the list starts with the nearest to the user. Without the phone's position it goes by the middle of the map, says so,
-  and offers *Use my location*;
+- the list starts with the nearest to the user. When the map is elsewhere it goes by the middle of the map and says so;
+  without the phone's position too, and then it offers *Use my location*;
 - a place opens over the results, and its ✕ or Back leads to them again. Back once more, or their ✕, ends the search.
 
 From 840 dp, in the split view, the results take the place of the list beside the map.
+
+### Directions in the app
+
+A sheet like all others. While a stop is typed it is at full height and shows only the stops and the suggestions, above
+the keyboard. A chosen stop passes the cursor on to the next empty one; when none is left the keyboard goes and the map
+comes back. Moving the map leaves one line: how one goes, how long it takes, and *Start*.
+
+### A route on the map
+
+While a trip is planned or followed, the route is what the map is about, whatever layers are on. A veil (white at 75%, on
+dark looks and photos black at 65%) dims everything else: the base map, places, and every layer, with their markers. Only
+the route, its stops and the user's position lie above it. The lines have a dark outline (white on dark looks); rides
+have the colour of their line, walks are dots on a line of their own, other routes are grey. The layers stay on and
+can still be tapped. On the web the veil goes when another page is opened, and the route stays.
 
 ## Looks of the map
 

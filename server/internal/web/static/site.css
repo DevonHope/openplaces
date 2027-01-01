@@ -387,6 +387,7 @@ ul.chips li span { color: var(--muted); }
 .choice.trip .long { text-align: right; }
 .choice.trip .chain { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
 .choice.trip .chain i { color: var(--muted); font-style: normal; }
+.choice.trip .chain .icon { display: block; width: 20px; height: 20px; }
 .choice.trip .sub { grid-column: 1 / -1; }
 .legs { list-style: none; margin: 0.4rem 0; padding: 0; }
 .legs > li { padding: 0.3rem 0 0.3rem 0.8rem; margin-left: 0.3rem; border-left: 4px dotted var(--muted); }

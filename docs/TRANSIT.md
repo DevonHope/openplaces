@@ -65,9 +65,10 @@ in `.env`). The *Admin* page shows how it went and can start it at once; so can
 
 It asks each publisher at most once a day, and downloads only what changed. A feed that fails stays as it
 was, and the command ends with an error; the server tries again after 3 hours, then after 6, 12 and 24. Commands that
-change timetables wait for each other. When a publisher's file is gone, the Mobility
-Database's copy is used. When a timetable has ended and no new one is out, its lines stay on the map and
-its stops say so.
+change timetables wait for each other. Agencies publish the next period's timetable some days before it
+starts; it waits in the feed's folder until its first day, and the running one stays in use. When a
+publisher's file is gone, the Mobility Database's copy is used. When a timetable has ended and no new one
+is out, its lines stay on the map and its stops say so.
 
 ## Size
 

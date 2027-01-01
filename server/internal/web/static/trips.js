@@ -1,5 +1,7 @@
 // The transit tab of directions: when to go, what to prefer, and the trips found.
 // Times come in the zone of each place and are shown as they are.
+import { icon } from "/static/ui.js";
+
 const KEEP = "directions.transit"; // preferences are remembered, the time is not
 
 export function createTrips(ctx, act) {
@@ -35,7 +37,7 @@ export function createTrips(ctx, act) {
   }
 
   const late = (sec) => { const m = Math.round(sec / 60); return m === 0 ? "on time" : m > 0 ? `${m} min late` : `${-m} min early`; };
-  const chain = (t) => t.legs.filter((l) => l.ride || l.distance > 150).flatMap((l, i) => [i ? el("i", { text: "›" }) : null, l.ride ? sign(l.ride.route) : el("span", { text: l.mode === "bike" ? "🚲" : "🚶", title: act.far(l.distance) })]).filter(Boolean);
+  const chain = (t) => t.legs.filter((l) => l.ride || l.distance > 150).flatMap((l, i) => [i ? el("i", { text: "›" }) : null, l.ride ? sign(l.ride.route) : el("span", { title: act.far(l.distance), "aria-label": l.mode === "bike" ? "Bike" : "Walk", role: "img" }, icon(l.mode === "bike" ? "directions_bike" : "directions_walk"))]).filter(Boolean);
   const day = (t) => new Intl.DateTimeFormat([], { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(t.slice(0, 10) + "T12:00:00Z"));
 
   function call(c, extra) {
@@ -60,9 +62,14 @@ export function createTrips(ctx, act) {
     return el("li", { class: "walk" }, l.steps.length > 1 ? el("details", {}, el("summary", { text }), act.steps({ legs: [l] })) : el("span", { text }));
   }
 
+  function legs(t) {
+    const list = t.legs.filter((l) => l.ride || l.distance >= 20 || t.legs.length === 1);
+    return el("ol", { class: "legs", "aria-label": "The chosen trip" }, ...list.map((l, i) => (l.ride ? ride(l, list[i + 1]?.ride?.stay) : walk(l, i === list.length - 1))));
+  }
+
   function show(r, chosen) {
     zone = r.timezone;
-    const t = r.routes[chosen], out = [];
+    const out = [];
     for (const n of r.notes) out.push(el("p", { class: "notice", text: n }));
     const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (local(here) !== local(zone)) out.push(el("p", { class: "sub", text: `Times are local there (${zone.replaceAll("_", " ")}, now ${clock(local(zone))}).` }));
@@ -74,16 +81,10 @@ export function createTrips(ctx, act) {
       const b = button("", "choice trip", () => act.choose(i), { role: "radio", "aria-checked": String(i === chosen), tabindex: i === chosen ? "0" : "-1" });
       b.append(el("strong", { text: `${clock(x.departs)} – ${clock(x.arrives)}` }), el("span", { class: "long", text: act.long(x.duration) }), el("span", { class: "chain" }, ...chain(x)),
         el("span", { class: "sub", text: [x.changes ? `${x.changes} change${x.changes > 1 ? "s" : ""}` : x.legs.some((l) => l.ride) ? "no changes" : "all the way on foot", x.legs.some((l) => l.ride) && x.walking >= 50 ? `${act.far(x.walking)} on foot` : null, x.legs.some((l) => l.ride?.live) ? "live" : null].filter(Boolean).join(" · ") }));
-      list.append(b);
+      list.append(b, ...(i === chosen ? [legs(x)] : []));
     });
     out.push(list);
     if (r.later) out.push(button("Later", "textbtn", () => act.more("later")));
-    if (t) {
-      const ol = el("ol", { class: "legs" });
-      const legs = t.legs.filter((l, i) => l.ride || l.distance >= 20 || t.legs.length === 1);
-      legs.forEach((l, i) => ol.append(l.ride ? ride(l, legs[i + 1]?.ride?.stay) : walk(l, i === legs.length - 1)));
-      out.push(el("p", { class: "ends" }, el("strong", { text: `${clock(t.departs)} – ${clock(t.arrives)}` }), ` · ${act.long(t.duration)}`), ol);
-    }
     out.push(el("p", { class: "sub" }, r.liveAt ? `With live data as of ${new Date(r.liveAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. ` : "Planned times. ", when === "now" ? button("Look again", "textbtn", () => act.plan()) : null),
       el("p", { class: "sub", text: "Trips: " + r.credits.join(", ") + "." }));
     return out;
